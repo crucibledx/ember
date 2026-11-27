@@ -83,7 +83,15 @@ func TestRegistryParentUnchangedReparseDoesNotRepeatFinalMetrics(t *testing.T) {
 	f := newFixture(t, harness.StatusCompleted)
 	key := registry.Key{Harness: "fake", RunID: "run"}
 	f.core.registry.RecordParent(key, registry.Key{Harness: "fake", RunID: "parent"}, "spawn")
+	f.core.adapters = []harness.Adapter{&lateChildAdapter{fakeAdapter: f.adapter, includeChild: true, child: harness.Run{
+		Harness: "fake", SessionID: "parent", Status: harness.StatusCompleted,
+		StartedAt: f.adapter.run.StartedAt.Add(-time.Minute), EndedAt: f.adapter.run.StartedAt,
+	}}}
 	f.poll(t)
+	state := f.core.state.Runs[stateKey("fake", "run")]
+	if !state.FinalMetrics || state.FinalMetricSignature == "" || f.metrics.DataPointCount() == 0 {
+		t.Fatal("initial registry-parented closing metrics were not emitted and checkpointed")
+	}
 	f.resetCounts()
 	if err := os.WriteFile(f.home+"/run.json", []byte("same authoritative run"), 0o600); err != nil {
 		t.Fatal(err)
