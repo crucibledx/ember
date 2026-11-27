@@ -35,43 +35,6 @@ func putNonempty(attrs pcommon.Map, key, value string) {
 	}
 }
 
-func (p *emberProcessor) noteWorkID(snapshot *registry.Snapshot, key registry.Key, resource pcommon.Resource) {
-	value, ok := resource.Attributes().Get("ember.work.id")
-	if !ok || value.Type() != pcommon.ValueTypeStr || value.Str() == "" {
-		return
-	}
-	p.registry.NoteWorkID(key, value.Str())
-	snapshot.WorkID = value.Str()
-}
-
-func (p *emberProcessor) noteUnresolvedWorkID(adapter harness.Adapter, attrs, resource pcommon.Map) {
-	value, ok := resource.Get("ember.work.id")
-	if !ok || value.Type() != pcommon.ValueTypeStr || value.Str() == "" {
-		return
-	}
-	mapping := adapter.Mapping()
-	session := attribute(attrs, resource, mapping.SessionKey)
-	agent := attribute(attrs, resource, mapping.SubagentKey)
-	call := attribute(attrs, resource, mapping.ToolCallKeys...)
-	key := registry.Key{Harness: adapter.Name()}
-	switch {
-	case session != "" && agent != "":
-		key.RunID = session + "/" + agent
-	case call != "" && agent == "":
-		owner, found := p.registry.ToolOwner(adapter.Name(), call)
-		if found && candidateMatches(session, owner) {
-			key = owner
-		} else if session != "" {
-			key.RunID = session
-		}
-	case session != "":
-		key.RunID = session
-	}
-	if key.RunID != "" {
-		p.registry.NoteWorkID(key, value.Str())
-	}
-}
-
 func (p *emberProcessor) noteOwner(snapshot *registry.Snapshot, key registry.Key, mapping harness.Mapping, attrs, resource pcommon.Map) {
 	owner := attribute(attrs, resource, mapping.OwnerKeys...)
 	if owner == "" {
@@ -96,6 +59,7 @@ func segmentSpan(snapshot registry.Snapshot, at time.Time) (pcommon.SpanID, bool
 }
 
 func (p *emberProcessor) processLogs(ctx context.Context, logs plog.Logs) error {
+	p.noteLogWorkIDs(logs)
 	for i := 0; i < logs.ResourceLogs().Len(); i++ {
 		rl := logs.ResourceLogs().At(i)
 		adapter, matched := matchResource(p.adapters, rl.Resource())
@@ -128,6 +92,7 @@ func (p *emberProcessor) processLog(ctx context.Context, adapter harness.Adapter
 		return
 	}
 	p.noteWorkID(&snapshot, key, resource)
+	p.applyNativeWorkID(&snapshot, key)
 	p.noteOwner(&snapshot, key, adapter.Mapping(), record.Attributes(), resource.Attributes())
 	enrich(record.Attributes(), snapshot)
 	if !record.TraceID().IsEmpty() {
@@ -147,6 +112,7 @@ func (p *emberProcessor) processLog(ctx context.Context, adapter harness.Adapter
 }
 
 func (p *emberProcessor) processMetrics(ctx context.Context, metrics pmetric.Metrics) error {
+	p.noteMetricWorkIDs(metrics)
 	for i := 0; i < metrics.ResourceMetrics().Len(); i++ {
 		rm := metrics.ResourceMetrics().At(i)
 		adapter, matched := matchResource(p.adapters, rm.Resource())
@@ -173,6 +139,7 @@ func (p *emberProcessor) processMetric(ctx context.Context, adapter harness.Adap
 			return
 		}
 		p.noteWorkID(&snapshot, key, resource)
+		p.applyNativeWorkID(&snapshot, key)
 		p.noteOwner(&snapshot, key, adapter.Mapping(), attrs, resource.Attributes())
 		enrich(attrs, snapshot)
 	})
@@ -212,6 +179,7 @@ func visitPoints(metric pmetric.Metric, visit func(pcommon.Map, time.Time)) {
 func (p *emberProcessor) enrichSpan(entry *spanEntry) {
 	snapshot := entry.snapshot
 	p.noteWorkID(&snapshot, entry.key, entry.resource)
+	p.applyNativeWorkID(&snapshot, entry.key)
 	p.noteOwner(&snapshot, entry.key, entry.mapping, entry.span.Attributes(), entry.resource.Attributes())
 	entry.snapshot = snapshot
 	enrich(entry.span.Attributes(), snapshot)

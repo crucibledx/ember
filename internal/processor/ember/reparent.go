@@ -67,13 +67,26 @@ func (p *emberProcessor) processTraces(ctx context.Context, traces ptrace.Traces
 				}
 				entry := &spanEntry{span: span, resource: rs.Resource(), adapter: adapter,
 					mapping: adapter.Mapping(), registry: p.registry, oldTrace: trace, oldSpan: span.SpanID(), parent: -1}
+				entry.session = attribute(span.Attributes(), rs.Resource().Attributes(), entry.mapping.SessionKey)
+				entry.agent = attribute(span.Attributes(), rs.Resource().Attributes(), entry.mapping.SubagentKey)
+				entry.call = attribute(span.Attributes(), rs.Resource().Attributes(), entry.mapping.ToolCallKeys...)
 				group.bySpan[entry.oldSpan] = len(group.entries)
 				group.entries = append(group.entries, entry)
 			}
 		}
 	}
 	for _, group := range order {
-		p.reparentGroup(ctx, group)
+		p.resolveTraceGroup(ctx, group)
+	}
+	for _, group := range order {
+		for _, entry := range group.entries {
+			if !entry.known {
+				p.noteUnresolvedWorkID(entry.adapter, entry.span.Attributes(), entry.resource.Attributes())
+			}
+		}
+	}
+	for _, group := range order {
+		p.reparentGroup(group)
 	}
 	for _, group := range order {
 		for _, entry := range group.entries {
@@ -92,12 +105,8 @@ func (p *emberProcessor) processTraces(ctx context.Context, traces ptrace.Traces
 	return nil
 }
 
-func (p *emberProcessor) reparentGroup(ctx context.Context, group *traceGroup) {
+func (p *emberProcessor) resolveTraceGroup(ctx context.Context, group *traceGroup) {
 	for i, entry := range group.entries {
-		attrs, resource := entry.span.Attributes(), entry.resource.Attributes()
-		entry.session = attribute(attrs, resource, entry.mapping.SessionKey)
-		entry.agent = attribute(attrs, resource, entry.mapping.SubagentKey)
-		entry.call = attribute(attrs, resource, entry.mapping.ToolCallKeys...)
 		if parent := entry.span.ParentSpanID(); !parent.IsEmpty() {
 			if index, ok := group.bySpan[parent]; ok && index != i {
 				entry.parent = index
@@ -105,9 +114,11 @@ func (p *emberProcessor) reparentGroup(ctx context.Context, group *traceGroup) {
 		}
 	}
 	p.resolveGroup(ctx, group.entries)
+}
+
+func (p *emberProcessor) reparentGroup(group *traceGroup) {
 	for _, entry := range group.entries {
 		if !entry.known {
-			p.noteUnresolvedWorkID(entry.adapter, entry.span.Attributes(), entry.resource.Attributes())
 			p.registry.IncUnresolved()
 			continue
 		}
@@ -172,6 +183,7 @@ func (p *emberProcessor) resolveGroup(ctx context.Context, entries []*spanEntry)
 func (p *emberProcessor) selectRun(ctx context.Context, entry *spanEntry, key registry.Key) bool {
 	snapshot, ok := p.resolve(ctx, key, entry.span.StartTimestamp().AsTime())
 	if ok {
+		p.noteWorkID(&snapshot, key, entry.resource)
 		entry.key, entry.snapshot, entry.known = key, snapshot, true
 	}
 	return ok
