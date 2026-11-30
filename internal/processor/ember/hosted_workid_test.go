@@ -172,6 +172,55 @@ func TestNativeResourceWorkIDAuthority(t *testing.T) {
 			t.Fatalf("base run received speculative native work id %q", got)
 		}
 	})
+	t.Run("descendants inherit a later parent override", func(t *testing.T) {
+		p := newTestProcessor(harness.Mapping{})
+		testSnapshot(p, "parent")
+		testSnapshot(p, "parent/child")
+		childKey := registry.Key{Harness: "synthetic", RunID: "parent/child"}
+		parentKey := registry.Key{Harness: "synthetic", RunID: "parent"}
+		p.registry.RecordParent(childKey, parentKey, "spawn")
+		traces, first := testTraces()
+		child := addSpan(first, testTrace(71), testSpan(1), pcommon.SpanID{}, "invoke_agent", "parent")
+		child.Attributes().PutStr("agent.id", "child")
+		later := traces.ResourceSpans().AppendEmpty()
+		testResource().CopyTo(later.Resource())
+		later.Resource().Attributes().PutStr("ember.work.id", "ISSUE-123")
+		parent := addSpan(later, testTrace(72), testSpan(2), pcommon.SpanID{}, "invoke_agent", "parent")
+		processTestTraces(t, p, traces)
+		if got := stringAttr(child.Attributes(), "ember.work.id"); got != "ISSUE-123" {
+			t.Fatalf("descendant retained fallback work id %q", got)
+		}
+		if got := stringAttr(parent.Attributes(), "ember.work.id"); got != "ISSUE-123" {
+			t.Fatalf("parent work id = %q", got)
+		}
+		if got, ok := p.registry.WorkID(childKey); ok {
+			t.Fatalf("descendant became an independent native authority with %q", got)
+		}
+	})
+	t.Run("later unresolved ancestor refreshes an earlier descendant", func(t *testing.T) {
+		p := newTestProcessor(harness.Mapping{})
+		testSnapshot(p, "parent/child")
+		childKey := registry.Key{Harness: "synthetic", RunID: "parent/child"}
+		parentKey := registry.Key{Harness: "synthetic", RunID: "parent"}
+		p.registry.RecordParent(childKey, parentKey, "spawn")
+		traces, first := testTraces()
+		child := addSpan(first, testTrace(73), testSpan(1), pcommon.SpanID{}, "invoke_agent", "parent")
+		child.Attributes().PutStr("agent.id", "child")
+		later := traces.ResourceSpans().AppendEmpty()
+		testResource().CopyTo(later.Resource())
+		later.Resource().Attributes().PutStr("ember.work.id", "ISSUE-123")
+		parent := addSpan(later, testTrace(74), testSpan(2), pcommon.SpanID{}, "invoke_agent", "parent")
+		processTestTraces(t, p, traces)
+		if got := stringAttr(child.Attributes(), "ember.work.id"); got != "ISSUE-123" {
+			t.Fatalf("descendant did not inherit unresolved parent's work id: %q", got)
+		}
+		if got, ok := p.registry.WorkID(parentKey); !ok || got != "ISSUE-123" {
+			t.Fatalf("unresolved parent native work id = %q, %v", got, ok)
+		}
+		if _, ok := parent.Attributes().Get("ember.work.id"); ok {
+			t.Fatal("unresolved parent was enriched before discovery")
+		}
+	})
 	t.Run("id-less log resources use a later native override", func(t *testing.T) {
 		p := newTestProcessor(harness.Mapping{})
 		testSnapshot(p, "run")

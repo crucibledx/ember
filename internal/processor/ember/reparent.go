@@ -76,17 +76,13 @@ func (p *emberProcessor) processTraces(ctx context.Context, traces ptrace.Traces
 		}
 	}
 	for _, group := range order {
-		p.resolveTraceGroup(ctx, group)
+		p.processTraceGroup(ctx, group)
 	}
 	for _, group := range order {
-		for _, entry := range group.entries {
-			if !entry.known {
-				p.noteUnresolvedWorkID(entry.adapter, entry.span.Attributes(), entry.resource.Attributes())
-			}
-		}
+		p.noteUnresolvedTraceGroup(group)
 	}
 	for _, group := range order {
-		p.reparentGroup(group)
+		p.enrichTraceGroup(group)
 	}
 	for _, group := range order {
 		for _, entry := range group.entries {
@@ -116,16 +112,13 @@ func (p *emberProcessor) resolveTraceGroup(ctx context.Context, group *traceGrou
 	p.resolveGroup(ctx, group.entries)
 }
 
-func (p *emberProcessor) reparentGroup(group *traceGroup) {
+func (p *emberProcessor) processTraceGroup(ctx context.Context, group *traceGroup) {
+	p.resolveTraceGroup(ctx, group)
 	for _, entry := range group.entries {
-		if !entry.known {
-			p.registry.IncUnresolved()
-			continue
+		if entry.known {
+			p.registry.NoteNative(entry.key, entry.span.StartTimestamp().AsTime())
+			p.prepareTool(entry)
 		}
-		p.registry.NoteNative(entry.key, entry.span.StartTimestamp().AsTime())
-		p.prepareTool(entry)
-		p.enrichSpan(entry)
-		restoreAndSplitTool(entry, p.config.Privacy.RestoreToolNames)
 	}
 	for i := range group.entries {
 		if group.entries[i].known {
@@ -136,6 +129,25 @@ func (p *emberProcessor) reparentGroup(group *traceGroup) {
 		if entry.known {
 			p.moveSpan(entry)
 		}
+	}
+}
+
+func (p *emberProcessor) noteUnresolvedTraceGroup(group *traceGroup) {
+	for _, entry := range group.entries {
+		if !entry.known {
+			p.noteUnresolvedWorkID(entry.adapter, entry.span.Attributes(), entry.resource.Attributes())
+			p.registry.IncUnresolved()
+		}
+	}
+}
+
+func (p *emberProcessor) enrichTraceGroup(group *traceGroup) {
+	for _, entry := range group.entries {
+		if !entry.known {
+			continue
+		}
+		p.enrichSpan(entry)
+		restoreAndSplitTool(entry, p.config.Privacy.RestoreToolNames)
 	}
 }
 

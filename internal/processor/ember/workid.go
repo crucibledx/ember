@@ -21,8 +21,18 @@ func (p *emberProcessor) noteWorkID(snapshot *registry.Snapshot, key registry.Ke
 }
 
 func (p *emberProcessor) applyNativeWorkID(snapshot *registry.Snapshot, key registry.Key) {
-	if workID, ok := p.registry.WorkID(key); ok {
-		snapshot.WorkID = workID
+	seen := map[registry.Key]bool{}
+	for !seen[key] {
+		seen[key] = true
+		if workID, ok := p.registry.WorkID(key); ok {
+			snapshot.WorkID = workID
+			return
+		}
+		parent, _, ok := p.registry.Parent(key)
+		if !ok {
+			return
+		}
+		key = parent
 	}
 }
 
