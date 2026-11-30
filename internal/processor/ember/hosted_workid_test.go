@@ -197,6 +197,32 @@ func TestNativeResourceWorkIDAuthority(t *testing.T) {
 			t.Fatalf("descendant became an independent native authority with %q", got)
 		}
 	})
+	t.Run("forest-only descendants inherit a later parent override", func(t *testing.T) {
+		p := newTestProcessor(harness.Mapping{})
+		testSnapshot(p, "parent")
+		testSnapshot(p, "parent/child")
+		childKey := registry.Key{Harness: "synthetic", RunID: "parent/child"}
+		stored, _ := p.registry.Get(childKey)
+		stored.Run.Parent = &harness.ParentRef{SessionID: "parent"}
+		p.registry.Put(stored)
+		traces, first := testTraces()
+		child := addSpan(first, testTrace(75), testSpan(1), pcommon.SpanID{}, "invoke_agent", "parent")
+		child.Attributes().PutStr("agent.id", "child")
+		later := traces.ResourceSpans().AppendEmpty()
+		testResource().CopyTo(later.Resource())
+		later.Resource().Attributes().PutStr("ember.work.id", "ISSUE-123")
+		parent := addSpan(later, testTrace(76), testSpan(2), pcommon.SpanID{}, "invoke_agent", "parent")
+		processTestTraces(t, p, traces)
+		if got := stringAttr(child.Attributes(), "ember.work.id"); got != "ISSUE-123" {
+			t.Fatalf("forest descendant retained fallback work id %q", got)
+		}
+		if got := stringAttr(parent.Attributes(), "ember.work.id"); got != "ISSUE-123" {
+			t.Fatalf("parent work id = %q", got)
+		}
+		if got, ok := p.registry.WorkID(childKey); ok {
+			t.Fatalf("forest descendant became an independent native authority with %q", got)
+		}
+	})
 	t.Run("later unresolved ancestor refreshes an earlier descendant", func(t *testing.T) {
 		p := newTestProcessor(harness.Mapping{})
 		testSnapshot(p, "parent/child")
