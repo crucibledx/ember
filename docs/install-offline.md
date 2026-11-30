@@ -6,11 +6,11 @@ release, then copy both files to the Mac. Replace `0.1.0-alpha.1` below with the
 ```sh
 cd /path/to/the/copied/files
 VERSION=0.1.0-alpha.1
-shasum -a 256 -c "ember_${VERSION}_darwin_arm64.tar.gz.sha256"
-mkdir -p "$HOME/.local"
-tar -xzf "ember_${VERSION}_darwin_arm64.tar.gz" -C "$HOME/.local"
-export PATH="$HOME/.local/bin:$PATH"
-ember version
+shasum -a 256 -c "ember_${VERSION}_darwin_arm64.tar.gz.sha256" &&
+  mkdir -p "$HOME/.local" &&
+  tar -xzf "ember_${VERSION}_darwin_arm64.tar.gz" -C "$HOME/.local" &&
+  export PATH="$HOME/.local/bin:$PATH" &&
+  ember version
 ```
 
 The checksum command must print `OK`. Do not install if it fails. The version output starts with
