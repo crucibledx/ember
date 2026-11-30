@@ -3,7 +3,7 @@
 #   make e2e                     end-to-end tests of the real binary (e2e/, build tag e2e)
 #   make fmt                     gofmt and goimports through golangci-lint
 #   make generate                regenerate cmd/ember/components.go, go.mod and go.sum from builder-config.yaml
-#   make dist [VERSION=x.y.z]    five stripped release binaries in dist/ and the size gate
+#   make dist [VERSION=x.y.z]    five binaries, a darwin-arm64 tarball and checksum, and the size gate
 #   make clean                   remove dist/ and build/
 
 GO ?= go
@@ -74,6 +74,12 @@ generate:
 
 dist: $(BINARIES)
 	$(GO) run ./internal/tools/binarysize "$$MAX_BINARY_MIB" $(BINARIES)
+	$(GO) run ./internal/tools/releasearchive \
+		-version "$${VERSION:-0.1.0-dev}" \
+		-binary dist/ember_darwin_arm64 \
+		-config examples/collector.yaml \
+		-guide docs/install-offline.md \
+		-output-dir dist
 
 # Every target binary is rebuilt (the Go build cache keeps that cheap), after the input checks.
 dist/ember_%: FORCE | release-inputs
