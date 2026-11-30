@@ -277,13 +277,18 @@ func (p *emberProcessor) calculatePlacement(ctx context.Context, group *traceGro
 		return placement{moved: true, trace: parent.trace, newSpan: entry.nativeID, parent: parent.newSpan, hasParent: true}
 	}
 	if entry.span.ParentSpanID().IsEmpty() {
+		if !p.refreshPlacementSnapshot(ctx, entry) {
+			return externalPlacement(entry)
+		}
 		return ownPlacement(entry)
 	}
 	if entry.parent >= 0 {
 		parentEntry := group.entries[entry.parent]
 		parent := p.place(ctx, group, entry.parent)
 		if parentEntry.known && parent.moved {
-			p.recordParent(ctx, entry, parentEntry.key, parentEntry.call)
+			if !p.recordParent(ctx, entry, parentEntry.key, parentEntry.call) {
+				return externalPlacement(entry)
+			}
 			return placement{moved: true, trace: parent.trace, newSpan: entry.nativeID, parent: parent.newSpan, hasParent: true}
 		}
 		return externalPlacement(entry)
@@ -292,7 +297,9 @@ func (p *emberProcessor) calculatePlacement(ctx context.Context, group *traceGro
 	if !ok || !parent.moved {
 		return externalPlacement(entry)
 	}
-	p.recordParent(ctx, entry, parent.run, parent.toolID)
+	if !p.recordParent(ctx, entry, parent.run, parent.toolID) {
+		return externalPlacement(entry)
+	}
 	return placement{moved: true, trace: parent.newTrace, newSpan: entry.nativeID, parent: parent.newSpan, hasParent: true}
 }
 
@@ -310,14 +317,24 @@ func ownPlacement(entry *spanEntry) placement {
 func externalPlacement(entry *spanEntry) placement {
 	return placement{trace: entry.oldTrace, newSpan: entry.oldSpan, parent: entry.span.ParentSpanID(), hasParent: !entry.span.ParentSpanID().IsEmpty()}
 }
-func (p *emberProcessor) recordParent(ctx context.Context, entry *spanEntry, parent registry.Key, call string) {
+func (p *emberProcessor) refreshPlacementSnapshot(ctx context.Context, entry *spanEntry) bool {
+	if !parentSnapshotStale(p.registry, entry.key, entry.snapshot) {
+		return true
+	}
+	snapshot, ok := p.resolve(ctx, entry.key, entry.span.StartTimestamp().AsTime())
+	if !ok {
+		entry.known = false
+		return false
+	}
+	entry.snapshot = snapshot
+	return true
+}
+func (p *emberProcessor) recordParent(ctx context.Context, entry *spanEntry, parent registry.Key, call string) bool {
 	if parent == entry.key {
-		return
+		return true
 	}
 	p.registry.RecordParent(entry.key, parent, call)
-	if snapshot, ok := p.resolve(ctx, entry.key, entry.span.StartTimestamp().AsTime()); ok {
-		entry.snapshot = snapshot
-	}
+	return p.refreshPlacementSnapshot(ctx, entry)
 }
 
 func (p *emberProcessor) moveSpan(entry *spanEntry) {

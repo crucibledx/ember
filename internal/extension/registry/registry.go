@@ -167,7 +167,12 @@ func (r *Registry) ToolCall(key Key, id string) (harness.ToolCall, bool) {
 }
 func (r *Registry) RecordParent(key, parentKey Key, callID string) {
 	r.mu.Lock()
-	r.parents[key] = parent{key: parentKey, call: callID, revision: r.parents[key].revision + 1}
+	previous := r.parents[key]
+	if previous.key == parentKey && previous.call == callID {
+		r.mu.Unlock()
+		return
+	}
+	r.parents[key] = parent{key: parentKey, call: callID, revision: previous.revision + 1}
 	r.mu.Unlock()
 }
 func (r *Registry) Parent(key Key) (Key, string, bool) {

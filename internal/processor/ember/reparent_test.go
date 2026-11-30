@@ -120,6 +120,7 @@ func TestReparent(t *testing.T) {
 
 	t.Run("mixed runs and distinct unknown session", func(t *testing.T) {
 		p := newTestProcessor(harness.Mapping{})
+		useRegistryParentResolver(p)
 		parent := testSnapshot(p, "parent")
 		parent.Run.ToolCalls = []harness.ToolCall{{ID: "parent-call", Name: "task"}}
 		p.registry.Put(parent)
@@ -174,6 +175,7 @@ func TestReparent(t *testing.T) {
 
 	t.Run("external and moved inbound parents", func(t *testing.T) {
 		p := newTestProcessor(harness.Mapping{})
+		useRegistryParentResolver(p)
 		testSnapshot(p, "external")
 		traces, resource := testTraces()
 		span := addSpan(resource, testTrace(9), testSpan(1), testSpan(99), "external", "external")

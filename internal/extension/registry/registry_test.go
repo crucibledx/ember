@@ -156,12 +156,17 @@ func TestRegistryResolveThrottlesFailedParentRefresh(t *testing.T) {
 	}
 	r.RecordParent(key, parent, "spawn")
 	_, _ = r.Resolve(context.Background(), key, time.Time{})
+	if calls != 1 {
+		t.Fatalf("identical parent recording bypassed throttle: calls=%d", calls)
+	}
+	r.RecordParent(key, parent, "changed-call")
+	_, _ = r.Resolve(context.Background(), key, time.Time{})
 	if calls != 2 {
-		t.Fatalf("new parent revision did not refresh immediately: calls=%d", calls)
+		t.Fatalf("changed parent revision did not refresh immediately: calls=%d", calls)
 	}
 	_, _ = r.Resolve(context.Background(), key, time.Time{})
 	if calls != 2 {
-		t.Fatalf("failed new parent revision bypassed throttle: calls=%d", calls)
+		t.Fatalf("failed changed parent revision bypassed throttle: calls=%d", calls)
 	}
 	r.mu.Lock()
 	r.lastResolve[key] = time.Now().Add(-2 * time.Second)

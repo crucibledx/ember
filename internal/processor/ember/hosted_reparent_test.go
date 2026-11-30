@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"go.opentelemetry.io/collector/pdata/pcommon"
+	"go.opentelemetry.io/collector/pdata/ptrace"
 
 	"github.com/crucibledx/ember/internal/extension/registry"
 	"github.com/crucibledx/ember/internal/harness"
@@ -79,20 +80,19 @@ func TestReparentResolveErrorDoesNotRestoreStaleParent(t *testing.T) {
 			processTestTraces(t, p, traces)
 
 			callerTrace, _ := decodeTrace(caller.TraceID)
-			if firstChild.TraceID() != callerTrace {
-				t.Fatalf("first child did not follow moved caller: %s", firstChild.TraceID())
-			}
 			if publishFresh {
-				if secondRoot.TraceID() != callerTrace {
-					t.Fatalf("fresh snapshot published before error was ignored: %s", secondRoot.TraceID())
+				if firstChild.TraceID() != callerTrace || secondRoot.TraceID() != callerTrace {
+					t.Fatalf("fresh snapshot published before error was ignored: first=%s second=%s", firstChild.TraceID(), secondRoot.TraceID())
 				}
 				return
 			}
-			if secondRoot.TraceID() != testTrace(86) {
-				t.Fatalf("stale parent snapshot used after resolver error: %s", secondRoot.TraceID())
+			if firstChild.TraceID() != testTrace(85) || secondRoot.TraceID() != testTrace(86) {
+				t.Fatalf("stale parent snapshot used after resolver error: first=%s second=%s", firstChild.TraceID(), secondRoot.TraceID())
 			}
-			if _, ok := secondRoot.Attributes().Get("ember.work.id"); ok {
-				t.Fatal("timestamp-covered root with stale lineage was enriched")
+			for _, span := range []ptrace.Span{firstChild, secondRoot} {
+				if _, ok := span.Attributes().Get("ember.work.id"); ok {
+					t.Fatal("span with stale lineage was enriched")
+				}
 			}
 		})
 	}
@@ -117,9 +117,7 @@ func TestReparentRefreshesTimestampCoveredParentSnapshot(t *testing.T) {
 	traces, first := testTraces()
 	addSpan(first, testTrace(83), testSpan(1), pcommon.SpanID{}, "caller", "caller")
 	firstChild := addSpan(first, testTrace(83), testSpan(2), testSpan(1), "child", "child")
-	later := traces.ResourceSpans().AppendEmpty()
-	testResource().CopyTo(later.Resource())
-	secondRoot := addSpan(later, testTrace(84), testSpan(3), pcommon.SpanID{}, "child", "child")
+	secondRoot := addSpan(first, testTrace(83), testSpan(3), pcommon.SpanID{}, "child", "child")
 
 	processTestTraces(t, p, traces)
 
