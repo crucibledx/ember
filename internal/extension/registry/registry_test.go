@@ -3,6 +3,7 @@ package registry
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -134,6 +135,40 @@ func TestRegistryResolveRefreshesChangedParentWithinThrottleWindow(t *testing.T)
 	}
 	if calls != 2 {
 		t.Fatalf("refreshed snapshot was not throttled: calls=%d", calls)
+	}
+}
+func TestRegistryResolveThrottlesFailedParentRefresh(t *testing.T) {
+	r := New()
+	key := Key{Harness: "fake", RunID: "child"}
+	r.Put(Snapshot{Run: harness.Run{Harness: key.Harness, SessionID: key.RunID}, TraceID: "standalone"})
+	calls := 0
+	r.SetSource(sourceFunc(func(context.Context, Key, time.Time) (Snapshot, error) {
+		calls++
+		return Snapshot{}, errors.New("discovery failed")
+	}))
+	parent := Key{Harness: "fake", RunID: "caller"}
+	r.RecordParent(key, parent, "spawn")
+	for range 3 {
+		_, _ = r.Resolve(context.Background(), key, time.Time{})
+	}
+	if calls != 1 {
+		t.Fatalf("failed parent refresh bypassed throttle: calls=%d", calls)
+	}
+	r.RecordParent(key, parent, "spawn")
+	_, _ = r.Resolve(context.Background(), key, time.Time{})
+	if calls != 2 {
+		t.Fatalf("new parent revision did not refresh immediately: calls=%d", calls)
+	}
+	_, _ = r.Resolve(context.Background(), key, time.Time{})
+	if calls != 2 {
+		t.Fatalf("failed new parent revision bypassed throttle: calls=%d", calls)
+	}
+	r.mu.Lock()
+	r.lastResolve[key] = time.Now().Add(-2 * time.Second)
+	r.mu.Unlock()
+	_, _ = r.Resolve(context.Background(), key, time.Time{})
+	if calls != 3 {
+		t.Fatalf("parent refresh did not retry after throttle expiry: calls=%d", calls)
 	}
 }
 func TestRegistryResolveRefreshesParentChangedDuringSingleflight(t *testing.T) {

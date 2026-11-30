@@ -31,8 +31,9 @@ type Source interface {
 	Resolve(context.Context, Key, time.Time) (Snapshot, error)
 }
 type parent struct {
-	key  Key
-	call string
+	key      Key
+	call     string
+	revision uint64
 }
 type resolveCall struct {
 	done chan struct{}
@@ -43,6 +44,7 @@ type Registry struct {
 	mu                       sync.RWMutex
 	snaps                    map[Key]Snapshot
 	parents                  map[Key]parent
+	parentAttempts           map[Key]uint64
 	owners                   map[string]Key
 	native                   map[Key]time.Time
 	nativeLast               map[Key]time.Time
@@ -59,7 +61,7 @@ type Registry struct {
 }
 
 func New() *Registry {
-	return &Registry{snaps: map[Key]Snapshot{}, parents: map[Key]parent{}, owners: map[string]Key{}, native: map[Key]time.Time{}, nativeLast: map[Key]time.Time{}, nativeWorkIDs: map[Key]string{}, nativeCalls: map[Key]map[string]string{}, emitted: map[Key]map[string]SpanRef{}, reserved: map[Key]map[string]SpanRef{}, lastResolve: map[Key]time.Time{}, inflight: map[Key]*resolveCall{}, dropped: map[string]uint64{}, started: time.Now()}
+	return &Registry{snaps: map[Key]Snapshot{}, parents: map[Key]parent{}, parentAttempts: map[Key]uint64{}, owners: map[string]Key{}, native: map[Key]time.Time{}, nativeLast: map[Key]time.Time{}, nativeWorkIDs: map[Key]string{}, nativeCalls: map[Key]map[string]string{}, emitted: map[Key]map[string]SpanRef{}, reserved: map[Key]map[string]SpanRef{}, lastResolve: map[Key]time.Time{}, inflight: map[Key]*resolveCall{}, dropped: map[string]uint64{}, started: time.Now()}
 }
 func FromHost(host component.Host, id component.ID) (*Registry, error) {
 	extension, ok := host.GetExtensions()[id]
@@ -165,7 +167,7 @@ func (r *Registry) ToolCall(key Key, id string) (harness.ToolCall, bool) {
 }
 func (r *Registry) RecordParent(key, parentKey Key, callID string) {
 	r.mu.Lock()
-	r.parents[key] = parent{parentKey, callID}
+	r.parents[key] = parent{key: parentKey, call: callID, revision: r.parents[key].revision + 1}
 	r.mu.Unlock()
 }
 func (r *Registry) Parent(key Key) (Key, string, bool) {
@@ -234,7 +236,9 @@ func (r *Registry) Resolve(ctx context.Context, key Key, after time.Time) (Snaps
 			}
 		}
 		parent, hasParent := r.parents[key]
-		if time.Since(r.lastResolve[key]) < time.Second && !parentSnapshotStale(r.snaps[key], parent.key, parent.call, hasParent) {
+		parentStale := parentSnapshotStale(r.snaps[key], parent.key, parent.call, hasParent)
+		parentRefreshDue := parentStale && (attempt > 0 || r.parentAttempts[key] != parent.revision)
+		if time.Since(r.lastResolve[key]) < time.Second && !parentRefreshDue {
 			r.mu.Unlock()
 			s, ok := r.Get(key)
 			if !ok {
@@ -249,6 +253,9 @@ func (r *Registry) Resolve(ctx context.Context, key Key, after time.Time) (Snaps
 		}
 		call := &resolveCall{done: make(chan struct{})}
 		r.inflight[key] = call
+		if parentStale {
+			r.parentAttempts[key] = parent.revision
+		}
 		r.lastResolve[key] = time.Now()
 		r.mu.Unlock()
 		snapshot, err := source.Resolve(ctx, key, after)
