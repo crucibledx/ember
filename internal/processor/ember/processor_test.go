@@ -3,7 +3,6 @@ package ember
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -70,25 +69,6 @@ func testSnapshot(p *emberProcessor, id string) registry.Snapshot {
 		ToolSpans: map[string]registry.SpanRef{}}
 	p.registry.Put(snapshot)
 	return snapshot
-}
-
-func useRegistryParentResolver(p *emberProcessor) {
-	p.resolveFn = func(_ context.Context, key registry.Key, _ time.Time) (registry.Snapshot, error) {
-		snapshot, found := p.registry.Get(key)
-		if !found {
-			return registry.Snapshot{}, errors.New("run not found")
-		}
-		parentKey, call, ok := p.registry.Parent(key)
-		if ok {
-			parent, _ := p.registry.Get(parentKey)
-			snapshot.Run.Parent = &harness.ParentRef{SessionID: parentKey.RunID, ToolCallID: call}
-			snapshot.TraceID = parent.TraceID
-			snapshot.RootKey = parent.RootKey
-			snapshot.RootSessionID = parent.RootSessionID
-			p.registry.Put(snapshot)
-		}
-		return snapshot, nil
-	}
 }
 
 func testResource() pcommon.Resource {

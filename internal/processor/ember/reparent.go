@@ -20,6 +20,7 @@ type spanEntry struct {
 	key                       registry.Key
 	snapshot                  registry.Snapshot
 	known                     bool
+	enrich                    bool
 	session                   string
 	agent                     string
 	call                      string
@@ -143,7 +144,7 @@ func (p *emberProcessor) noteUnresolvedTraceGroup(group *traceGroup) {
 
 func (p *emberProcessor) enrichTraceGroup(group *traceGroup) {
 	for _, entry := range group.entries {
-		if !entry.known {
+		if !entry.known || !entry.enrich {
 			continue
 		}
 		p.enrichSpan(entry)
@@ -197,6 +198,7 @@ func (p *emberProcessor) selectRun(ctx context.Context, entry *spanEntry, key re
 	if ok {
 		p.noteWorkID(&snapshot, key, entry.resource)
 		entry.key, entry.snapshot, entry.known = key, snapshot, true
+		entry.enrich = true
 	}
 	return ok
 }
@@ -246,9 +248,6 @@ func (p *emberProcessor) prepareTool(entry *spanEntry) {
 		entry.nativeID = decoded
 	}
 	if linked {
-		if file.TraceID == "" {
-			file.TraceID = entry.snapshot.TraceID
-		}
 		entry.fileLink = &file
 	}
 }
@@ -278,6 +277,8 @@ func (p *emberProcessor) calculatePlacement(ctx context.Context, group *traceGro
 	}
 	if entry.span.ParentSpanID().IsEmpty() {
 		if !p.refreshPlacementSnapshot(ctx, entry) {
+			entry.known = false
+			entry.enrich = false
 			return externalPlacement(entry)
 		}
 		return ownPlacement(entry)
@@ -323,10 +324,10 @@ func (p *emberProcessor) refreshPlacementSnapshot(ctx context.Context, entry *sp
 	}
 	snapshot, ok := p.resolve(ctx, entry.key, entry.span.StartTimestamp().AsTime())
 	if !ok {
-		entry.known = false
 		return false
 	}
 	entry.snapshot = snapshot
+	entry.enrich = true
 	return true
 }
 func (p *emberProcessor) recordParent(ctx context.Context, entry *spanEntry, parent registry.Key, call string) bool {
@@ -334,7 +335,11 @@ func (p *emberProcessor) recordParent(ctx context.Context, entry *spanEntry, par
 		return true
 	}
 	p.registry.RecordParent(entry.key, parent, call)
-	return p.refreshPlacementSnapshot(ctx, entry)
+	if !p.refreshPlacementSnapshot(ctx, entry) {
+		entry.enrich = false
+		entry.fileLink = nil
+	}
+	return true
 }
 
 func (p *emberProcessor) moveSpan(entry *spanEntry) {
@@ -368,6 +373,9 @@ func (p *emberProcessor) remapLinks(entry *spanEntry) {
 	}
 	if entry.fileLink == nil {
 		return
+	}
+	if entry.fileLink.TraceID == "" {
+		entry.fileLink.TraceID = entry.snapshot.TraceID
 	}
 	trace, traceOK := decodeTrace(entry.fileLink.TraceID)
 	span, spanOK := decodeSpan(entry.fileLink.SpanID)

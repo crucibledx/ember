@@ -12,6 +12,7 @@ import (
 
 	"github.com/crucibledx/ember/internal/extension/registry"
 	"github.com/crucibledx/ember/internal/harness"
+	"github.com/crucibledx/ember/internal/tree"
 )
 
 func TestReparentChildFirstPrefersParentRun(t *testing.T) {
@@ -86,8 +87,11 @@ func TestReparentResolveErrorDoesNotRestoreStaleParent(t *testing.T) {
 				}
 				return
 			}
-			if firstChild.TraceID() != testTrace(85) || secondRoot.TraceID() != testTrace(86) {
-				t.Fatalf("stale parent snapshot used after resolver error: first=%s second=%s", firstChild.TraceID(), secondRoot.TraceID())
+			if firstChild.TraceID() != callerTrace {
+				t.Fatalf("inbound remap was discarded after resolver error: %s", firstChild.TraceID())
+			}
+			if secondRoot.TraceID() != testTrace(86) {
+				t.Fatalf("stale parent snapshot used after resolver error: %s", secondRoot.TraceID())
 			}
 			for _, span := range []ptrace.Span{firstChild, secondRoot} {
 				if _, ok := span.Attributes().Get("ember.work.id"); ok {
@@ -95,6 +99,34 @@ func TestReparentResolveErrorDoesNotRestoreStaleParent(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+func TestRemapLinksUsesRefreshedSnapshotTrace(t *testing.T) {
+	p := newTestProcessor(harness.Mapping{})
+	caller := testSnapshot(p, "caller")
+	standalone := testSnapshot(p, "child")
+	childKey := registry.Key{Harness: "synthetic", RunID: "child"}
+	callerKey := registry.Key{Harness: "synthetic", RunID: "caller"}
+	p.registry.RecordParent(childKey, callerKey, "spawn")
+	p.resolveFn = func(_ context.Context, _ registry.Key, _ time.Time) (registry.Snapshot, error) {
+		resolved := standalone
+		resolved.TraceID = caller.TraceID
+		resolved.RootSessionID = "caller"
+		resolved.Run.Parent = &harness.ParentRef{SessionID: "caller", ToolCallID: "spawn"}
+		p.registry.Put(resolved)
+		return resolved, nil
+	}
+	_, resource := testTraces()
+	span := addSpan(resource, testTrace(87), testSpan(1), pcommon.SpanID{}, "tool child", "child")
+	entry := &spanEntry{span: span, registry: p.registry, key: childKey, snapshot: standalone, known: true, enrich: true,
+		fileLink: &registry.SpanRef{SpanID: tree.ToolSpanID("synthetic", "spawn")}}
+	if !p.refreshPlacementSnapshot(context.Background(), entry) {
+		t.Fatal("parent snapshot refresh failed")
+	}
+	p.remapLinks(entry)
+	wantTrace, _ := decodeTrace(caller.TraceID)
+	if span.Links().Len() != 1 || span.Links().At(0).TraceID() != wantTrace {
+		t.Fatalf("file tool link did not use refreshed caller trace: links=%d", span.Links().Len())
 	}
 }
 func TestReparentRefreshesTimestampCoveredParentSnapshot(t *testing.T) {
