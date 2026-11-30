@@ -5,8 +5,8 @@ on:
   pull_request:
   push:
     branches: [main]
-  # Manual release build: Nazar runs it to get the five binaries as workflow artifacts. Nothing is tagged or
-  # published; agents never dispatch it.
+  # Manual release build: Nazar runs it to get the five binaries and the offline darwin-arm64 archive with its
+  # checksum as workflow artifacts. Nothing is tagged or published; agents never dispatch it.
   workflow_dispatch:
     inputs:
       version:
@@ -105,7 +105,7 @@ jobs:
           # Any recipe exports VERSION to its shell; golangci-lint-version is the cheapest one.
           make -s golangci-lint-version 'VERSION=$(shell touch "$$RUNNER_TEMP/ran")1.2.3' >/dev/null
           test ! -e "$RUNNER_TEMP/ran" || fail "make ran a command from an input"
-      - name: Build five targets, print sizes, enforce the size gate
+      - name: Build five targets, package darwin-arm64, print sizes, enforce the size gate
         # bash runs with pipefail, so a failing build or size gate fails the step despite tee.
         shell: bash
         env:
@@ -115,7 +115,7 @@ jobs:
           # -s keeps make's command echo out of the size report.
           make -s dist | tee "$RUNNER_TEMP/sizes.txt"
           {
-            echo "### ember binary sizes (limit ${MAX_BINARY_MIB} MiB)"
+            echo "### ember release artifacts (binary limit ${MAX_BINARY_MIB} MiB)"
             echo '```'
             cat "$RUNNER_TEMP/sizes.txt"
             echo '```'
@@ -124,6 +124,8 @@ jobs:
         run: |
           dist/ember_linux_amd64 version
           dist/ember_linux_amd64 version --json
+      - name: Validate the shipped offline collector config
+        run: dist/ember_linux_amd64 run validate --config examples/collector.yaml
       - name: Upload binaries (manual release build only)
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v7
