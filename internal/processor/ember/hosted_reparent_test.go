@@ -2,6 +2,8 @@ package ember
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -50,6 +52,82 @@ func TestReparentBaseFallbackPrecedesGroupRoot(t *testing.T) {
 	}
 }
 
+func TestReparentResolveErrorDoesNotRestoreStaleParent(t *testing.T) {
+	for _, publishFresh := range []bool{false, true} {
+		t.Run(fmt.Sprintf("publish_fresh_%t", publishFresh), func(t *testing.T) {
+			p := newTestProcessor(harness.Mapping{})
+			caller := testSnapshot(p, "caller")
+			standalone := testSnapshot(p, "child")
+			childKey := registry.Key{Harness: "synthetic", RunID: "child"}
+			p.resolveFn = func(_ context.Context, _ registry.Key, _ time.Time) (registry.Snapshot, error) {
+				if parent, call, ok := p.registry.Parent(childKey); ok && publishFresh {
+					fresh := standalone
+					fresh.TraceID = caller.TraceID
+					fresh.RootSessionID = "caller"
+					fresh.Run.Parent = &harness.ParentRef{SessionID: parent.RunID, ToolCallID: call}
+					p.registry.Put(fresh)
+				}
+				return registry.Snapshot{}, errors.New("resolver unavailable")
+			}
+			traces, first := testTraces()
+			addSpan(first, testTrace(85), testSpan(1), pcommon.SpanID{}, "caller", "caller")
+			firstChild := addSpan(first, testTrace(85), testSpan(2), testSpan(1), "child", "child")
+			later := traces.ResourceSpans().AppendEmpty()
+			testResource().CopyTo(later.Resource())
+			secondRoot := addSpan(later, testTrace(86), testSpan(3), pcommon.SpanID{}, "child", "child")
+
+			processTestTraces(t, p, traces)
+
+			callerTrace, _ := decodeTrace(caller.TraceID)
+			if firstChild.TraceID() != callerTrace {
+				t.Fatalf("first child did not follow moved caller: %s", firstChild.TraceID())
+			}
+			if publishFresh {
+				if secondRoot.TraceID() != callerTrace {
+					t.Fatalf("fresh snapshot published before error was ignored: %s", secondRoot.TraceID())
+				}
+				return
+			}
+			if secondRoot.TraceID() != testTrace(86) {
+				t.Fatalf("stale parent snapshot used after resolver error: %s", secondRoot.TraceID())
+			}
+			if _, ok := secondRoot.Attributes().Get("ember.work.id"); ok {
+				t.Fatal("timestamp-covered root with stale lineage was enriched")
+			}
+		})
+	}
+}
+func TestReparentRefreshesTimestampCoveredParentSnapshot(t *testing.T) {
+	p := newTestProcessor(harness.Mapping{})
+	caller := testSnapshot(p, "caller")
+	standalone := testSnapshot(p, "child")
+	childKey := registry.Key{Harness: "synthetic", RunID: "child"}
+	parentSeen := false
+	p.resolveFn = func(_ context.Context, _ registry.Key, _ time.Time) (registry.Snapshot, error) {
+		resolved := standalone
+		if parent, call, ok := p.registry.Parent(childKey); ok && parent.RunID == "caller" {
+			parentSeen = true
+			resolved.TraceID = caller.TraceID
+			resolved.RootSessionID = "caller"
+			resolved.Run.Parent = &harness.ParentRef{SessionID: "caller", ToolCallID: call}
+		}
+		p.registry.Put(resolved)
+		return resolved, nil
+	}
+	traces, first := testTraces()
+	addSpan(first, testTrace(83), testSpan(1), pcommon.SpanID{}, "caller", "caller")
+	firstChild := addSpan(first, testTrace(83), testSpan(2), testSpan(1), "child", "child")
+	later := traces.ResourceSpans().AppendEmpty()
+	testResource().CopyTo(later.Resource())
+	secondRoot := addSpan(later, testTrace(84), testSpan(3), pcommon.SpanID{}, "child", "child")
+
+	processTestTraces(t, p, traces)
+
+	wantTrace, _ := decodeTrace(caller.TraceID)
+	if !parentSeen || firstChild.TraceID() != wantTrace || secondRoot.TraceID() != wantTrace {
+		t.Fatalf("covered parent refresh parentSeen=%v first=%s second=%s want=%s", parentSeen, firstChild.TraceID(), secondRoot.TraceID(), wantTrace)
+	}
+}
 func TestReparentParentPropagationPrecedesLaterGroupResolution(t *testing.T) {
 	p := newTestProcessor(harness.Mapping{})
 	caller := testSnapshot(p, "caller")
@@ -58,10 +136,11 @@ func TestReparentParentPropagationPrecedesLaterGroupResolution(t *testing.T) {
 	parentSeen := false
 	p.resolveFn = func(_ context.Context, _ registry.Key, _ time.Time) (registry.Snapshot, error) {
 		resolved := standalone
-		if parent, _, ok := p.registry.Parent(childKey); ok && parent.RunID == "caller" {
+		if parent, call, ok := p.registry.Parent(childKey); ok && parent.RunID == "caller" {
 			parentSeen = true
 			resolved.TraceID = caller.TraceID
 			resolved.RootSessionID = "caller"
+			resolved.Run.Parent = &harness.ParentRef{SessionID: "caller", ToolCallID: call}
 		}
 		p.registry.Put(resolved)
 		return resolved, nil

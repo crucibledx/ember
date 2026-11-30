@@ -122,7 +122,7 @@ func (p *emberProcessor) processTraceGroup(ctx context.Context, group *traceGrou
 	}
 	for i := range group.entries {
 		if group.entries[i].known {
-			p.place(group, i)
+			p.place(ctx, group, i)
 		}
 	}
 	for _, entry := range group.entries {
@@ -253,7 +253,7 @@ func (p *emberProcessor) prepareTool(entry *spanEntry) {
 	}
 }
 
-func (p *emberProcessor) place(group *traceGroup, index int) placement {
+func (p *emberProcessor) place(ctx context.Context, group *traceGroup, index int) placement {
 	entry := group.entries[index]
 	if entry.state == 2 {
 		return entry.placement
@@ -262,15 +262,15 @@ func (p *emberProcessor) place(group *traceGroup, index int) placement {
 		return externalPlacement(entry)
 	}
 	entry.state = 1
-	entry.placement = p.calculatePlacement(group, index)
+	entry.placement = p.calculatePlacement(ctx, group, index)
 	entry.state = 2
 	return entry.placement
 }
 
-func (p *emberProcessor) calculatePlacement(group *traceGroup, index int) placement {
+func (p *emberProcessor) calculatePlacement(ctx context.Context, group *traceGroup, index int) placement {
 	entry := group.entries[index]
 	if entry.parent >= 0 && group.entries[entry.parent].known && group.entries[entry.parent].key == entry.key {
-		parent := p.place(group, entry.parent)
+		parent := p.place(ctx, group, entry.parent)
 		if !parent.moved {
 			return externalPlacement(entry)
 		}
@@ -281,9 +281,9 @@ func (p *emberProcessor) calculatePlacement(group *traceGroup, index int) placem
 	}
 	if entry.parent >= 0 {
 		parentEntry := group.entries[entry.parent]
-		parent := p.place(group, entry.parent)
+		parent := p.place(ctx, group, entry.parent)
 		if parentEntry.known && parent.moved {
-			p.recordParent(entry, parentEntry.key, parentEntry.call)
+			p.recordParent(ctx, entry, parentEntry.key, parentEntry.call)
 			return placement{moved: true, trace: parent.trace, newSpan: entry.nativeID, parent: parent.newSpan, hasParent: true}
 		}
 		return externalPlacement(entry)
@@ -292,7 +292,7 @@ func (p *emberProcessor) calculatePlacement(group *traceGroup, index int) placem
 	if !ok || !parent.moved {
 		return externalPlacement(entry)
 	}
-	p.recordParent(entry, parent.run, parent.toolID)
+	p.recordParent(ctx, entry, parent.run, parent.toolID)
 	return placement{moved: true, trace: parent.newTrace, newSpan: entry.nativeID, parent: parent.newSpan, hasParent: true}
 }
 
@@ -310,9 +310,13 @@ func ownPlacement(entry *spanEntry) placement {
 func externalPlacement(entry *spanEntry) placement {
 	return placement{trace: entry.oldTrace, newSpan: entry.oldSpan, parent: entry.span.ParentSpanID(), hasParent: !entry.span.ParentSpanID().IsEmpty()}
 }
-func (p *emberProcessor) recordParent(entry *spanEntry, parent registry.Key, call string) {
-	if parent != entry.key {
-		p.registry.RecordParent(entry.key, parent, call)
+func (p *emberProcessor) recordParent(ctx context.Context, entry *spanEntry, parent registry.Key, call string) {
+	if parent == entry.key {
+		return
+	}
+	p.registry.RecordParent(entry.key, parent, call)
+	if snapshot, ok := p.resolve(ctx, entry.key, entry.span.StartTimestamp().AsTime()); ok {
+		entry.snapshot = snapshot
 	}
 }
 

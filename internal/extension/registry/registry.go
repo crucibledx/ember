@@ -174,6 +174,9 @@ func (r *Registry) Parent(key Key) (Key, string, bool) {
 	p, ok := r.parents[key]
 	return p.key, p.call, ok
 }
+func parentSnapshotStale(snapshot Snapshot, parent Key, call string, ok bool) bool {
+	return ok && (snapshot.Run.Parent == nil || snapshot.Run.Parent.SessionID != parent.RunID || snapshot.Run.Parent.ToolCallID != call)
+}
 func (r *Registry) NoteWorkID(key Key, workID string) {
 	if workID == "" {
 		return
@@ -208,52 +211,63 @@ func (r *Registry) IncUnresolved()           { r.mu.Lock(); r.unresolved++; r.mu
 func (r *Registry) IncHashKeyMismatch()      { r.mu.Lock(); r.hashMismatch++; r.mu.Unlock() }
 func (r *Registry) RecordDropped(key string) { r.mu.Lock(); r.dropped[key]++; r.mu.Unlock() }
 func (r *Registry) Resolve(ctx context.Context, key Key, after time.Time) (Snapshot, error) {
-	r.mu.Lock()
-	if call := r.inflight[key]; call != nil {
-		r.mu.Unlock()
-		select {
-		case <-call.done:
-			if call.err != nil {
-				return Snapshot{}, call.err
+	for attempt := 0; ; attempt++ {
+		r.mu.Lock()
+		if call := r.inflight[key]; call != nil {
+			r.mu.Unlock()
+			select {
+			case <-call.done:
+				if call.err != nil {
+					return Snapshot{}, call.err
+				}
+				s, ok := r.Get(key)
+				if !ok {
+					return Snapshot{}, errors.New("resolved run not found")
+				}
+				parentKey, parentCall, hasParent := r.Parent(key)
+				if attempt == 0 && parentSnapshotStale(s, parentKey, parentCall, hasParent) {
+					continue
+				}
+				return s, nil
+			case <-ctx.Done():
+				return Snapshot{}, ctx.Err()
 			}
+		}
+		parent, hasParent := r.parents[key]
+		if time.Since(r.lastResolve[key]) < time.Second && !parentSnapshotStale(r.snaps[key], parent.key, parent.call, hasParent) {
+			r.mu.Unlock()
 			s, ok := r.Get(key)
 			if !ok {
-				return Snapshot{}, errors.New("resolved run not found")
+				return Snapshot{}, errors.New("run not found")
 			}
 			return s, nil
-		case <-ctx.Done():
-			return Snapshot{}, ctx.Err()
 		}
-	}
-	if time.Since(r.lastResolve[key]) < time.Second {
-		r.mu.Unlock()
-		s, ok := r.Get(key)
-		if !ok {
-			return Snapshot{}, errors.New("run not found")
+		source := r.source
+		if source == nil {
+			r.mu.Unlock()
+			return Snapshot{}, errors.New("registry source is not configured")
 		}
-		return s, nil
-	}
-	source := r.source
-	if source == nil {
+		call := &resolveCall{done: make(chan struct{})}
+		r.inflight[key] = call
+		r.lastResolve[key] = time.Now()
 		r.mu.Unlock()
-		return Snapshot{}, errors.New("registry source is not configured")
+		snapshot, err := source.Resolve(ctx, key, after)
+		if err == nil {
+			r.Put(snapshot)
+		}
+		r.mu.Lock()
+		delete(r.inflight, key)
+		call.err = err
+		close(call.done)
+		r.mu.Unlock()
+		if err != nil {
+			return Snapshot{}, err
+		}
+		snapshot, _ = r.Get(key)
+		parentKey, parentCall, hasParent := r.Parent(key)
+		if attempt == 0 && parentSnapshotStale(snapshot, parentKey, parentCall, hasParent) {
+			continue
+		}
+		return snapshot, nil
 	}
-	call := &resolveCall{done: make(chan struct{})}
-	r.inflight[key] = call
-	r.lastResolve[key] = time.Now()
-	r.mu.Unlock()
-	snapshot, err := source.Resolve(ctx, key, after)
-	if err == nil {
-		r.Put(snapshot)
-	}
-	r.mu.Lock()
-	delete(r.inflight, key)
-	call.err = err
-	close(call.done)
-	r.mu.Unlock()
-	if err != nil {
-		return Snapshot{}, err
-	}
-	snapshot, _ = r.Get(key)
-	return snapshot, nil
 }

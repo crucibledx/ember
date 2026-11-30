@@ -179,6 +179,9 @@ func TestNativeResourceWorkIDAuthority(t *testing.T) {
 		childKey := registry.Key{Harness: "synthetic", RunID: "parent/child"}
 		parentKey := registry.Key{Harness: "synthetic", RunID: "parent"}
 		p.registry.RecordParent(childKey, parentKey, "spawn")
+		stored, _ := p.registry.Get(childKey)
+		stored.Run.Parent = &harness.ParentRef{SessionID: "parent", ToolCallID: "spawn"}
+		p.registry.Put(stored)
 		traces, first := testTraces()
 		child := addSpan(first, testTrace(71), testSpan(1), pcommon.SpanID{}, "invoke_agent", "parent")
 		child.Attributes().PutStr("agent.id", "child")
@@ -229,6 +232,9 @@ func TestNativeResourceWorkIDAuthority(t *testing.T) {
 		childKey := registry.Key{Harness: "synthetic", RunID: "parent/child"}
 		parentKey := registry.Key{Harness: "synthetic", RunID: "parent"}
 		p.registry.RecordParent(childKey, parentKey, "spawn")
+		stored, _ := p.registry.Get(childKey)
+		stored.Run.Parent = &harness.ParentRef{SessionID: "parent", ToolCallID: "spawn"}
+		p.registry.Put(stored)
 		traces, first := testTraces()
 		child := addSpan(first, testTrace(73), testSpan(1), pcommon.SpanID{}, "invoke_agent", "parent")
 		child.Attributes().PutStr("agent.id", "child")

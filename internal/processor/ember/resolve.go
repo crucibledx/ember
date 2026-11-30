@@ -56,10 +56,14 @@ func baseRun(id string) string {
 func candidateMatches(session string, key registry.Key) bool {
 	return session == "" || baseRun(key.RunID) == session
 }
+func parentSnapshotStale(r *registry.Registry, key registry.Key, snapshot registry.Snapshot) bool {
+	parent, call, ok := r.Parent(key)
+	return ok && (snapshot.Run.Parent == nil || snapshot.Run.Parent.SessionID != parent.RunID || snapshot.Run.Parent.ToolCallID != call)
+}
 
 func (p *emberProcessor) resolve(ctx context.Context, key registry.Key, at time.Time) (registry.Snapshot, bool) {
 	snapshot, found := p.registry.Get(key)
-	if found && (at.IsZero() || !snapshot.LastRecord.IsZero() && !at.After(snapshot.LastRecord)) {
+	if found && !parentSnapshotStale(p.registry, key, snapshot) && (at.IsZero() || !snapshot.LastRecord.IsZero() && !at.After(snapshot.LastRecord)) {
 		return snapshot, true
 	}
 	resolve := p.resolveFn
@@ -67,13 +71,18 @@ func (p *emberProcessor) resolve(ctx context.Context, key registry.Key, at time.
 		resolve = p.registry.Resolve
 	}
 	resolved, err := resolve(ctx, key, at)
-	if err == nil {
+	if err == nil && !parentSnapshotStale(p.registry, key, resolved) {
 		return resolved, true
 	}
-	if found {
+	if current, ok := p.registry.Get(key); ok && !parentSnapshotStale(p.registry, key, current) {
+		return current, true
+	}
+	if found && !parentSnapshotStale(p.registry, key, snapshot) {
 		return snapshot, true
 	}
-	p.settings.Logger.Debug("native run is unresolved", zap.String("harness", key.Harness), zap.String("run", key.RunID), zap.Error(err))
+	if err != nil {
+		p.settings.Logger.Debug("native run is unresolved", zap.String("harness", key.Harness), zap.String("run", key.RunID), zap.Error(err))
+	}
 	return registry.Snapshot{}, false
 }
 

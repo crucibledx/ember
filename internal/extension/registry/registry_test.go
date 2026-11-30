@@ -100,3 +100,89 @@ func TestRegistryResolveSingleflight(t *testing.T) {
 		t.Fatal("resolve was not throttled")
 	}
 }
+
+type sourceFunc func(context.Context, Key, time.Time) (Snapshot, error)
+
+func (f sourceFunc) Resolve(ctx context.Context, key Key, after time.Time) (Snapshot, error) {
+	return f(ctx, key, after)
+}
+
+func TestRegistryResolveRefreshesChangedParentWithinThrottleWindow(t *testing.T) {
+	r := New()
+	key := Key{Harness: "fake", RunID: "child"}
+	calls := 0
+	r.SetSource(sourceFunc(func(_ context.Context, key Key, _ time.Time) (Snapshot, error) {
+		calls++
+		snapshot := Snapshot{Run: harness.Run{Harness: key.Harness, SessionID: key.RunID}, TraceID: "standalone"}
+		if parent, call, ok := r.Parent(key); ok {
+			snapshot.Run.Parent = &harness.ParentRef{SessionID: parent.RunID, ToolCallID: call}
+			snapshot.TraceID = "caller"
+		}
+		return snapshot, nil
+	}))
+	first, err := r.Resolve(context.Background(), key, time.Time{})
+	if err != nil || first.TraceID != "standalone" {
+		t.Fatalf("first resolve = %q, %v", first.TraceID, err)
+	}
+	r.RecordParent(key, Key{Harness: "fake", RunID: "caller"}, "spawn")
+	second, err := r.Resolve(context.Background(), key, time.Time{})
+	if err != nil || second.TraceID != "caller" || calls != 2 {
+		t.Fatalf("parent refresh = %q, %v, calls=%d", second.TraceID, err, calls)
+	}
+	if _, err := r.Resolve(context.Background(), key, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 2 {
+		t.Fatalf("refreshed snapshot was not throttled: calls=%d", calls)
+	}
+}
+func TestRegistryResolveRefreshesParentChangedDuringSingleflight(t *testing.T) {
+	r := New()
+	key := Key{Harness: "fake", RunID: "child"}
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var calls atomic.Int64
+	r.SetSource(sourceFunc(func(_ context.Context, key Key, _ time.Time) (Snapshot, error) {
+		call := calls.Add(1)
+		snapshot := Snapshot{Run: harness.Run{Harness: key.Harness, SessionID: key.RunID}, TraceID: "standalone"}
+		if call == 1 {
+			close(started)
+			<-release
+			return snapshot, nil
+		}
+		if parent, parentCall, ok := r.Parent(key); ok {
+			snapshot.Run.Parent = &harness.ParentRef{SessionID: parent.RunID, ToolCallID: parentCall}
+			snapshot.TraceID = "caller"
+		}
+		return snapshot, nil
+	}))
+	type result struct {
+		snapshot Snapshot
+		err      error
+	}
+	results := make(chan result, 2)
+	resolve := func() {
+		snapshot, err := r.Resolve(context.Background(), key, time.Time{})
+		results <- result{snapshot, err}
+	}
+	go resolve()
+	<-started
+	waiterReady := make(chan struct{})
+	go func() {
+		close(waiterReady)
+		resolve()
+	}()
+	<-waiterReady
+	time.Sleep(10 * time.Millisecond)
+	r.RecordParent(key, Key{Harness: "fake", RunID: "caller"}, "spawn")
+	close(release)
+	for range 2 {
+		result := <-results
+		if result.err != nil || result.snapshot.TraceID != "caller" {
+			t.Fatalf("resolution after parent change = %q, %v", result.snapshot.TraceID, result.err)
+		}
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("source calls = %d, want one stale attempt and one refresh", calls.Load())
+	}
+}
