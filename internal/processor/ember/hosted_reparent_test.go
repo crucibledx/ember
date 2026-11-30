@@ -129,6 +129,36 @@ func TestRemapLinksUsesRefreshedSnapshotTrace(t *testing.T) {
 		t.Fatalf("file tool link did not use refreshed caller trace: links=%d", span.Links().Len())
 	}
 }
+func TestReparentRefreshFailurePreservesCommittedFileToolLink(t *testing.T) {
+	p := newTestProcessor(harness.Mapping{})
+	caller := testSnapshot(p, "caller")
+	standalone := testSnapshot(p, "child")
+	childKey := registry.Key{Harness: "synthetic", RunID: "child"}
+	file := registry.SpanRef{TraceID: standalone.TraceID, SpanID: tree.ToolSpanID("synthetic", "spawn")}
+	p.registry.RestoreFile(childKey, "spawn", file)
+	p.resolveFn = func(context.Context, registry.Key, time.Time) (registry.Snapshot, error) {
+		return registry.Snapshot{}, errors.New("resolver unavailable")
+	}
+	traces, resource := testTraces()
+	addSpan(resource, testTrace(88), testSpan(1), pcommon.SpanID{}, "caller", "caller")
+	child := addSpan(resource, testTrace(88), testSpan(2), testSpan(1), "tool child", "child")
+	child.Attributes().PutStr("call.id", "spawn")
+
+	processTestTraces(t, p, traces)
+
+	callerTrace, _ := decodeTrace(caller.TraceID)
+	fileTrace, _ := decodeTrace(file.TraceID)
+	fileSpan, _ := decodeSpan(file.SpanID)
+	if child.TraceID() != callerTrace {
+		t.Fatalf("inbound tool lost caller remap: %s", child.TraceID())
+	}
+	if child.Links().Len() != 1 || child.Links().At(0).TraceID() != fileTrace || child.Links().At(0).SpanID() != fileSpan {
+		t.Fatalf("committed file tool link was not preserved: links=%d", child.Links().Len())
+	}
+	if _, ok := child.Attributes().Get("ember.work.id"); ok {
+		t.Fatal("tool span with stale lineage was enriched")
+	}
+}
 func TestReparentRefreshesTimestampCoveredParentSnapshot(t *testing.T) {
 	p := newTestProcessor(harness.Mapping{})
 	caller := testSnapshot(p, "caller")

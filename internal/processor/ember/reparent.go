@@ -337,7 +337,6 @@ func (p *emberProcessor) recordParent(ctx context.Context, entry *spanEntry, par
 	p.registry.RecordParent(entry.key, parent, call)
 	if !p.refreshPlacementSnapshot(ctx, entry) {
 		entry.enrich = false
-		entry.fileLink = nil
 	}
 	return true
 }
@@ -375,6 +374,9 @@ func (p *emberProcessor) remapLinks(entry *spanEntry) {
 		return
 	}
 	if entry.fileLink.TraceID == "" {
+		if !entry.enrich {
+			return
+		}
 		entry.fileLink.TraceID = entry.snapshot.TraceID
 	}
 	trace, traceOK := decodeTrace(entry.fileLink.TraceID)
