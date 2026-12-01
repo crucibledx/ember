@@ -137,6 +137,11 @@ func (c *core) Poll(ctx context.Context) error {
 		}
 		c.updateRun(run, files)
 	}
+	for key := range c.empty {
+		if !seen[key] {
+			delete(c.empty, key)
+		}
+	}
 	c.applyParents()
 	c.applyRegistryOwners()
 	c.applyRegistryWorkIDs()
