@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -32,7 +33,14 @@ func setupHome(t *testing.T, listen string) (string, []string) {
 
 func TestSetupDryRunApplyUndo(t *testing.T) {
 	home, env := setupHome(t, "127.0.0.1:0")
+	// A profile --profile edits on this OS.
 	zshrc := filepath.Join(home, ".zshrc")
+	if runtime.GOOS == "windows" {
+		zshrc = filepath.Join(home, "Documents", "WindowsPowerShell", "Microsoft.PowerShell_profile.ps1")
+		if err := os.MkdirAll(filepath.Dir(zshrc), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := os.WriteFile(zshrc, []byte("# mine\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +78,7 @@ func TestSetupDryRunApplyUndo(t *testing.T) {
 		t.Fatalf("undo --force: exit %d\n%s%s", res.ExitCode, res.Stdout, res.Stderr)
 	}
 	if got, err := os.ReadFile(zshrc); err != nil || string(got) != "# mine\n" {
-		t.Errorf(".zshrc after undo = %q (err %v)", got, err)
+		t.Errorf("%s after undo = %q (err %v)", zshrc, got, err)
 	}
 	if _, err := os.Stat(filepath.Join(home, ".ember", "env.sh")); !os.IsNotExist(err) {
 		t.Errorf("undo left env.sh (err %v)", err)
