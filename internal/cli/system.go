@@ -3,21 +3,19 @@ package cli
 import (
 	"context"
 	"crypto/rand"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"net"
-	"net/http"
 	"os"
 	"os/exec"
-	"os/user"
 	"path/filepath"
 	"runtime"
 	"syscall"
 	"time"
 
+	"github.com/crucibledx/ember/internal/daemon"
 	"github.com/crucibledx/ember/internal/harness"
 	"github.com/crucibledx/ember/internal/setup"
 )
@@ -41,6 +39,10 @@ type System struct {
 	// whose status is at statusAddr.
 	CheckPort func(addr, statusAddr string) error
 	Files     setup.Files
+	// Executable is the ember binary that up starts as `ember run`.
+	Executable func() (string, error)
+	// DaemonTimeout is how long up waits for the status endpoint and down for the exit; zero means 10 s.
+	DaemonTimeout time.Duration
 }
 
 // NewSystem returns the real operating system.
@@ -49,7 +51,7 @@ func NewSystem() System {
 		OS: runtime.GOOS, UserHomeDir: os.UserHomeDir, Getenv: os.Getenv, LookupEnv: os.LookupEnv, Setenv: os.Setenv,
 		LookPath: exec.LookPath,
 		Command:  runCommand, Now: time.Now, Rand: rand.Reader, Adapters: harness.Adapters,
-		CheckPort: checkPort, Files: osFiles{},
+		CheckPort: checkPort, Files: osFiles{}, Executable: os.Executable,
 	}
 }
 
@@ -103,25 +105,8 @@ func checkPort(addr, statusAddr string) error {
 
 // ownEmber reports whether the Ember answering at statusAddr runs as the current user.
 func ownEmber(statusAddr string) bool {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+statusAddr+"/status", nil)
-	if err != nil {
-		return false
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return false
-	}
-	defer func() { _ = resp.Body.Close() }()
-	var status struct {
-		User string `json:"user"`
-	}
-	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&status) != nil {
-		return false
-	}
-	current, err := user.Current()
-	return err == nil && status.User != "" && status.User == current.Username
+	st, err := daemon.FetchStatus(context.Background(), statusAddr)
+	return err == nil && st.Mine()
 }
 
 // osFiles is setup.Files on the real filesystem. Writes go through a temp file and a rename, so a harness never reads

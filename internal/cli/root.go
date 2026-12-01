@@ -18,7 +18,7 @@ func NewRootCommand(info buildinfo.Info, collector otelcol.CollectorSettings, sy
 		SilenceUsage:      true,
 		CompletionOptions: cobra.CompletionOptions{DisableDefaultCmd: true},
 	}
-	root.AddCommand(newVersionCommand(info), newRunCommand(collector, sys), newSetupCommand(sys))
+	root.AddCommand(newVersionCommand(info), newRunCommand(collector, sys), newSetupCommand(sys), newUpCommand(sys), newDownCommand(sys))
 	return root
 }
 

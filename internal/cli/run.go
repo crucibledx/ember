@@ -120,27 +120,40 @@ func (renderedProvider) Scheme() string { return "ember" }
 func (renderedProvider) Shutdown(context.Context) error { return nil }
 
 func renderCollectorConfig(sys System, f runFlags) (map[string]any, error) {
-	home, emberHome, err := sys.homes()
+	home, _, err := sys.homes()
 	if err != nil {
 		return nil, err
+	}
+	cfg, err := loadConfig(sys, f.mode)
+	if err != nil {
+		return nil, err
+	}
+	return config.Render(cfg, config.RenderOptions{Home: home, Rescan: f.rescan, Lookup: sys.LookupEnv}), nil
+}
+
+// loadConfig reads and validates EMBER_HOME/config.yaml; a non-empty mode overrides its mode.
+func loadConfig(sys System, mode string) (config.Config, error) {
+	_, emberHome, err := sys.homes()
+	if err != nil {
+		return config.Config{}, err
 	}
 	path := filepath.Join(emberHome, "config.yaml")
 	data, err := sys.Files.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("%s does not exist; run ember setup, or pass --collector-config FILE", path)
+		return config.Config{}, fmt.Errorf("%s does not exist; run ember setup, or pass --collector-config FILE", path)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", path, err)
+		return config.Config{}, fmt.Errorf("read %s: %w", path, err)
 	}
 	cfg, err := config.Decode(bytes.NewReader(data))
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+		return config.Config{}, fmt.Errorf("%s: %w", path, err)
 	}
-	if f.mode != "" {
-		cfg.Mode = f.mode
+	if mode != "" {
+		cfg.Mode = mode
 	}
 	if err := config.Validate(cfg, sys.LookupEnv); err != nil {
-		return nil, fmt.Errorf("%s is not valid:\n%w", path, err)
+		return config.Config{}, fmt.Errorf("%s is not valid:\n%w", path, err)
 	}
-	return config.Render(cfg, config.RenderOptions{Home: home, Rescan: f.rescan, Lookup: sys.LookupEnv}), nil
+	return cfg, nil
 }

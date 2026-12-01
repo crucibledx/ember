@@ -53,3 +53,10 @@ hash key) from `~/.ember/export.env` unless the environment sets them. `ember ru
 config without starting anything. `--mode agent|gateway` overrides `mode`, and `--rescan 24h` re-emits sessions active
 in the last day. `--collector-config FILE` (or the collector's own `--config`) runs a collector config of your own
 instead.
+
+`ember up` starts that same `ember run` in the background, logging to `~/.ember/logs/ember.log`, and returns once its
+status endpoint (`listen.status`, default `127.0.0.1:4319`) answers; if it does not within 10 seconds, `up` stops it and
+exits 1 with the end of the log. `ember down` stops it: SIGTERM, then a kill after 10 seconds (on Windows, a kill). It
+stops only the process `up` recorded in `~/.ember/run/ember.pid`, and only while that process answers on its status
+endpoint as your Ember; otherwise it names the pid and leaves it running. Nothing restarts Ember after a reboot; run
+`ember run` from launchd or systemd for that.
