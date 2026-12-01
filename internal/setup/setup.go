@@ -26,8 +26,8 @@ const (
 )
 
 // Files is the file access setup needs. Paths are absolute. ReadFile, Perm and ReadDir return an error matching
-// fs.ErrNotExist for a missing path. WriteFile creates missing parent directories and never makes an existing file's
-// mode looser: the result is the existing mode with only perm's bits kept.
+// fs.ErrNotExist for a missing path; Perm reports only the bits the platform can change. WriteFile creates missing parent
+// directories and gives the file exactly mode perm.
 type Files interface {
 	ReadFile(name string) ([]byte, error)
 	Perm(name string) (fs.FileMode, error)
@@ -273,50 +273,4 @@ func backfill(adapter harness.Adapter, env harness.Env, since time.Time) (int, e
 		}
 	}
 	return count, nil
-}
-
-// content returns a file's planned content, reading it on first use.
-func (b *builder) content(path string) ([]byte, error) {
-	if edit, ok := b.edits[path]; ok {
-		return edit.After, nil
-	}
-	data, err := b.files.ReadFile(path)
-	existed := err == nil
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("read %s: %w", path, err)
-	}
-	var perm fs.FileMode
-	if existed {
-		if perm, err = b.files.Perm(path); err != nil {
-			return nil, fmt.Errorf("stat %s: %w", path, err)
-		}
-	}
-	b.edits[path] = &Edit{Path: path, Before: data, After: data, Existed: existed, BeforePerm: perm, Perm: 0o644}
-	b.order = append(b.order, path)
-	return data, nil
-}
-
-// put sets a file's planned content; content must have been called for path.
-func (b *builder) put(path string, data []byte, perm fs.FileMode) {
-	edit := b.edits[path]
-	edit.After, edit.Perm = data, perm
-}
-
-func (b *builder) exists(path string) bool {
-	_, err := b.files.ReadDir(path)
-	return err == nil
-}
-
-func (b *builder) changed() []Edit {
-	var edits []Edit
-	for _, path := range b.order {
-		edit := b.edits[path]
-		// A private file (export.env) that others can read is rewritten to tighten its mode, even when unchanged.
-		loose := edit.Perm&0o077 == 0 && edit.BeforePerm&0o077 != 0
-		if edit.Existed && bytes.Equal(edit.Before, edit.After) && !loose || !edit.Existed && edit.After == nil {
-			continue
-		}
-		edits = append(edits, *edit)
-	}
-	return edits
 }

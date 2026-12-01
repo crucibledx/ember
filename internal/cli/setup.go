@@ -166,7 +166,11 @@ func printNextSteps(out io.Writer, plan setup.Plan, backup, emberHome string, pr
 	p.line("Next steps:")
 	var restart []string
 	if plan.EnvScript != "" {
-		step := fmt.Sprintf("open a new shell or run . '%s' in each open one", plan.EnvScript)
+		step := fmt.Sprintf("open a new shell or run . '%s'", plan.EnvScript)
+		if filepath.Base(plan.EnvScript) == "env.sh" {
+			step += fmt.Sprintf(" (fish: source '%s')", filepath.Join(filepath.Dir(plan.EnvScript), "env.fish"))
+		}
+		step += " in each open one"
 		if !profile {
 			step += " (add --profile to source it from your shell profile)"
 		}

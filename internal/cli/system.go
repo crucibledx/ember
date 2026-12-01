@@ -79,6 +79,9 @@ func runCommand(ctx context.Context, name string, args ...string) (string, error
 	return string(out), nil
 }
 
+// wsaEADDRINUSE is the Winsock error bind returns on Windows; syscall.EADDRINUSE there is a value Go invented.
+const wsaEADDRINUSE = 10048
+
 func checkPort(addr, statusAddr string) error {
 	listener, err := net.Listen("tcp", addr)
 	if err == nil {
@@ -88,7 +91,7 @@ func checkPort(addr, statusAddr string) error {
 	if ownEmber(statusAddr) {
 		return nil
 	}
-	if errors.Is(err, syscall.EADDRINUSE) {
+	if errors.Is(err, syscall.EADDRINUSE) || runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(wsaEADDRINUSE)) {
 		return fmt.Errorf("%s is in use by another process", addr)
 	}
 	return fmt.Errorf("cannot listen on %s: %w", addr, err)
@@ -130,6 +133,10 @@ func (osFiles) Perm(name string) (fs.FileMode, error) {
 	if err != nil {
 		return 0, err
 	}
+	if runtime.GOOS == "windows" {
+		// Windows keeps only a read-only flag, shown as the same bits for owner, group and other.
+		return info.Mode().Perm() & 0o700, nil
+	}
 	return info.Mode().Perm(), nil
 }
 
@@ -151,9 +158,6 @@ func (osFiles) ReadDir(name string) ([]string, error) {
 
 func (osFiles) WriteFile(name string, data []byte, perm fs.FileMode) error {
 	name = linkTarget(name)
-	if info, err := os.Stat(name); err == nil {
-		perm &= info.Mode().Perm()
-	}
 	dir := filepath.Dir(name)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
