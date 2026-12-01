@@ -3,6 +3,8 @@
 package commands_test
 
 import (
+	"io/fs"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -29,26 +31,95 @@ func setupHome(t *testing.T, listen string) (string, []string) {
 
 func TestSetupDryRunApplyUndo(t *testing.T) {
 	home, env := setupHome(t, "127.0.0.1:0")
-	dry := ember.RunEnv(t, home, env, "setup", "--dry-run")
+	zshrc := filepath.Join(home, ".zshrc")
+	if err := os.WriteFile(zshrc, []byte("# mine\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := tree(t, home)
+	dry := ember.RunEnv(t, home, env, "setup", "--dry-run", "--profile")
 	if dry.ExitCode != 0 || !strings.Contains(dry.Stdout, "droid: detected") || !strings.Contains(dry.Stdout, "nothing is written") {
 		t.Fatalf("setup --dry-run: exit %d\n%s%s", dry.ExitCode, dry.Stdout, dry.Stderr)
 	}
-	if _, err := os.Stat(filepath.Join(home, ".ember", "env.sh")); !os.IsNotExist(err) {
-		t.Fatalf("--dry-run wrote env.sh (err %v)", err)
+	if after := tree(t, home); !maps.Equal(after, before) {
+		t.Fatalf("--dry-run changed the home directory:\nbefore %v\nafter  %v", before, after)
 	}
-	res := ember.RunEnv(t, home, env, "setup")
+	res := ember.RunEnv(t, home, env, "setup", "--profile")
 	if res.ExitCode != 0 || !strings.Contains(res.Stdout, "2. Start Ember: ember up") {
 		t.Fatalf("setup: exit %d\n%s%s", res.ExitCode, res.Stdout, res.Stderr)
 	}
-	if res := ember.RunEnv(t, home, env, "setup"); res.ExitCode != 0 || !strings.Contains(res.Stdout, "Nothing to change") {
+	backups, err := filepath.Glob(filepath.Join(home, ".ember", "backups", "*", "manifest.json"))
+	if err != nil || len(backups) != 1 {
+		t.Fatalf("want one backup manifest, got %v (err %v)", backups, err)
+	}
+	if res := ember.RunEnv(t, home, env, "setup", "--profile"); res.ExitCode != 0 || !strings.Contains(res.Stdout, "Nothing to change") {
 		t.Errorf("rerun: exit %d\n%s%s", res.ExitCode, res.Stdout, res.Stderr)
 	}
-	if res := ember.RunEnv(t, home, env, "setup", "--undo"); res.ExitCode != 0 {
-		t.Fatalf("undo: exit %d\n%s%s", res.ExitCode, res.Stdout, res.Stderr)
+	edited, err := os.ReadFile(zshrc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(zshrc, append(edited, "# edited after setup\n"...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	refused := ember.RunEnv(t, home, env, "setup", "--undo")
+	if refused.ExitCode != 2 || !strings.Contains(refused.Stdout, filepath.Dir(backups[0])) {
+		t.Fatalf("undo of an edited file: exit %d, want 2 naming the backup\n%s%s", refused.ExitCode, refused.Stdout, refused.Stderr)
+	}
+	if res := ember.RunEnv(t, home, env, "setup", "--undo", "--force"); res.ExitCode != 0 {
+		t.Fatalf("undo --force: exit %d\n%s%s", res.ExitCode, res.Stdout, res.Stderr)
+	}
+	if got, err := os.ReadFile(zshrc); err != nil || string(got) != "# mine\n" {
+		t.Errorf(".zshrc after undo = %q (err %v)", got, err)
 	}
 	if _, err := os.Stat(filepath.Join(home, ".ember", "env.sh")); !os.IsNotExist(err) {
 		t.Errorf("undo left env.sh (err %v)", err)
 	}
+}
+
+func TestSetupExistingEndpointExitsTwo(t *testing.T) {
+	home, env := setupHome(t, "127.0.0.1:0")
+	env = append(env, "OTEL_TELEMETRY_ENDPOINT=https://otlp.corp.example")
+	res := ember.RunEnv(t, home, env, "setup")
+	for _, part := range []string{"OTEL_TELEMETRY_ENDPOINT", "https://otlp.corp.example", "--adopt-existing", "--force"} {
+		if res.ExitCode != 2 || !strings.Contains(res.Stderr, part) {
+			t.Fatalf("exit %d, want 2 naming %q\n%s", res.ExitCode, part, res.Stderr)
+		}
+	}
+	if res := ember.RunEnv(t, home, env, "setup", "--adopt-existing"); res.ExitCode != 0 {
+		t.Fatalf("--adopt-existing: exit %d\n%s", res.ExitCode, res.Stderr)
+	}
+	config, err := os.ReadFile(filepath.Join(home, ".ember", "config.yaml"))
+	if err != nil || !strings.Contains(string(config), "https://otlp.corp.example") {
+		t.Errorf("config.yaml does not export to the adopted endpoint (err %v):\n%s", err, config)
+	}
+}
+
+// tree maps every directory and file under dir to its mode and, for files, content.
+func tree(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	entries := map[string]string{}
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		entries[path] = info.Mode().String()
+		if !d.IsDir() {
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			entries[path] += " " + string(data)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return entries
 }
 
 func TestSetupTakenPortExitsTwo(t *testing.T) {

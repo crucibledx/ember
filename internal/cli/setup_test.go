@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -85,15 +86,23 @@ func readFile(t *testing.T, path string) string {
 	return string(data)
 }
 
-// snapshot lists every file under dir with its content.
+// snapshot lists every directory and file under dir, with each file's mode and content.
 func snapshot(t *testing.T, dir string) map[string]string {
 	t.Helper()
 	files := map[string]string{}
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
+		if err != nil {
 			return err
 		}
-		files[path] = readFile(t, path)
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			files[path] = "dir " + info.Mode().String()
+			return nil
+		}
+		files[path] = info.Mode().String() + " " + readFile(t, path)
 		return nil
 	})
 	if err != nil {
@@ -122,8 +131,8 @@ func TestSetupOutput(t *testing.T) {
 	if dry.code != 0 {
 		t.Fatalf("dry run: exit %d\n%s", dry.code, dry.stderr)
 	}
-	if after := snapshot(t, home); len(after) != len(before) {
-		t.Errorf("dry run wrote files: %d before, %d after", len(before), len(after))
+	if after := snapshot(t, home); !maps.Equal(after, before) {
+		t.Errorf("dry run changed the home directory:\nbefore %v\nafter  %v", before, after)
 	}
 	wantPlan := `Ember setup plan (dry run: nothing is written)
 Harnesses:

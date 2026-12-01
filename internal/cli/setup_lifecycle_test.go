@@ -2,12 +2,14 @@ package cli
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/crucibledx/ember/internal/harness"
 	"github.com/crucibledx/ember/internal/setup"
 )
 
@@ -74,6 +76,44 @@ func TestSetupLifecycle(t *testing.T) {
 			t.Fatalf("--force: exit %d\n%s", r.code, r.stderr)
 		}
 		mustContain(t, "env.sh", readFile(t, filepath.Join(home, ".ember", "env.sh")), "OTEL_TELEMETRY_ENDPOINT='http://127.0.0.1:4318'")
+	})
+
+	t.Run("an existing endpoint in a harness file exits 2 naming the file", func(t *testing.T) {
+		home := droidHome(t)
+		var daemonEnv string
+		for _, adapter := range harness.Adapters() {
+			for _, c := range adapter.Setup(harness.Env{Home: home}, harness.SetupOptions{FactoryApp: true, ListenHTTP: "x"}) {
+				if c.Target == harness.EnvFile && c.Exclusive {
+					daemonEnv = c.Path
+				}
+			}
+		}
+		writeFile(t, daemonEnv, "OTEL_TELEMETRY_ENDPOINT=https://otlp.corp.example\n")
+		ts := newTestSystem(t, home)
+		before := snapshot(t, home)
+		r := ts.run("--factory-app")
+		if r.code != 2 {
+			t.Fatalf("exit %d, want 2\n%s", r.code, r.stderr)
+		}
+		mustContain(t, "stderr", r.stderr, "conflict: "+daemonEnv, "key:     OTEL_TELEMETRY_ENDPOINT",
+			"current: https://otlp.corp.example", "ember:   http://127.0.0.1:4318", "--adopt-existing", "--force")
+		if after := snapshot(t, home); !maps.Equal(after, before) {
+			t.Errorf("a conflict changed the home directory:\nbefore %v\nafter  %v", before, after)
+		}
+	})
+
+	t.Run("--adopt-existing with a real harness exports to its endpoint and points it at Ember", func(t *testing.T) {
+		home := droidHome(t)
+		ts := newTestSystem(t, home)
+		ts.env["OTEL_TELEMETRY_ENDPOINT"] = "https://otlp.corp.example"
+		if r := ts.run("--adopt-existing"); r.code != 0 {
+			t.Fatalf("exit %d\n%s", r.code, r.stderr)
+		}
+		cfg := decodeConfig(t, filepath.Join(home, ".ember", "config.yaml"))
+		if cfg.Stack || cfg.Export.Endpoint != "https://otlp.corp.example" || cfg.Export.Protocol != "http/protobuf" {
+			t.Errorf("export = %+v, stack %v", cfg.Export, cfg.Stack)
+		}
+		mustContain(t, "env.sh", readFile(t, filepath.Join(home, ".ember", "env.sh")), "export OTEL_TELEMETRY_ENDPOINT='http://127.0.0.1:4318'")
 	})
 
 	t.Run("a taken listen port exits 2", func(t *testing.T) {
@@ -193,7 +233,7 @@ func TestSetupLifecycle(t *testing.T) {
 	})
 
 	t.Run("--profile edits every shell's profile", func(t *testing.T) {
-		for _, goos := range []string{"linux", "windows"} {
+		for _, goos := range []string{"darwin", "linux", "windows"} {
 			home := droidHome(t)
 			writeFile(t, filepath.Join(home, ".bash_profile"), "")
 			if err := os.MkdirAll(filepath.Join(home, ".config", "fish"), 0o700); err != nil {
@@ -212,7 +252,7 @@ func TestSetupLifecycle(t *testing.T) {
 				filepath.Join("Documents", "PowerShell", "Microsoft.PowerShell_profile.ps1"): ". '" + filepath.Join(emberHome, "env.ps1") + "' }",
 			}
 			absent := []string{".zshrc", filepath.Join(".config", "fish", "conf.d", "ember.fish")}
-			if goos == "linux" {
+			if goos != "windows" {
 				want = map[string]string{
 					".zshrc":        ". '" + filepath.Join(emberHome, "env.sh") + "'",
 					".bash_profile": ". '" + filepath.Join(emberHome, "env.sh") + "'",
@@ -262,6 +302,28 @@ func TestSetupLifecycle(t *testing.T) {
 			t.Fatalf("--hash-key-file: exit %d\n%s", r.code, r.stderr)
 		}
 		mustContain(t, "export.env", readFile(t, filepath.Join(other, ".ember", "export.env")), "EMBER_HASH_KEY=key-from-file\n")
+	})
+
+	t.Run("EMBER_HASH_KEY wins over --hash-key-file; --force replaces a different persisted key", func(t *testing.T) {
+		home := droidHome(t)
+		exportEnv := filepath.Join(home, ".ember", "export.env")
+		keyFile := filepath.Join(home, "key.txt")
+		writeFile(t, keyFile, "key-from-file\n")
+		ts := newTestSystem(t, home)
+		ts.env["EMBER_HASH_KEY"] = "key-from-env"
+		if r := ts.run("--hash-key-file", keyFile); r.code != 0 || !strings.Contains(r.stdout, setup.KeyID("key-from-env")) {
+			t.Fatalf("both sources: exit %d\n%s%s", r.code, r.stdout, r.stderr)
+		}
+		mustContain(t, "export.env", readFile(t, exportEnv), "EMBER_HASH_KEY=key-from-env\n")
+		delete(ts.env, "EMBER_HASH_KEY")
+		if r := ts.run("--hash-key-file", keyFile, "--force"); r.code != 0 || !strings.Contains(r.stdout, setup.KeyID("key-from-file")) {
+			t.Fatalf("--force with a different key: exit %d\n%s%s", r.code, r.stdout, r.stderr)
+		}
+		got := readFile(t, exportEnv)
+		mustContain(t, "export.env", got, "EMBER_HASH_KEY=key-from-file\n")
+		if strings.Contains(got, "key-from-env") {
+			t.Errorf("export.env still holds the replaced key:\n%s", got)
+		}
 	})
 
 	t.Run("bad destinations exit 1 naming the flag", func(t *testing.T) {
