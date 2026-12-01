@@ -25,14 +25,22 @@ func newRunCommand(collector otelcol.CollectorSettings) *cobra.Command {
 }
 
 // internalMetricsOff turns the collector's own metrics off when the config does not set service.telemetry.metrics
-// (an empty section counts as not set).
+// (an empty section counts as not set). A service or telemetry value that is not a section is left for the
+// collector to reject.
 // Upstream they default to a Prometheus endpoint on localhost:8888, so a second collector on the machine, or
 // anything else on that port, would stop Ember from starting.
 type internalMetricsOff struct{}
 
 func (internalMetricsOff) Convert(_ context.Context, conf *confmap.Conf) error {
-	if conf.Get(internalMetricsKey) != nil {
-		return nil
+	for _, parent := range []string{"service", "service::telemetry"} {
+		if !sectionOrNil(conf.Get(parent)) {
+			return nil
+		}
+	}
+	if metrics := conf.Get(internalMetricsKey); metrics != nil {
+		if section, ok := metrics.(map[string]any); !ok || len(section) > 0 {
+			return nil
+		}
 	}
 	err := conf.Merge(confmap.NewFromStringMap(map[string]any{
 		"service": map[string]any{"telemetry": map[string]any{"metrics": map[string]any{"level": "none"}}},
@@ -41,4 +49,9 @@ func (internalMetricsOff) Convert(_ context.Context, conf *confmap.Conf) error {
 		return fmt.Errorf("turn internal metrics off: %w", err)
 	}
 	return nil
+}
+
+func sectionOrNil(value any) bool {
+	_, ok := value.(map[string]any)
+	return ok || value == nil
 }

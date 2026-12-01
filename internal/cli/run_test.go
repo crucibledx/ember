@@ -34,6 +34,32 @@ func TestInternalMetricsOff(t *testing.T) {
 			wantLevel: "none",
 		},
 		{
+			name:      "empty metrics map turns metrics off",
+			config:    map[string]any{"service": map[string]any{"telemetry": map[string]any{"metrics": map[string]any{}}}},
+			wantLevel: "none",
+		},
+		{
+			name:      "telemetry that is not a section is left for validation",
+			config:    map[string]any{"service": map[string]any{"telemetry": false}},
+			wantLevel: nil,
+			keep:      "service::telemetry",
+			keepValue: false,
+		},
+		{
+			name:      "service that is not a section is left for validation",
+			config:    map[string]any{"service": "on"},
+			wantLevel: nil,
+			keep:      "service",
+			keepValue: "on",
+		},
+		{
+			name:      "metrics that are not a section are left for validation",
+			config:    map[string]any{"service": map[string]any{"telemetry": map[string]any{"metrics": "on"}}},
+			wantLevel: nil,
+			keep:      internalMetricsKey,
+			keepValue: "on",
+		},
+		{
 			name:      "explicit level only is kept, with upstream's default reader",
 			config:    map[string]any{"service": map[string]any{"telemetry": map[string]any{"metrics": map[string]any{"level": "detailed"}}}},
 			wantLevel: "detailed",
