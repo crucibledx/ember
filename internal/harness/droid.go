@@ -66,7 +66,10 @@ func (droidAdapter) Setup(env Env, opts SetupOptions) []Change {
 	changes := droidEnvironmentChanges(EnvShell, "", opts.ListenHTTP, opts.Content)
 	if opts.FactoryApp {
 		path := filepath.Join(env.Home, ".config", "droid", "daemon.env")
-		changes = append(changes, droidEnvironmentChanges(EnvFile, path, opts.ListenHTTP, opts.Content)...)
+		for _, change := range droidEnvironmentChanges(EnvFile, path, opts.ListenHTTP, opts.Content) {
+			change.Note = "restart the Factory App daemon so it reads " + path + " (this file is not in Factory's public docs)"
+			changes = append(changes, change)
+		}
 	}
 	return changes
 }

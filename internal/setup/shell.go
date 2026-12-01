@@ -22,8 +22,8 @@ func shProfiles(env harness.Env) []string {
 	}
 }
 
-// renderShells writes the EnvShell changes as env.sh, env.fish and env.ps1 and returns the env.sh path, or "" when
-// no harness needs shell environment.
+// renderShells writes the EnvShell changes as env.sh, env.fish and env.ps1 and returns the script to source (env.ps1
+// on Windows, else env.sh), or "" when no harness needs shell environment.
 func (b *builder) renderShells() (string, error) {
 	if len(b.shell) == 0 {
 		return "", nil
@@ -55,12 +55,14 @@ func (b *builder) renderShells() (string, error) {
 		}
 		b.put(path, []byte(strings.Join(file.lines, "\n")+"\n"), 0o644)
 	}
+	if b.req.Env.OS == "windows" {
+		return filepath.Join(b.req.EmberHome, "env.ps1"), nil
+	}
 	return filepath.Join(b.req.EmberHome, "env.sh"), nil
 }
 
 // profile adds one line sourcing EMBER_HOME/env.* to each shell's profile: ~/.zshrc, and ~/.bashrc and
-// ~/.bash_profile if present; fish's conf.d when fish is configured; PowerShell's profile on Windows, or elsewhere
-// when PowerShell is configured.
+// ~/.bash_profile if present; fish's conf.d when fish is configured; each of Request.PowerShellProfiles.
 func (b *builder) profile() error {
 	home, emberHome := b.req.Env.Home, b.req.EmberHome
 	envSh := shQuote(filepath.Join(emberHome, "env.sh"))
@@ -81,15 +83,11 @@ func (b *builder) profile() error {
 		envFish := fishQuote(filepath.Join(emberHome, "env.fish"))
 		b.put(path, []byte(fmt.Sprintf("test -f %[1]s; and source %[1]s\n", envFish)), 0o644)
 	}
-	ps := filepath.Join(home, ".config", "powershell", "Microsoft.PowerShell_profile.ps1")
-	if b.req.Env.OS == "windows" {
-		ps = filepath.Join(home, "Documents", "PowerShell", "Microsoft.PowerShell_profile.ps1")
-	}
-	if b.req.Env.OS == "windows" || b.exists(filepath.Dir(ps)) {
+	envPs := psQuote(filepath.Join(emberHome, "env.ps1"))
+	for _, ps := range b.req.PowerShellProfiles {
 		if _, err := b.content(ps); err != nil {
 			return err
 		}
-		envPs := psQuote(filepath.Join(emberHome, "env.ps1"))
 		b.appendLine(ps, fmt.Sprintf("if (Test-Path %[1]s) { . %[1]s } # ember setup", envPs))
 	}
 	return nil

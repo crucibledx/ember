@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
@@ -10,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/crucibledx/ember/internal/harness"
+	"github.com/crucibledx/ember/internal/privacy"
 	"github.com/crucibledx/ember/internal/setup"
 )
 
@@ -125,7 +128,7 @@ func TestSetupLifecycle(t *testing.T) {
 			t.Fatalf("exit %d, want 2\n%s", r.code, r.stderr)
 		}
 		mustContain(t, "stderr", r.stderr, filepath.Join(home, ".ember", "config.yaml"), "key:     listen.http",
-			"127.0.0.1:4318 is in use", "set listen.http", "--force")
+			"127.0.0.1:4318 is in use", "create that file with listen: {http: 127.0.0.1:<free port>}", "--force")
 	})
 
 	t.Run("--adopt-existing moves the endpoint to export and its headers to export.env", func(t *testing.T) {
@@ -202,6 +205,35 @@ func TestSetupLifecycle(t *testing.T) {
 		}
 	})
 
+	t.Run("--undo keeps removed files, refuses an edited created file and skips stray backup entries", func(t *testing.T) {
+		home := droidHome(t)
+		ts := newTestSystem(t, home)
+		if r := ts.run(); r.code != 0 {
+			t.Fatalf("setup: exit %d\n%s", r.code, r.stderr)
+		}
+		envSh := filepath.Join(home, ".ember", "env.sh")
+		writeFile(t, envSh, readFile(t, envSh)+"# mine\n")
+		writeFile(t, filepath.Join(home, ".ember", "backups", ".DS_Store"), "")
+		r := ts.run("--undo")
+		if r.code != 2 {
+			t.Fatalf("undo: exit %d, want 2\n%s%s", r.code, r.stdout, r.stderr)
+		}
+		mustContain(t, "undo output", r.stdout, envSh+" (setup created it; delete it by hand)")
+		exportEnv := filepath.Join(home, ".ember", "export.env")
+		if _, err := os.Stat(exportEnv); !os.IsNotExist(err) {
+			t.Errorf("export.env was kept (err %v)", err)
+		}
+		copyPath := filepath.Join(home, ".ember", "backups", "20261201T120000.000Z", "2.removed")
+		mustContain(t, "undo output", r.stdout, exportEnv+" (removed; its content is kept in "+copyPath+")")
+		mustContain(t, "kept copy", readFile(t, copyPath), "EMBER_HASH_KEY=")
+		if r := ts.run("--undo", "--force"); r.code != 0 {
+			t.Fatalf("undo --force: exit %d\n%s%s", r.code, r.stdout, r.stderr)
+		}
+		if r := ts.run("--undo"); r.code != 0 || !strings.Contains(r.stdout, "Nothing to undo") {
+			t.Errorf("undo with only a stray entry left: exit %d\n%s%s", r.code, r.stdout, r.stderr)
+		}
+	})
+
 	t.Run("JSON key order is kept", func(t *testing.T) {
 		home := t.TempDir()
 		settings := filepath.Join(home, ".fake", "settings.json")
@@ -244,19 +276,23 @@ func TestSetupLifecycle(t *testing.T) {
 			}
 			ts := newTestSystem(t, home)
 			ts.OS = goos
-			if r := ts.run("--profile", "--endpoint", "https://otlp.example.com"); r.code != 0 {
+			r := ts.run("--profile", "--endpoint", "https://otlp.example.com")
+			if r.code != 0 {
 				t.Fatalf("%s: exit %d\n%s", goos, r.code, r.stderr)
 			}
 			emberHome := filepath.Join(home, ".ember")
-			want := map[string]string{
-				filepath.Join("Documents", "PowerShell", "Microsoft.PowerShell_profile.ps1"): ". '" + filepath.Join(emberHome, "env.ps1") + "' }",
+			if goos == "windows" {
+				mustContain(t, "windows next steps", r.stdout, "run . '"+filepath.Join(emberHome, "env.ps1")+"'")
 			}
-			absent := []string{".zshrc", filepath.Join(".config", "fish", "conf.d", "ember.fish")}
+			want := map[string]string{
+				filepath.Join("Documents", "WindowsPowerShell", "Microsoft.PowerShell_profile.ps1"): ". '" + filepath.Join(emberHome, "env.ps1") + "' }",
+			}
+			absent := []string{".zshrc", filepath.Join(".config", "fish", "conf.d", "ember.fish"), filepath.Join("Documents", "PowerShell")}
 			if goos != "windows" {
 				want = map[string]string{
 					".zshrc":        ". '" + filepath.Join(emberHome, "env.sh") + "'",
 					".bash_profile": ". '" + filepath.Join(emberHome, "env.sh") + "'",
-					filepath.Join(".config", "fish", "conf.d", "ember.fish"):                   "source '" + filepath.Join(emberHome, "env.fish") + "'",
+					filepath.Join(".config", "fish", "conf.d", "ember.fish"):                   "source '" + strings.ReplaceAll(filepath.Join(emberHome, "env.fish"), "\\", "\\\\") + "'",
 					filepath.Join(".config", "powershell", "Microsoft.PowerShell_profile.ps1"): ". '" + filepath.Join(emberHome, "env.ps1") + "' }",
 				}
 				absent = []string{".bashrc"}
@@ -277,7 +313,7 @@ func TestSetupLifecycle(t *testing.T) {
 		exportEnv := filepath.Join(home, ".ember", "export.env")
 		ts := newTestSystem(t, home)
 		ts.env["EMBER_HASH_KEY"] = "key-from-env"
-		if r := ts.run(); r.code != 0 || !strings.Contains(r.stdout, setup.KeyID("key-from-env")) {
+		if r := ts.run(); r.code != 0 || !strings.Contains(r.stdout, privacy.KeyID("key-from-env")) {
 			t.Fatalf("exit %d\n%s%s", r.code, r.stdout, r.stderr)
 		}
 		mustContain(t, "export.env", readFile(t, exportEnv), "EMBER_HASH_KEY=key-from-env\n")
@@ -291,7 +327,7 @@ func TestSetupLifecycle(t *testing.T) {
 		if r.code != 2 {
 			t.Fatalf("different key: exit %d, want 2\n%s", r.code, r.stderr)
 		}
-		mustContain(t, "stderr", r.stderr, "key:     EMBER_HASH_KEY", "key id "+setup.KeyID("key-from-env"), "key id "+setup.KeyID("key-from-file"))
+		mustContain(t, "stderr", r.stderr, "key:     EMBER_HASH_KEY", "key id "+privacy.KeyID("key-from-env"), "key id "+privacy.KeyID("key-from-file"))
 		if strings.Contains(r.stderr+r.stdout, "key-from-") {
 			t.Error("output reveals a hash key")
 		}
@@ -311,18 +347,125 @@ func TestSetupLifecycle(t *testing.T) {
 		writeFile(t, keyFile, "key-from-file\n")
 		ts := newTestSystem(t, home)
 		ts.env["EMBER_HASH_KEY"] = "key-from-env"
-		if r := ts.run("--hash-key-file", keyFile); r.code != 0 || !strings.Contains(r.stdout, setup.KeyID("key-from-env")) {
+		if r := ts.run("--hash-key-file", keyFile); r.code != 0 || !strings.Contains(r.stdout, privacy.KeyID("key-from-env")) {
 			t.Fatalf("both sources: exit %d\n%s%s", r.code, r.stdout, r.stderr)
 		}
 		mustContain(t, "export.env", readFile(t, exportEnv), "EMBER_HASH_KEY=key-from-env\n")
 		delete(ts.env, "EMBER_HASH_KEY")
-		if r := ts.run("--hash-key-file", keyFile, "--force"); r.code != 0 || !strings.Contains(r.stdout, setup.KeyID("key-from-file")) {
+		if r := ts.run("--hash-key-file", keyFile, "--force"); r.code != 0 || !strings.Contains(r.stdout, privacy.KeyID("key-from-file")) {
 			t.Fatalf("--force with a different key: exit %d\n%s%s", r.code, r.stdout, r.stderr)
 		}
 		got := readFile(t, exportEnv)
 		mustContain(t, "export.env", got, "EMBER_HASH_KEY=key-from-file\n")
 		if strings.Contains(got, "key-from-env") {
 			t.Errorf("export.env still holds the replaced key:\n%s", got)
+		}
+	})
+
+	t.Run("PowerShell profiles come from each edition's $PROFILE", func(t *testing.T) {
+		home := droidHome(t)
+		ts := newTestSystem(t, home)
+		ts.OS = "windows"
+		moved := filepath.Join(home, "OneDrive", "Documents", "PowerShell", "Microsoft.PowerShell_profile.ps1")
+		ts.LookPath = func(name string) (string, error) {
+			if name == "pwsh" {
+				return name, nil
+			}
+			return "", errors.New(name + " not found")
+		}
+		ts.Command = func(_ context.Context, name string, _ ...string) (string, error) {
+			if name == "pwsh" {
+				return moved + "\r\n", nil
+			}
+			return "", errors.New("unexpected command " + name)
+		}
+		if r := ts.run("--profile", "--endpoint", "https://otlp.example.com"); r.code != 0 {
+			t.Fatalf("exit %d\n%s", r.code, r.stderr)
+		}
+		line := ". '" + filepath.Join(home, ".ember", "env.ps1") + "' }"
+		mustContain(t, "pwsh profile", readFile(t, moved), line)
+		mustContain(t, "Windows PowerShell profile", readFile(t, filepath.Join(home, "Documents", "WindowsPowerShell", "Microsoft.PowerShell_profile.ps1")), line)
+	})
+
+	t.Run("a rerun after --force reports nothing to change", func(t *testing.T) {
+		home := droidHome(t)
+		writeFile(t, filepath.Join(home, ".zshrc"), "export OTEL_TELEMETRY_ENDPOINT=https://otlp.corp.example\n")
+		ts := newTestSystem(t, home)
+		ts.env["OTEL_TELEMETRY_ENDPOINT"] = "https://otlp.corp.example"
+		if r := ts.run("--force", "--profile"); r.code != 0 {
+			t.Fatalf("--force: exit %d\n%s", r.code, r.stderr)
+		}
+		if r := ts.run("--profile"); r.code != 0 || !strings.Contains(r.stdout, "Nothing to change") {
+			t.Errorf("rerun: exit %d\n%s%s", r.code, r.stdout, r.stderr)
+		}
+	})
+
+	t.Run("a hand-edited config.yaml keeps its bytes when nothing changes", func(t *testing.T) {
+		home := droidHome(t)
+		ts := newTestSystem(t, home)
+		if r := ts.run("--endpoint", "https://otlp.example.com"); r.code != 0 {
+			t.Fatalf("exit %d\n%s", r.code, r.stderr)
+		}
+		configPath := filepath.Join(home, ".ember", "config.yaml")
+		edited := "# exports to the team backend\n" + strings.Replace(readFile(t, configPath), "mode: agent", "mode: agent # or gateway", 1)
+		writeFile(t, configPath, edited)
+		if r := ts.run(); r.code != 0 || !strings.Contains(r.stdout, "Nothing to change") {
+			t.Errorf("rerun: exit %d\n%s%s", r.code, r.stdout, r.stderr)
+		}
+		if got := readFile(t, configPath); got != edited {
+			t.Errorf("config.yaml rewritten:\n%s", got)
+		}
+	})
+
+	t.Run("a readable export.env is made private", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("Windows has no POSIX file modes")
+		}
+		home := droidHome(t)
+		exportEnv := filepath.Join(home, ".ember", "export.env")
+		writeFile(t, exportEnv, "EMBER_HASH_KEY=copied-from-another-machine\n")
+		if err := os.Chmod(exportEnv, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		ts := newTestSystem(t, home)
+		if r := ts.run(); r.code != 0 {
+			t.Fatalf("exit %d\n%s", r.code, r.stderr)
+		}
+		if info, err := os.Stat(exportEnv); err != nil || info.Mode().Perm() != 0o600 {
+			t.Errorf("export.env mode %v (err %v), want 0600", info.Mode(), err)
+		}
+		mustContain(t, "export.env", readFile(t, exportEnv), "EMBER_HASH_KEY=copied-from-another-machine\n")
+	})
+
+	t.Run("--factory-app prints the adapter's restart note", func(t *testing.T) {
+		home := t.TempDir()
+		ts := newTestSystem(t, home)
+		ts.env["FAKE_INSTALLED"] = "1"
+		r := ts.run("--harness", "fake", "--factory-app")
+		if r.code != 0 {
+			t.Fatalf("exit %d\n%s", r.code, r.stderr)
+		}
+		mustContain(t, "next steps", r.stdout, "restart the fake daemon")
+	})
+
+	t.Run("conflicting flags and bad hash keys exit 1", func(t *testing.T) {
+		home := droidHome(t)
+		ts := newTestSystem(t, home)
+		if r := ts.run(); r.code != 0 {
+			t.Fatalf("setup: exit %d\n%s", r.code, r.stderr)
+		}
+		before := snapshot(t, home)
+		for _, args := range [][]string{{"--undo", "--dry-run"}, {"--undo", "--profile"}, {"--endpoint", "https://otlp.example.com", "--stack"}} {
+			if r := ts.run(args...); r.code != 1 || !strings.Contains(r.stderr, "none of the others can be") {
+				t.Errorf("%v: exit %d\n%s", args, r.code, r.stderr)
+			}
+		}
+		ts.env["EMBER_HASH_KEY"] = "two words"
+		if r := ts.run(); r.code != 1 || !strings.Contains(r.stderr, "EMBER_HASH_KEY: a hash key must not contain spaces or quotes") {
+			t.Errorf("key with a space: exit %d\n%s", r.code, r.stderr)
+		}
+		if after := snapshot(t, home); !maps.Equal(after, before) {
+			t.Errorf("a rejected command changed the home directory")
 		}
 	})
 

@@ -32,4 +32,6 @@ type Change struct {
 	ProtocolKey string
 	// Signal is empty for all signals, or traces, metrics, or logs.
 	Signal string
+	// Note tells the user what to do once the change is written, such as which program to restart.
+	Note string
 }

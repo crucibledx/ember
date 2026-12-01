@@ -15,6 +15,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"runtime"
+	"syscall"
 	"time"
 
 	"github.com/crucibledx/ember/internal/harness"
@@ -33,8 +34,9 @@ type System struct {
 	Now      func() time.Time
 	Rand     io.Reader
 	Adapters func() []harness.Adapter
-	// PortTaken reports whether addr is held by anything but this user's Ember, whose status is at statusAddr.
-	PortTaken func(addr, statusAddr string) bool
+	// CheckPort says why Ember cannot listen on addr, or returns nil when addr is free or held by this user's Ember,
+	// whose status is at statusAddr.
+	CheckPort func(addr, statusAddr string) error
 	Files     setup.Files
 }
 
@@ -43,7 +45,7 @@ func NewSystem() System {
 	return System{
 		OS: runtime.GOOS, UserHomeDir: os.UserHomeDir, Getenv: os.Getenv, LookPath: exec.LookPath,
 		Command: runCommand, Now: time.Now, Rand: rand.Reader, Adapters: harness.Adapters,
-		PortTaken: portTaken, Files: osFiles{},
+		CheckPort: checkPort, Files: osFiles{},
 	}
 }
 
@@ -77,13 +79,19 @@ func runCommand(ctx context.Context, name string, args ...string) (string, error
 	return string(out), nil
 }
 
-func portTaken(addr, statusAddr string) bool {
+func checkPort(addr, statusAddr string) error {
 	listener, err := net.Listen("tcp", addr)
 	if err == nil {
 		_ = listener.Close() // only probing; nothing was served
-		return false
+		return nil
 	}
-	return !ownEmber(statusAddr)
+	if ownEmber(statusAddr) {
+		return nil
+	}
+	if errors.Is(err, syscall.EADDRINUSE) {
+		return fmt.Errorf("%s is in use by another process", addr)
+	}
+	return fmt.Errorf("cannot listen on %s: %w", addr, err)
 }
 
 // ownEmber reports whether the Ember answering at statusAddr runs as the current user.
@@ -117,6 +125,14 @@ func (osFiles) ReadFile(name string) ([]byte, error) {
 	return os.ReadFile(name)
 }
 
+func (osFiles) Perm(name string) (fs.FileMode, error) {
+	info, err := os.Stat(name)
+	if err != nil {
+		return 0, err
+	}
+	return info.Mode().Perm(), nil
+}
+
 func (osFiles) Remove(name string) error {
 	return os.Remove(name)
 }
@@ -134,11 +150,9 @@ func (osFiles) ReadDir(name string) ([]string, error) {
 }
 
 func (osFiles) WriteFile(name string, data []byte, perm fs.FileMode) error {
-	if target, err := filepath.EvalSymlinks(name); err == nil {
-		name = target
-	}
+	name = linkTarget(name)
 	if info, err := os.Stat(name); err == nil {
-		perm = info.Mode().Perm()
+		perm &= info.Mode().Perm()
 	}
 	dir := filepath.Dir(name)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -159,4 +173,19 @@ func (osFiles) WriteFile(name string, data []byte, perm fs.FileMode) error {
 		return err
 	}
 	return nil
+}
+
+// linkTarget follows symlinks, including a dangling one, whose target the write then creates.
+func linkTarget(name string) string {
+	if target, err := filepath.EvalSymlinks(name); err == nil {
+		return target
+	}
+	target, err := os.Readlink(name)
+	if err != nil {
+		return name
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(filepath.Dir(name), target)
+	}
+	return target
 }

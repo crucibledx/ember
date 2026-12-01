@@ -1,7 +1,6 @@
 package setup
 
 import (
-	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/crucibledx/ember/internal/config"
 	"github.com/crucibledx/ember/internal/harness"
+	"github.com/crucibledx/ember/internal/privacy"
 )
 
 // The local stack's fixed loopback ports (spec 0001 §14).
@@ -62,7 +62,11 @@ func (b *builder) apply(change harness.Change, cfg *config.Config, earlier []har
 		if err != nil {
 			return err
 		}
-		if current != "" && current != change.Value && !wroteEarlier(earlier, change, current) && !exportsTo(*cfg, current) {
+		ours, err := b.emberShellSets(change)
+		if err != nil {
+			return err
+		}
+		if current != "" && current != change.Value && !ours && !wroteEarlier(earlier, change, current) && !exportsTo(*cfg, current) {
 			switch {
 			case b.req.AdoptExisting:
 				if err := b.adopt(change, current, cfg); err != nil {
@@ -86,6 +90,20 @@ func wroteEarlier(earlier []harness.Change, change harness.Change, value string)
 		}
 	}
 	return false
+}
+
+// emberShellSets reports whether Ember's env.sh already sets a shell change's value, as after an earlier --force: the
+// value it replaced may still be in the caller's environment or profile, which sources env.sh after it.
+func (b *builder) emberShellSets(change harness.Change) (bool, error) {
+	if change.Target != harness.EnvShell || change.MergeList {
+		return false, nil
+	}
+	data, err := b.content(filepath.Join(b.req.EmberHome, "env.sh"))
+	if err != nil {
+		return false, err
+	}
+	value, ok := envValue(data, change.Key)
+	return ok && value == change.Value, nil
 }
 
 // exportsTo reports whether Ember already exports to endpoint, as after an earlier --adopt-existing: the harness
@@ -161,7 +179,7 @@ func (b *builder) write(change harness.Change) error {
 	default:
 		return fmt.Errorf("unknown change target %q", change.Target)
 	}
-	b.restart = append(b.restart, change.Path)
+	b.restart = append(b.restart, Restart{Path: change.Path, Note: change.Note})
 	return nil
 }
 
@@ -259,7 +277,7 @@ func (b *builder) hashKey() (string, error) {
 	case provided != "" && existing != "" && provided != existing && !b.req.Force:
 		b.conflicts = append(b.conflicts, Conflict{
 			File: filepath.Join(b.req.EmberHome, exportEnvFile), Key: hashKeyVar,
-			Current: "key id " + KeyID(existing), Wanted: "key id " + KeyID(provided), Fix: hashKeyFix,
+			Current: "key id " + privacy.KeyID(existing), Wanted: "key id " + privacy.KeyID(provided), Fix: hashKeyFix,
 		})
 	case provided != "":
 		key = provided
@@ -270,11 +288,5 @@ func (b *builder) hashKey() (string, error) {
 		}
 		key = hex.EncodeToString(random)
 	}
-	return KeyID(key), b.setExportEnv(hashKeyVar, key)
-}
-
-// KeyID identifies a hash key without revealing it: the first 8 hex digits of its SHA-256.
-func KeyID(key string) string {
-	sum := sha256.Sum256([]byte(key))
-	return hex.EncodeToString(sum[:])[:8]
+	return privacy.KeyID(key), b.setExportEnv(hashKeyVar, key)
 }

@@ -2,8 +2,6 @@ package ember
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"sync"
 	"time"
 
@@ -16,6 +14,7 @@ import (
 
 	"github.com/crucibledx/ember/internal/extension/registry"
 	"github.com/crucibledx/ember/internal/harness"
+	"github.com/crucibledx/ember/internal/privacy"
 )
 
 const remapTTL = time.Hour
@@ -75,8 +74,7 @@ func (p *emberProcessor) hashKeyID() string {
 	}
 	p.hashOnce.Do(func() {
 		if p.config.Privacy.HashKey != "" {
-			sum := sha256.Sum256([]byte(p.config.Privacy.HashKey))
-			p.hashID = hex.EncodeToString(sum[:])[:8]
+			p.hashID = privacy.KeyID(p.config.Privacy.HashKey)
 		}
 	})
 	return p.hashID

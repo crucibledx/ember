@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io/fs"
 	"maps"
 	"os"
@@ -43,11 +44,16 @@ func newTestSystem(t *testing.T, home string) *testSystem {
 		Command: func(context.Context, string, ...string) (string, error) {
 			return "", errors.New("no commands in tests")
 		},
-		Now:       func() time.Time { return setupNow },
-		Rand:      bytes.NewReader(bytes.Repeat([]byte{7}, 64)),
-		Adapters:  func() []harness.Adapter { return append(harness.Adapters(), harnesstest.NewFake()) },
-		PortTaken: func(string, string) bool { return ts.taken },
-		Files:     osFiles{},
+		Now:      func() time.Time { return setupNow },
+		Rand:     bytes.NewReader(bytes.Repeat([]byte{7}, 64)),
+		Adapters: func() []harness.Adapter { return append(harness.Adapters(), harnesstest.NewFake()) },
+		CheckPort: func(addr, _ string) error {
+			if ts.taken {
+				return fmt.Errorf("%s is in use by another process", addr)
+			}
+			return nil
+		},
+		Files: osFiles{},
 	}
 	return ts
 }

@@ -1,6 +1,6 @@
 // Package setup plans and applies `ember setup`: each harness's documented changes, Ember's own files under
 // EMBER_HOME, conflicts with existing exports, backups and undo. It does no I/O itself: files go through Files and
-// the listen port check through Request.PortTaken.
+// the listen port check through Request.CheckPort.
 package setup
 
 import (
@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -24,10 +25,12 @@ const (
 	hashKeyVar    = "EMBER_HASH_KEY"
 )
 
-// Files is the file access setup needs. Paths are absolute. ReadFile and ReadDir return an error matching
-// fs.ErrNotExist for a missing path; WriteFile creates missing parent directories.
+// Files is the file access setup needs. Paths are absolute. ReadFile, Perm and ReadDir return an error matching
+// fs.ErrNotExist for a missing path. WriteFile creates missing parent directories and never makes an existing file's
+// mode looser: the result is the existing mode with only perm's bits kept.
 type Files interface {
 	ReadFile(name string) ([]byte, error)
+	Perm(name string) (fs.FileMode, error)
 	WriteFile(name string, data []byte, perm fs.FileMode) error
 	Remove(name string) error
 	ReadDir(name string) ([]string, error)
@@ -48,13 +51,15 @@ type Request struct {
 	Force         bool
 	// HashKey is the key from EMBER_HASH_KEY or --hash-key-file; empty when neither was given.
 	HashKey string
+	// PowerShellProfiles are the PowerShell profile files --profile edits.
+	PowerShellProfiles []string
 	// Lookback replaces sessions.lookback when above zero.
 	Lookback time.Duration
 	Now      time.Time
 	Rand     io.Reader
-	// PortTaken reports whether addr is held by anything other than this user's Ember, whose status endpoint is
-	// statusAddr.
-	PortTaken func(addr, statusAddr string) bool
+	// CheckPort says why Ember cannot listen on addr, or returns nil when addr is free or held by this user's Ember,
+	// whose status endpoint is statusAddr.
+	CheckPort func(addr, statusAddr string) error
 }
 
 // Plan is what setup would change. Nothing is written until Apply.
@@ -66,10 +71,16 @@ type Plan struct {
 	HashKeyID string
 	// Backfill counts the sessions newer than sessions.lookback that the first run exports.
 	Backfill int
-	// EnvScript is EMBER_HOME/env.sh when setup writes shell environment; shells must source it.
+	// EnvScript is the script shells must source when setup writes shell environment: EMBER_HOME/env.sh, or env.ps1
+	// on Windows.
 	EnvScript string
 	// Restart lists the harness files setup changes; whatever reads them must be restarted.
-	Restart []string
+	Restart []Restart
+}
+
+// Restart is a changed harness file and, when its adapter gave one, the note saying what to restart.
+type Restart struct {
+	Path, Note string
 }
 
 // Harness is one adapter's detection result.
@@ -79,13 +90,14 @@ type Harness struct {
 	Detected bool
 }
 
-// Edit replaces a file's content. Before is nil when the file does not exist.
+// Edit replaces a file's content. Before is nil when the file does not exist; BeforePerm is its mode when it does.
 type Edit struct {
-	Path    string
-	Before  []byte
-	After   []byte
-	Existed bool
-	Perm    fs.FileMode
+	Path       string
+	Before     []byte
+	After      []byte
+	Existed    bool
+	BeforePerm fs.FileMode
+	Perm       fs.FileMode
 }
 
 // Conflict is an existing value setup does not overwrite without --adopt-existing or --force.
@@ -103,7 +115,7 @@ type builder struct {
 	order     []string
 	conflicts []Conflict
 	shell     []harness.Change
-	restart   []string
+	restart   []Restart
 }
 
 // Build plans setup for req without writing anything.
@@ -112,6 +124,10 @@ func Build(req Request, files Files) (Plan, error) {
 	cfgPath := filepath.Join(req.EmberHome, configFile)
 	raw, err := b.content(cfgPath)
 	if err != nil {
+		return Plan{}, err
+	}
+	// Read now so the plan lists Ember's own files first, in a fixed order.
+	if _, err := b.content(filepath.Join(req.EmberHome, exportEnvFile)); err != nil {
 		return Plan{}, err
 	}
 	previous, err := config.Decode(bytes.NewReader(raw))
@@ -129,12 +145,7 @@ func Build(req Request, files Files) (Plan, error) {
 	if err := b.applyHarnesses(&plan, &cfg, previous, len(raw) > 0); err != nil {
 		return Plan{}, err
 	}
-	if !req.Force && req.PortTaken(cfg.Listen.HTTP, cfg.Listen.Status) {
-		b.conflicts = append(b.conflicts, Conflict{
-			File: cfgPath, Key: "listen.http", Current: cfg.Listen.HTTP + " is in use by another process", Wanted: cfg.Listen.HTTP,
-			Fix: "set listen.http in that file to a free address and rerun ember setup, or rerun with --force and free the port before ember up",
-		})
-	}
+	b.checkPort(cfg, cfgPath, len(raw) > 0)
 	if plan.HashKeyID, err = b.hashKey(); err != nil {
 		return Plan{}, err
 	}
@@ -146,18 +157,40 @@ func Build(req Request, files Files) (Plan, error) {
 			return Plan{}, err
 		}
 	}
-	encoded, err := config.Encode(cfg)
-	if err != nil {
-		return Plan{}, err
+	// An unchanged config keeps its bytes, so a hand-edited file keeps its comments and layout.
+	if len(raw) == 0 || !reflect.DeepEqual(previous, cfg) {
+		encoded, err := config.Encode(cfg)
+		if err != nil {
+			return Plan{}, err
+		}
+		b.put(cfgPath, encoded, 0o644)
 	}
-	b.put(cfgPath, encoded, 0o644)
 	plan.Config, plan.Conflicts, plan.Edits = cfg, b.conflicts, b.changed()
-	for _, path := range b.restart {
-		if slices.ContainsFunc(plan.Edits, func(e Edit) bool { return e.Path == path }) && !slices.Contains(plan.Restart, path) {
-			plan.Restart = append(plan.Restart, path)
+	for _, r := range b.restart {
+		changed := slices.ContainsFunc(plan.Edits, func(e Edit) bool { return e.Path == r.Path })
+		if changed && !slices.ContainsFunc(plan.Restart, func(p Restart) bool { return p.Path == r.Path }) {
+			plan.Restart = append(plan.Restart, r)
 		}
 	}
 	return plan, nil
+}
+
+func (b *builder) checkPort(cfg config.Config, cfgPath string, hadConfig bool) {
+	if b.req.Force {
+		return
+	}
+	err := b.req.CheckPort(cfg.Listen.HTTP, cfg.Listen.Status)
+	if err == nil {
+		return
+	}
+	fix := "set listen.http in that file to a free address and rerun ember setup"
+	if !hadConfig {
+		fix = "create that file with listen: {http: 127.0.0.1:<free port>} and rerun ember setup"
+	}
+	b.conflicts = append(b.conflicts, Conflict{
+		File: cfgPath, Key: "listen.http", Current: err.Error(), Wanted: cfg.Listen.HTTP,
+		Fix: fix + ", or rerun with --force and free the port before ember up",
+	})
 }
 
 func (b *builder) applyHarnesses(plan *Plan, cfg *config.Config, previous config.Config, hadConfig bool) error {
@@ -252,7 +285,13 @@ func (b *builder) content(path string) ([]byte, error) {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
-	b.edits[path] = &Edit{Path: path, Before: data, After: data, Existed: existed, Perm: 0o644}
+	var perm fs.FileMode
+	if existed {
+		if perm, err = b.files.Perm(path); err != nil {
+			return nil, fmt.Errorf("stat %s: %w", path, err)
+		}
+	}
+	b.edits[path] = &Edit{Path: path, Before: data, After: data, Existed: existed, BeforePerm: perm, Perm: 0o644}
 	b.order = append(b.order, path)
 	return data, nil
 }
@@ -272,7 +311,9 @@ func (b *builder) changed() []Edit {
 	var edits []Edit
 	for _, path := range b.order {
 		edit := b.edits[path]
-		if edit.Existed && bytes.Equal(edit.Before, edit.After) || !edit.Existed && edit.After == nil {
+		// A private file (export.env) that others can read is rewritten to tighten its mode, even when unchanged.
+		loose := edit.Perm&0o077 == 0 && edit.BeforePerm&0o077 != 0
+		if edit.Existed && bytes.Equal(edit.Before, edit.After) && !loose || !edit.Existed && edit.After == nil {
 			continue
 		}
 		edits = append(edits, *edit)

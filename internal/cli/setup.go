@@ -44,6 +44,10 @@ func newSetupCommand(sys System) *cobra.Command {
 	flags.BoolVar(&f.dryRun, "dry-run", false, "print the plan and write nothing")
 	flags.BoolVar(&f.force, "force", false, "overwrite conflicting values (with --undo: restore files edited since setup)")
 	flags.BoolVar(&f.undo, "undo", false, "restore the files the last setup changed")
+	cmd.MarkFlagsMutuallyExclusive("endpoint", "stack")
+	for _, name := range []string{"harness", "endpoint", "stack", "profile", "factory-app", "adopt-existing", "hash-key-file", "lookback", "dry-run"} {
+		cmd.MarkFlagsMutuallyExclusive("undo", name)
+	}
 	return cmd
 }
 
@@ -85,21 +89,29 @@ func (f setupFlags) request(sys System, home, emberHome string) (setup.Request, 
 	if strings.ContainsAny(emberHome, "\r\n") {
 		return setup.Request{}, errors.New("EMBER_HOME must not contain a line break")
 	}
-	key := sys.Getenv("EMBER_HASH_KEY")
+	key, source := strings.TrimSpace(sys.Getenv("EMBER_HASH_KEY")), "EMBER_HASH_KEY"
 	if key == "" && f.hashKeyFile != "" {
 		data, err := sys.Files.ReadFile(f.hashKeyFile)
 		if err != nil {
 			return setup.Request{}, fmt.Errorf("--hash-key-file: %w", err)
 		}
-		if key = strings.TrimSpace(string(data)); key == "" {
-			return setup.Request{}, fmt.Errorf("--hash-key-file %s is empty", f.hashKeyFile)
+		if key, source = strings.TrimSpace(string(data)), "--hash-key-file "+f.hashKeyFile; key == "" {
+			return setup.Request{}, fmt.Errorf("%s is empty", source)
 		}
 	}
-	return setup.Request{
+	// export.env stores the key unquoted; a key with spaces or quotes would read back as a different key.
+	if strings.ContainsAny(key, " \t\"'") {
+		return setup.Request{}, fmt.Errorf("%s: a hash key must not contain spaces or quotes", source)
+	}
+	req := setup.Request{
 		EmberHome: emberHome, Env: sys.harnessEnv(home), Adapters: sys.Adapters(), Harnesses: f.harnesses,
 		Endpoint: f.endpoint, Stack: f.stack, Profile: f.profile, FactoryApp: f.factoryApp, AdoptExisting: f.adopt,
-		Force: f.force, HashKey: key, Lookback: f.lookback, Now: sys.Now(), Rand: sys.Rand, PortTaken: sys.PortTaken,
-	}, nil
+		Force: f.force, HashKey: key, Lookback: f.lookback, Now: sys.Now(), Rand: sys.Rand, CheckPort: sys.CheckPort,
+	}
+	if f.profile {
+		req.PowerShellProfiles = sys.powerShellProfiles(home)
+	}
+	return req, nil
 }
 
 func printPlan(out io.Writer, plan setup.Plan) {
@@ -160,8 +172,12 @@ func printNextSteps(out io.Writer, plan setup.Plan, backup, emberHome string, pr
 		}
 		restart = append(restart, step)
 	}
-	for _, path := range plan.Restart {
-		restart = append(restart, "restart whatever reads "+path)
+	for _, r := range plan.Restart {
+		if r.Note != "" {
+			restart = append(restart, r.Note)
+		} else {
+			restart = append(restart, "restart whatever reads "+r.Path)
+		}
 	}
 	if len(restart) == 0 {
 		restart = append(restart, "nothing to restart")
@@ -190,8 +206,12 @@ func runUndo(out io.Writer, sys System, emberHome string, force bool) error {
 		return err
 	}
 	p.line("Restored %d files from %s:", len(result.Restored), result.Backup)
-	for _, path := range result.Restored {
-		p.line("  %s", path)
+	for _, r := range result.Restored {
+		if r.Copy != "" {
+			p.line("  %s (removed; its content is kept in %s)", r.Path, r.Copy)
+		} else {
+			p.line("  %s", r.Path)
+		}
 	}
 	if len(result.Refused) == 0 {
 		return nil

@@ -12,7 +12,10 @@ import (
 	"time"
 )
 
-const manifestVersion = 1
+const (
+	manifestVersion = 1
+	backupLayout    = "20060102T150405.000Z"
+)
 
 // ErrNothingToUndo means no setup backup is left to restore.
 var ErrNothingToUndo = errors.New("nothing to undo")
@@ -25,7 +28,8 @@ type Manifest struct {
 	Files     []ManifestFile `json:"files"`
 }
 
-// ManifestFile is one file setup changed: the SHA-256 of its content before and after, and its saved copy.
+// ManifestFile is one file setup changed: the SHA-256 of its content before and after, its saved copy, and its mode
+// before setup (for a file setup created, the mode setup gave it).
 type ManifestFile struct {
 	Path    string `json:"path"`
 	Existed bool   `json:"existed"`
@@ -42,10 +46,16 @@ type Refusal struct {
 	Backup string
 }
 
+// Restored is a file --undo put back. Copy is set when setup had created the file and undo removed it: the removed
+// content stays there (mode 0600), so a generated hash key is never lost.
+type Restored struct {
+	Path, Copy string
+}
+
 // UndoResult is what --undo restored and refused, from the backup directory Backup.
 type UndoResult struct {
 	Backup   string
-	Restored []string
+	Restored []Restored
 	Refused  []Refusal
 }
 
@@ -55,11 +65,12 @@ func Apply(plan Plan, files Files, emberHome string, now time.Time) (string, err
 	if len(plan.Edits) == 0 {
 		return "", nil
 	}
-	dir := filepath.Join(emberHome, "backups", now.UTC().Format("20060102T150405.000Z"))
+	dir := filepath.Join(emberHome, "backups", now.UTC().Format(backupLayout))
 	manifest := Manifest{Version: manifestVersion, CreatedAt: now.UTC()}
 	for i, edit := range plan.Edits {
 		entry := ManifestFile{Path: edit.Path, Existed: edit.Existed, After: digest(edit.After), Perm: uint32(edit.Perm)}
 		if edit.Existed {
+			entry.Perm = uint32(edit.BeforePerm)
 			entry.Backup, entry.Before = fmt.Sprintf("%d.bak", i+1), digest(edit.Before)
 			if err := files.WriteFile(filepath.Join(dir, entry.Backup), edit.Before, 0o600); err != nil {
 				return "", fmt.Errorf("back up %s: %w", edit.Path, err)
@@ -91,8 +102,14 @@ func Undo(files Files, emberHome string, force bool) (UndoResult, error) {
 	}
 	sort.Sort(sort.Reverse(sort.StringSlice(names)))
 	for _, name := range names {
+		if _, err := time.Parse(backupLayout, name); err != nil {
+			continue // not a backup, such as .DS_Store
+		}
 		dir := filepath.Join(root, name)
 		data, err := files.ReadFile(filepath.Join(dir, "manifest.json"))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
 		if err != nil {
 			return UndoResult{}, fmt.Errorf("read backup manifest: %w", err)
 		}
@@ -109,7 +126,7 @@ func Undo(files Files, emberHome string, force bool) (UndoResult, error) {
 
 func restore(files Files, dir string, manifest Manifest, force bool) (UndoResult, error) {
 	result := UndoResult{Backup: dir}
-	for _, entry := range manifest.Files {
+	for i, entry := range manifest.Files {
 		current, err := files.ReadFile(entry.Path)
 		exists := err == nil
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -130,10 +147,17 @@ func restore(files Files, dir string, manifest Manifest, force bool) (UndoResult
 			result.Refused = append(result.Refused, refusal)
 			continue
 		}
+		restored := Restored{Path: entry.Path}
+		if !entry.Existed && exists {
+			restored.Copy = filepath.Join(dir, fmt.Sprintf("%d.removed", i+1))
+			if err := files.WriteFile(restored.Copy, current, 0o600); err != nil {
+				return result, fmt.Errorf("keep a copy of %s: %w", entry.Path, err)
+			}
+		}
 		if err := restoreFile(files, dir, entry); err != nil {
 			return result, err
 		}
-		result.Restored = append(result.Restored, entry.Path)
+		result.Restored = append(result.Restored, restored)
 	}
 	if len(result.Refused) == 0 {
 		manifest.Undone = true
