@@ -179,8 +179,8 @@ func TestDroidParseWithoutUsableRecords(t *testing.T) {
 		RunID: "empty",
 		Files: []string{".factory/sessions/project/empty.jsonl"},
 	})
-	if err == nil || !strings.Contains(err.Error(), "no timestamped records") {
-		t.Fatalf("Parse() error = %v, want no timestamped records", err)
+	if !errors.Is(err, harness.ErrNoRecords) {
+		t.Fatalf("Parse() error = %v, want harness.ErrNoRecords", err)
 	}
 }
 
