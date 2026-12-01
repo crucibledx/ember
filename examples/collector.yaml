@@ -11,7 +11,8 @@ exporters:
     verbosity: basic
 service:
   # Ember turns the collector's own metrics off unless this section sets them. To serve them for Prometheus,
-  # uncomment it and pick a free port (upstream's default, localhost:8888, is often taken by another collector).
+  # uncomment it and pick a free port. Keep the readers: without them upstream's default, localhost:8888, comes back,
+  # and that port is often taken by another collector.
   # telemetry:
   #   metrics:
   #     level: normal

@@ -103,6 +103,10 @@ func metricsTelemetry(port int) string {
 func TestRunInstancesSideBySide(t *testing.T) {
 	if held, err := net.Listen("tcp", "localhost:8888"); err == nil {
 		t.Cleanup(func() { _ = held.Close() })
+	} else if conn, dialErr := net.Dial("tcp", "localhost:8888"); dialErr == nil {
+		_ = conn.Close()
+	} else {
+		t.Fatalf("localhost:8888 is neither free (%v) nor in use (%v)", err, dialErr)
 	}
 	metricsPort := freePort(t)
 	quietHome, exposedHome := t.TempDir(), t.TempDir()
@@ -127,9 +131,9 @@ func TestRunInstancesSideBySide(t *testing.T) {
 	}
 
 	conflictHome := t.TempDir()
-	res := ember.Run(t, conflictHome, "run", "--config",
+	conflict := ember.Start(t, conflictHome, "run", "--config",
 		writeConfig(t, conflictHome, otlpConfig(freePort(t), metricsTelemetry(metricsPort))))
-	if res.ExitCode != 1 || !strings.Contains(res.Stderr, "failed to create meter provider") {
-		t.Errorf("explicit metrics address already in use: exit %d, want 1 naming the meter provider\nstderr: %s", res.ExitCode, res.Stderr)
+	if code := conflict.Wait(t, 30*time.Second); code != 1 || !strings.Contains(conflict.Stderr(), "failed to create meter provider") {
+		t.Errorf("explicit metrics address already in use: exit %d, want 1 naming the meter provider\nstderr: %s", code, conflict.Stderr())
 	}
 }

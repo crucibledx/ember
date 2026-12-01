@@ -1,7 +1,7 @@
 package cli
 
 import (
-	"fmt"
+	"reflect"
 	"testing"
 
 	"go.opentelemetry.io/collector/confmap"
@@ -29,6 +29,23 @@ func TestInternalMetricsOff(t *testing.T) {
 			keepValue: "debug",
 		},
 		{
+			name:      "empty metrics section turns metrics off",
+			config:    map[string]any{"service": map[string]any{"telemetry": map[string]any{"metrics": nil}}},
+			wantLevel: "none",
+		},
+		{
+			name:      "explicit level only is kept, with upstream's default reader",
+			config:    map[string]any{"service": map[string]any{"telemetry": map[string]any{"metrics": map[string]any{"level": "detailed"}}}},
+			wantLevel: "detailed",
+		},
+		{
+			name:      "explicit readers only are kept, with upstream's default level",
+			config:    map[string]any{"service": map[string]any{"telemetry": map[string]any{"metrics": map[string]any{"readers": readers}}}},
+			wantLevel: nil,
+			keep:      "service::telemetry::metrics::readers",
+			keepValue: readers,
+		},
+		{
 			name:      "explicit metrics are kept",
 			config:    map[string]any{"service": map[string]any{"telemetry": map[string]any{"metrics": map[string]any{"level": "basic", "readers": readers}}}},
 			wantLevel: "basic",
@@ -46,7 +63,7 @@ func TestInternalMetricsOff(t *testing.T) {
 				t.Errorf("metrics level = %v, want %v", got, tt.wantLevel)
 			}
 			if tt.keep != "" {
-				if got := conf.Get(tt.keep); fmt.Sprint(got) != fmt.Sprint(tt.keepValue) {
+				if got := conf.Get(tt.keep); !reflect.DeepEqual(got, tt.keepValue) {
 					t.Errorf("%s = %v, want %v", tt.keep, got, tt.keepValue)
 				}
 			}

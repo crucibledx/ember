@@ -125,6 +125,18 @@ func (p *Process) WaitFor(t testing.TB, text string, timeout time.Duration) {
 	}
 }
 
+// Wait waits for the process to exit by itself and returns its exit code. It fails the test if timeout passes first.
+func (p *Process) Wait(t testing.TB, timeout time.Duration) int {
+	t.Helper()
+	select {
+	case <-p.exited:
+		return p.cmd.ProcessState.ExitCode()
+	case <-time.After(timeout):
+		t.Fatalf("ember still running after %s\nstderr: %s", timeout, p.Stderr())
+		return -1
+	}
+}
+
 // Stderr returns what the process has written to stderr so far.
 func (p *Process) Stderr() string { return p.stderr.String() }
 

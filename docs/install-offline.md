@@ -50,4 +50,5 @@ service:
                 port: 8889
 ```
 
-The included `collector.yaml` has this section commented out.
+Always set `readers` with a free port: a `metrics` section without `readers` gets the upstream default reader on
+`localhost:8888` again. The included `collector.yaml` has this section commented out.

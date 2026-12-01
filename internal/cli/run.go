@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"slices"
 
 	"github.com/spf13/cobra"
@@ -23,16 +24,21 @@ func newRunCommand(collector otelcol.CollectorSettings) *cobra.Command {
 	return cmd
 }
 
-// internalMetricsOff turns the collector's own metrics off when the config does not set service.telemetry.metrics.
+// internalMetricsOff turns the collector's own metrics off when the config does not set service.telemetry.metrics
+// (an empty section counts as not set).
 // Upstream they default to a Prometheus endpoint on localhost:8888, so a second collector on the machine, or
 // anything else on that port, would stop Ember from starting.
 type internalMetricsOff struct{}
 
 func (internalMetricsOff) Convert(_ context.Context, conf *confmap.Conf) error {
-	if conf.IsSet(internalMetricsKey) {
+	if conf.Get(internalMetricsKey) != nil {
 		return nil
 	}
-	return conf.Merge(confmap.NewFromStringMap(map[string]any{
+	err := conf.Merge(confmap.NewFromStringMap(map[string]any{
 		"service": map[string]any{"telemetry": map[string]any{"metrics": map[string]any{"level": "none"}}},
 	}))
+	if err != nil {
+		return fmt.Errorf("turn internal metrics off: %w", err)
+	}
+	return nil
 }
