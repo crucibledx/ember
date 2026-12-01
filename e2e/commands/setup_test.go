@@ -13,7 +13,8 @@ import (
 )
 
 // setupHome is a temp home with Droid's directory and a config whose listen address is free, so setup never probes
-// the machine's default ports. PATH is an empty directory, so no real harness binary runs.
+// the machine's default ports, and whose export endpoint is set, so setup runs the same on Windows, which has no local
+// stack to default to. PATH is an empty directory, so no real harness binary runs.
 func setupHome(t *testing.T, listen string) (string, []string) {
 	t.Helper()
 	home := t.TempDir()
@@ -22,7 +23,7 @@ func setupHome(t *testing.T, listen string) (string, []string) {
 			t.Fatal(err)
 		}
 	}
-	config := "listen: {grpc: 127.0.0.1:0, http: " + listen + ", status: 127.0.0.1:0}\n"
+	config := "listen: {grpc: 127.0.0.1:0, http: " + listen + ", status: 127.0.0.1:0}\nexport: {endpoint: https://otlp.example.com}\n"
 	if err := os.WriteFile(filepath.Join(home, ".ember", "config.yaml"), []byte(config), 0o600); err != nil {
 		t.Fatal(err)
 	}
