@@ -35,13 +35,16 @@ type core struct {
 	state       *diskState
 	metricState emit.MetricsState
 	startup     bool
+	// empty holds the file states of sessions whose last parse found no records, so they are parsed again only
+	// after a file changes.
+	empty map[string]map[string]fileState
 }
 
 func newCore(config *Config, adapters []harness.Adapter) *core {
 	if adapters == nil {
 		adapters = harness.Adapters()
 	}
-	return &core{config: config, adapters: adapters, now: time.Now, log: zap.NewNop()}
+	return &core{config: config, adapters: adapters, now: time.Now, log: zap.NewNop(), empty: map[string]map[string]fileState{}}
 }
 func (c *core) logger() *zap.Logger { return c.log }
 func (c *core) start(home string) error {
@@ -123,6 +126,11 @@ func (c *core) Poll(ctx context.Context) error {
 		}
 		files := c.fileStates(item.ref)
 		run, err := item.adapter.Parse(os.DirFS(c.userHome), item.ref)
+		if errors.Is(err, harness.ErrNoRecords) {
+			c.empty[key] = files
+			c.logger().Debug("session has no records yet, skipped until its files change", zap.String("harness", item.adapter.Name()), zap.String("run_id", item.ref.RunID))
+			continue
+		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("parse %s session %s: %w", item.adapter.Name(), item.ref.RunID, err))
 			continue
@@ -188,17 +196,22 @@ func (c *core) fileStates(ref harness.SessionRef) map[string]fileState {
 	return out
 }
 func (c *core) changed(adapter harness.Adapter, ref harness.SessionRef) bool {
-	old := c.state.Runs[stateKey(adapter.Name(), ref.RunID)]
-	if old == nil {
+	key := stateKey(adapter.Name(), ref.RunID)
+	var old map[string]fileState
+	if files, ok := c.empty[key]; ok {
+		old = files
+	} else if state := c.state.Runs[key]; state != nil {
+		old = state.Files
+	} else {
 		return true
 	}
 	current := c.fileStates(ref)
-	if len(current) != len(old.Files) {
+	if len(current) != len(old) {
 		return true
 	}
 	for name, info := range current {
-		previous := old.Files[name]
-		if previous.Size != info.Size || !previous.ModTime.Equal(info.ModTime) {
+		previous, ok := old[name]
+		if !ok || previous.Size != info.Size || !previous.ModTime.Equal(info.ModTime) {
 			return true
 		}
 	}
@@ -206,6 +219,7 @@ func (c *core) changed(adapter harness.Adapter, ref harness.SessionRef) bool {
 }
 func (c *core) updateRun(run harness.Run, files map[string]fileState) {
 	id := stateKey(run.Harness, run.SessionID)
+	delete(c.empty, id)
 	state := c.state.Runs[id]
 	if state == nil {
 		state = &runState{}

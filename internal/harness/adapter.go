@@ -3,8 +3,13 @@ package harness
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 )
+
+// ErrNoRecords is wrapped by Parse when a session has no records a Run can start from yet, such as a session
+// file holding only its opening metadata. The core skips such a session until its files change.
+var ErrNoRecords = errors.New("no timestamped records")
 
 // Adapter discovers a harness, describes its setup, and normalizes its local data.
 // Implementations register themselves from init and do no direct file or process I/O.
