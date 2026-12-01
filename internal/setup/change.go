@@ -82,7 +82,9 @@ func wroteEarlier(earlier []harness.Change, change harness.Change, value string)
 }
 
 // emberShellSets reports whether Ember's env.sh already sets a shell change's value, as after an earlier --force: the
-// value it replaced may still be in the caller's environment or profile, which sources env.sh after it.
+// value it replaced may still be in the caller's environment or profile, which sources env.sh after it. Any other
+// value found there is then not a conflict either, even one added after the --force; whether the value a harness
+// actually sees is Ember's is checked by doctor, not setup.
 func (b *builder) emberShellSets(change harness.Change) (bool, error) {
 	if change.Target != harness.EnvShell || change.MergeList {
 		return false, nil

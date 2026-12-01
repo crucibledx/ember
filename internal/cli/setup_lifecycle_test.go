@@ -198,6 +198,42 @@ func TestSetupLifecycle(t *testing.T) {
 		mustContain(t, "export.env", readFile(t, exportEnv), "EMBER_HASH_KEY=copied-from-another-machine\n")
 	})
 
+	t.Run("an edited file keeps its mode", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("Windows has no POSIX file modes")
+		}
+		home := droidHome(t)
+		configPath := filepath.Join(home, ".ember", "config.yaml")
+		writeFile(t, configPath, "listen: {http: 127.0.0.1:4318}\n")
+		if err := os.Chmod(configPath, 0o664); err != nil {
+			t.Fatal(err)
+		}
+		ts := newTestSystem(t, home)
+		if r := ts.run("--endpoint", "https://otlp.example.com"); r.code != 0 {
+			t.Fatalf("exit %d\n%s", r.code, r.stderr)
+		}
+		if info, err := os.Stat(configPath); err != nil || info.Mode().Perm() != 0o664 {
+			t.Errorf("config.yaml mode %v (err %v), want 0664", info.Mode(), err)
+		}
+		if r := ts.run("--endpoint", "https://otlp.example.com"); r.code != 0 || !strings.Contains(r.stdout, "Nothing to change") {
+			t.Errorf("rerun: exit %d\n%s", r.code, r.stdout)
+		}
+	})
+
+	t.Run("on Windows the next step sources env.ps1", func(t *testing.T) {
+		home := droidHome(t)
+		ts := newTestSystem(t, home)
+		ts.OS = "windows"
+		r := ts.run("--endpoint", "https://otlp.example.com")
+		if r.code != 0 {
+			t.Fatalf("exit %d\n%s", r.code, r.stderr)
+		}
+		mustContain(t, "next steps", r.stdout, "run . '"+filepath.Join(home, ".ember", "env.ps1")+"' in each shell")
+		if _, step, _ := strings.Cut(r.stdout, "1. Restart:"); strings.Contains(step, "env.sh") || strings.Contains(step, "env.fish") {
+			t.Errorf("windows next steps name a POSIX script:\n%s", r.stdout)
+		}
+	})
+
 	t.Run("--factory-app prints the adapter's restart note", func(t *testing.T) {
 		home := t.TempDir()
 		ts := newTestSystem(t, home)

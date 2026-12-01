@@ -169,7 +169,7 @@ Hash key id: ` + hashKeyIDOfSevens + "\n"
   HOME/.ember/env.fish
   HOME/.ember/env.ps1
 Next steps:
-1. Restart: run . 'HOME/.ember/env.sh' in each shell that starts a harness, or add that line to your shell profile.
+1. Restart: run . 'HOME/.ember/env.sh' (fish: source 'HOME/.ember/env.fish') in each shell that starts a harness, or add that line to your shell profile.
 2. Start Ember: ember up
 3. Open Grafana: http://127.0.0.1:13000
 4. The first run exports 1 sessions active in the last 168h; on a paid backend that is ingest volume.

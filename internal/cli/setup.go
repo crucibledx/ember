@@ -137,7 +137,11 @@ func printNextSteps(out io.Writer, plan setup.Plan, backup, emberHome string) {
 	p.line("Next steps:")
 	var restart []string
 	if plan.EnvScript != "" {
-		restart = append(restart, fmt.Sprintf("run . '%s' in each shell that starts a harness, or add that line to your shell profile", plan.EnvScript))
+		source := fmt.Sprintf("run . '%s'", plan.EnvScript)
+		if filepath.Base(plan.EnvScript) == "env.sh" {
+			source += fmt.Sprintf(" (fish: source '%s')", filepath.Join(filepath.Dir(plan.EnvScript), "env.fish"))
+		}
+		restart = append(restart, source+" in each shell that starts a harness, or add that line to your shell profile")
 	}
 	for _, r := range plan.Restart {
 		if r.Note != "" {
