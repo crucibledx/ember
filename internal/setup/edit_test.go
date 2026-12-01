@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -88,5 +89,8 @@ func TestShellQuoting(t *testing.T) {
 	}
 	if got := psQuote(value); got != `'it''s $HOME \n'` {
 		t.Errorf("psQuote = %s", got)
+	}
+	if !strings.HasPrefix(headerVariable("traces", "x-api-key"), "EMBER_EXPORT_TRACES_X_API_KEY") {
+		t.Errorf("headerVariable = %s", headerVariable("traces", "x-api-key"))
 	}
 }

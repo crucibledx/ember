@@ -162,14 +162,14 @@ Hash key id: ` + hashKeyIDOfSevens + "\n"
 	if applied.code != 0 {
 		t.Fatalf("setup: exit %d\n%s", applied.code, applied.stderr)
 	}
-	wantSteps := `Changed 5 files (backup in HOME/.ember/backups/20261201T120000.000Z):
+	wantSteps := `Changed 5 files (backup in HOME/.ember/backups/20261201T120000.000Z; undo with ember setup --undo):
   HOME/.ember/config.yaml
   HOME/.ember/export.env
   HOME/.ember/env.sh
   HOME/.ember/env.fish
   HOME/.ember/env.ps1
 Next steps:
-1. Restart: run . 'HOME/.ember/env.sh' in each shell that starts a harness, or add that line to your shell profile.
+1. Restart: open a new shell or run . 'HOME/.ember/env.sh' in each open one (add --profile to source it from your shell profile).
 2. Start Ember: ember up
 3. Open Grafana: http://127.0.0.1:13000
 4. The first run exports 1 sessions active in the last 168h; on a paid backend that is ingest volume.

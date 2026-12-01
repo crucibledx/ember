@@ -1,5 +1,5 @@
 // Package setup plans and applies `ember setup`: each harness's documented changes, Ember's own files under
-// EMBER_HOME, conflicts with existing exports, and backups. It does no I/O itself: files go through Files and
+// EMBER_HOME, conflicts with existing exports, backups and undo. It does no I/O itself: files go through Files and
 // the listen port check through Request.CheckPort.
 package setup
 
@@ -32,6 +32,7 @@ type Files interface {
 	ReadFile(name string) ([]byte, error)
 	Perm(name string) (fs.FileMode, error)
 	WriteFile(name string, data []byte, perm fs.FileMode) error
+	Remove(name string) error
 	ReadDir(name string) ([]string, error)
 }
 
@@ -41,11 +42,17 @@ type Request struct {
 	Env       harness.Env
 	Adapters  []harness.Adapter
 	// Harnesses limits setup to these adapter names; empty means every registered adapter.
-	Harnesses  []string
-	Endpoint   string
-	Stack      bool
-	FactoryApp bool
-	Force      bool
+	Harnesses     []string
+	Endpoint      string
+	Stack         bool
+	Profile       bool
+	FactoryApp    bool
+	AdoptExisting bool
+	Force         bool
+	// HashKey is the key from EMBER_HASH_KEY or --hash-key-file; empty when neither was given.
+	HashKey string
+	// PowerShellProfiles are the PowerShell profile files --profile edits.
+	PowerShellProfiles []string
 	// Lookback replaces sessions.lookback when above zero.
 	Lookback time.Duration
 	Now      time.Time
@@ -93,12 +100,13 @@ type Edit struct {
 	Perm       fs.FileMode
 }
 
-// Conflict is an existing value setup does not overwrite without --force.
+// Conflict is an existing value setup does not overwrite without --adopt-existing or --force.
 type Conflict struct {
 	File, Key, Current, Wanted, Fix string
 }
 
-const exclusiveFix = "rerun with --force to replace it (setup backs the file up first)"
+const exclusiveFix = "rerun with --adopt-existing to make the current value Ember's export destination " +
+	"(Ember forwards everything there), or with --force to replace it"
 
 type builder struct {
 	req       Request
@@ -143,6 +151,11 @@ func Build(req Request, files Files) (Plan, error) {
 	}
 	if plan.EnvScript, err = b.renderShells(); err != nil {
 		return Plan{}, err
+	}
+	if req.Profile {
+		if err := b.profile(); err != nil {
+			return Plan{}, err
+		}
 	}
 	// An unchanged config keeps its bytes, so a hand-edited file keeps its comments and layout.
 	if len(raw) == 0 || !reflect.DeepEqual(previous, cfg) {
@@ -287,6 +300,11 @@ func (b *builder) content(path string) ([]byte, error) {
 func (b *builder) put(path string, data []byte, perm fs.FileMode) {
 	edit := b.edits[path]
 	edit.After, edit.Perm = data, perm
+}
+
+func (b *builder) exists(path string) bool {
+	_, err := b.files.ReadDir(path)
+	return err == nil
 }
 
 func (b *builder) changed() []Edit {

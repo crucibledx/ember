@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/url"
 	"path/filepath"
+	"strings"
 
 	"github.com/crucibledx/ember/internal/config"
 	"github.com/crucibledx/ember/internal/harness"
@@ -21,6 +22,9 @@ const (
 	// StackGrafana is the local stack's Grafana.
 	StackGrafana = "http://127.0.0.1:13000"
 )
+
+const hashKeyFix = "every agent and gateway sending to one backend must share one key: unset EMBER_HASH_KEY or drop " +
+	"--hash-key-file to keep the persisted key, or rerun with --force to replace it"
 
 func chooseExport(cfg *config.Config, req Request, hadConfig bool) error {
 	switch {
@@ -62,9 +66,16 @@ func (b *builder) apply(change harness.Change, cfg *config.Config, earlier []har
 		if err != nil {
 			return err
 		}
-		if current != "" && current != change.Value && !ours && !wroteEarlier(earlier, change, current) && !b.req.Force {
-			b.conflicts = append(b.conflicts, Conflict{File: where, Key: change.Key, Current: current, Wanted: change.Value, Fix: exclusiveFix})
-			return nil
+		if current != "" && current != change.Value && !ours && !wroteEarlier(earlier, change, current) && !exportsTo(*cfg, current) {
+			switch {
+			case b.req.AdoptExisting:
+				if err := b.adopt(change, current, cfg); err != nil {
+					return err
+				}
+			case !b.req.Force:
+				b.conflicts = append(b.conflicts, Conflict{File: where, Key: change.Key, Current: current, Wanted: change.Value, Fix: exclusiveFix})
+				return nil
+			}
 		}
 	}
 	return b.write(change)
@@ -93,6 +104,13 @@ func (b *builder) emberShellSets(change harness.Change) (bool, error) {
 	}
 	value, ok := envValue(data, change.Key)
 	return ok && value == change.Value, nil
+}
+
+// exportsTo reports whether Ember already exports to endpoint, as after an earlier --adopt-existing: the harness
+// value adopted then may still be in the caller's environment.
+func exportsTo(cfg config.Config, endpoint string) bool {
+	e := cfg.Export
+	return endpoint == e.Endpoint || endpoint == e.Traces.Endpoint || endpoint == e.Metrics.Endpoint || endpoint == e.Logs.Endpoint
 }
 
 // current finds a key's existing value for a change's target and where it was found.
@@ -165,6 +183,74 @@ func (b *builder) write(change harness.Change) error {
 	return nil
 }
 
+// adopt makes an existing endpoint Ember's export destination. Its headers move into export.env and the config only
+// references them, so no secret is written to config.yaml.
+func (b *builder) adopt(change harness.Change, endpoint string, cfg *config.Config) error {
+	protocol := config.ProtocolHTTP
+	if change.ProtocolKey != "" {
+		value, _, err := b.current(change, change.ProtocolKey)
+		if err != nil {
+			return err
+		}
+		if value != "" {
+			protocol = value
+		}
+	}
+	headers := map[string]string{}
+	if change.HeadersKey != "" {
+		raw, _, err := b.current(change, change.HeadersKey)
+		if err != nil {
+			return err
+		}
+		for _, pair := range strings.Split(raw, ",") {
+			name, value, ok := strings.Cut(pair, "=")
+			name, value = strings.TrimSpace(name), strings.TrimSpace(value)
+			if !ok || name == "" {
+				continue
+			}
+			if decoded, err := url.QueryUnescape(value); err == nil {
+				value = decoded
+			}
+			variable := headerVariable(change.Signal, name)
+			if err := b.setExportEnv(variable, value); err != nil {
+				return err
+			}
+			headers[name] = "${env:" + variable + "}"
+		}
+	}
+	signal := config.Signal{Endpoint: endpoint, Protocol: protocol, Headers: &headers}
+	switch change.Signal {
+	case "":
+		cfg.Stack = false
+		cfg.Export = config.Export{Endpoint: endpoint, Protocol: protocol, Headers: headers, Compression: "gzip"}
+	case "traces":
+		cfg.Export.Traces = signal
+	case "metrics":
+		cfg.Export.Metrics = signal
+	case "logs":
+		cfg.Export.Logs = signal
+	default:
+		return fmt.Errorf("change %s: unknown signal %q", change.Key, change.Signal)
+	}
+	return nil
+}
+
+func headerVariable(signal, header string) string {
+	name := strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' {
+			return r - 'a' + 'A'
+		}
+		if r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
+			return r
+		}
+		return '_'
+	}, header)
+	if signal != "" {
+		return "EMBER_EXPORT_" + strings.ToUpper(signal) + "_" + name
+	}
+	return "EMBER_EXPORT_" + name
+}
+
 func (b *builder) setExportEnv(name, value string) error {
 	path := filepath.Join(b.req.EmberHome, exportEnvFile)
 	data, err := b.content(path)
@@ -179,14 +265,23 @@ func (b *builder) setExportEnv(name, value string) error {
 	return nil
 }
 
-// hashKey keeps the persisted key or generates one, and returns its id.
+// hashKey keeps the persisted key, takes a provided one, or generates one, and returns its id.
 func (b *builder) hashKey() (string, error) {
 	data, err := b.content(filepath.Join(b.req.EmberHome, exportEnvFile))
 	if err != nil {
 		return "", err
 	}
-	key, _ := envValue(data, hashKeyVar)
-	if key == "" {
+	existing, _ := envValue(data, hashKeyVar)
+	key := existing
+	switch provided := b.req.HashKey; {
+	case provided != "" && existing != "" && provided != existing && !b.req.Force:
+		b.conflicts = append(b.conflicts, Conflict{
+			File: filepath.Join(b.req.EmberHome, exportEnvFile), Key: hashKeyVar,
+			Current: "key id " + privacy.KeyID(existing), Wanted: "key id " + privacy.KeyID(provided), Fix: hashKeyFix,
+		})
+	case provided != "":
+		key = provided
+	case existing == "":
 		random := make([]byte, 32)
 		if _, err := io.ReadFull(b.req.Rand, random); err != nil {
 			return "", fmt.Errorf("generate hash key: %w", err)
