@@ -32,3 +32,22 @@ The second command logs `Everything is ready` and keeps running until Ctrl-C. It
 `127.0.0.1:4317` and `127.0.0.1:4318` and prints received telemetry locally. It makes no outbound connections and
 fetches nothing at install or run time. Add `$HOME/.local/bin` to your shell profile to make `ember` available in new
 shells.
+
+`ember run` turns the collector's own metrics off unless the config sets `service.telemetry.metrics`, so it does not
+take the upstream default port `localhost:8888` and runs next to another collector or a second Ember. To serve those
+metrics for Prometheus, set the collector's standard section, with a free port:
+
+```yaml
+service:
+  telemetry:
+    metrics:
+      level: normal
+      readers:
+        - pull:
+            exporter:
+              prometheus:
+                host: 127.0.0.1
+                port: 8889
+```
+
+The included `collector.yaml` has this section commented out.

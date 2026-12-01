@@ -3,10 +3,15 @@
 package commands_test
 
 import (
+	"fmt"
+	"io"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const validConfig = `receivers:
@@ -49,5 +54,82 @@ func TestRunValidateRejectsUnknownComponent(t *testing.T) {
 	res := ember.Run(t, home, "run", "validate", "--config", writeConfig(t, home, config))
 	if res.ExitCode != 1 || !strings.Contains(res.Stderr, "nonexistent") {
 		t.Errorf("ember run validate with an unknown exporter: exit %d, want 1 naming it\nstderr: %s", res.ExitCode, res.Stderr)
+	}
+}
+
+func freePort(t *testing.T) int {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	return l.Addr().(*net.TCPAddr).Port
+}
+
+// otlpConfig receives OTLP on port and prints it; telemetry is inserted under service.
+func otlpConfig(port int, telemetry string) string {
+	return fmt.Sprintf(`receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 127.0.0.1:%d
+exporters:
+  debug:
+service:
+%s  pipelines:
+    traces:
+      receivers: [otlp]
+      exporters: [debug]
+`, port, telemetry)
+}
+
+// metricsTelemetry is the collector's standard setting that serves its own metrics for Prometheus on port.
+func metricsTelemetry(port int) string {
+	return fmt.Sprintf(`  telemetry:
+    metrics:
+      level: normal
+      readers:
+        - pull:
+            exporter:
+              prometheus:
+                host: 127.0.0.1
+                port: %d
+`, port)
+}
+
+// Upstream, the collector serves its own metrics on localhost:8888 unless configured otherwise, so a second
+// collector on the machine stopped ember from starting. Ember turns them off unless the config asks for them.
+func TestRunInstancesSideBySide(t *testing.T) {
+	if held, err := net.Listen("tcp", "localhost:8888"); err == nil {
+		t.Cleanup(func() { _ = held.Close() })
+	}
+	metricsPort := freePort(t)
+	quietHome, exposedHome := t.TempDir(), t.TempDir()
+	quiet := ember.Start(t, quietHome, "run", "--config", writeConfig(t, quietHome, otlpConfig(freePort(t), "")))
+	exposed := ember.Start(t, exposedHome, "run", "--config",
+		writeConfig(t, exposedHome, otlpConfig(freePort(t), metricsTelemetry(metricsPort))))
+	quiet.WaitFor(t, "Everything is ready", 30*time.Second)
+	exposed.WaitFor(t, "Everything is ready", 30*time.Second)
+	if !strings.Contains(quiet.Stderr(), "Internal metrics telemetry disabled") {
+		t.Errorf("default config did not turn internal metrics off\nstderr: %s", quiet.Stderr())
+	}
+
+	client := http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/metrics", metricsPort))
+	if err != nil {
+		t.Fatalf("internal metrics endpoint: %v", err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if err != nil || resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "otelcol_process_uptime") {
+		t.Errorf("internal metrics endpoint: status %d, err %v, want collector metrics\nbody: %.500s", resp.StatusCode, err, body)
+	}
+
+	conflictHome := t.TempDir()
+	res := ember.Run(t, conflictHome, "run", "--config",
+		writeConfig(t, conflictHome, otlpConfig(freePort(t), metricsTelemetry(metricsPort))))
+	if res.ExitCode != 1 || !strings.Contains(res.Stderr, "failed to create meter provider") {
+		t.Errorf("explicit metrics address already in use: exit %d, want 1 naming the meter provider\nstderr: %s", res.ExitCode, res.Stderr)
 	}
 }

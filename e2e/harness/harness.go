@@ -7,11 +7,15 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 const mainPackage = "github.com/crucibledx/ember/cmd/ember"
@@ -70,6 +74,81 @@ func (b *Binary) Run(t testing.TB, home string, args ...string) Result {
 		t.Fatalf("run ember %v: %v", args, err)
 	}
 	return Result{Stdout: stdout.String(), Stderr: stderr.String(), ExitCode: code}
+}
+
+// Process is a running ember started by Start; the test's cleanup stops it.
+type Process struct {
+	cmd    *exec.Cmd
+	stderr lockedBuffer
+	exited chan struct{}
+	err    error
+}
+
+// Start runs the binary with args in home like Run, but returns while it keeps running. Stop it early with Stop;
+// otherwise the test's cleanup kills it.
+func (b *Binary) Start(t testing.TB, home string, args ...string) *Process {
+	t.Helper()
+	if b.err != nil {
+		t.Fatalf("build ember: %v", b.err)
+	}
+	p := &Process{cmd: exec.Command(b.path, args...), exited: make(chan struct{})}
+	p.cmd.Dir = home
+	p.cmd.Env = isolatedEnv(home)
+	p.cmd.Stdout = io.Discard
+	p.cmd.Stderr = &p.stderr
+	if err := p.cmd.Start(); err != nil {
+		t.Fatalf("start ember %v: %v", args, err)
+	}
+	go func() {
+		p.err = p.cmd.Wait()
+		close(p.exited)
+	}()
+	t.Cleanup(p.Stop)
+	return p
+}
+
+// WaitFor waits until stderr contains text. It fails the test if the process exits or timeout passes first.
+func (p *Process) WaitFor(t testing.TB, text string, timeout time.Duration) {
+	t.Helper()
+	deadline := time.After(timeout)
+	for !strings.Contains(p.Stderr(), text) {
+		select {
+		case <-p.exited:
+			if strings.Contains(p.Stderr(), text) {
+				return
+			}
+			t.Fatalf("ember exited (%v) before logging %q\nstderr: %s", p.err, text, p.Stderr())
+		case <-deadline:
+			t.Fatalf("ember did not log %q within %s\nstderr: %s", text, timeout, p.Stderr())
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}
+
+// Stderr returns what the process has written to stderr so far.
+func (p *Process) Stderr() string { return p.stderr.String() }
+
+// Stop kills the process and waits for it to exit.
+func (p *Process) Stop() {
+	_ = p.cmd.Process.Kill()
+	<-p.exited
+}
+
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
 
 func isolatedEnv(home string) []string {
