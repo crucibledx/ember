@@ -72,17 +72,30 @@ func (v *validator) value(key, raw string) string {
 	return out
 }
 
+// oneOf takes no reference: Render decides what to build from the written value, which must be the one checked.
 func (v *validator) oneOf(key, raw string, allowed ...string) {
-	if value := v.value(key, raw); !slices.Contains(allowed, value) {
-		v.fail(key, "%q is not one of %s; use one of them", value, strings.Join(allowed, ", "))
+	switch {
+	case strings.Contains(raw, "${"):
+		v.fail(key, "%q is a reference; write one of %s here", raw, strings.Join(allowed, ", "))
+	case !slices.Contains(allowed, raw):
+		v.fail(key, "%q is not one of %s; use one of them", raw, strings.Join(allowed, ", "))
 	}
 }
 
 func (v *validator) address(key, raw string) {
 	value := v.value(key, raw)
 	if _, err := hostPort(value); err != nil {
-		v.fail(key, "%q is not host:port (%v); e.g. 127.0.0.1:4318", value, err)
+		v.fail(key, "%s is not host:port (%v); e.g. 127.0.0.1:4318", shown(raw, value), err)
 	}
+}
+
+// shown is how an error names a value: by its reference when it came from one, so an expanded secret never reaches
+// the message.
+func shown(raw, value string) string {
+	if raw != value {
+		return fmt.Sprintf("%q (expanded)", raw)
+	}
+	return fmt.Sprintf("%q", value)
 }
 
 func (v *validator) export(e Export) {
@@ -115,15 +128,25 @@ func (v *validator) export(e Export) {
 func (v *validator) url(key, raw string) {
 	value := v.value(key, raw)
 	u, err := url.Parse(value)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		v.fail(key, "%q is not a URL, e.g. https://otlp.example.com", value)
+	if err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" {
+		return
 	}
+	if err == nil && raw == value {
+		// Credentials in the user info or query stay out of the message.
+		u.User, u.RawQuery = nil, ""
+		raw, value = u.String(), u.String()
+	}
+	v.fail(key, "%s is not a URL, e.g. https://otlp.example.com", shown(raw, value))
 }
 
 // headers accepts only `${env:NAME}` values, so a credential never sits in config.yaml.
 func (v *validator) headers(key string, headers map[string]string) {
 	for _, name := range sortedKeys(headers) {
 		value := headers[name]
+		if m := bareRef.FindStringSubmatch(value); m != nil {
+			v.fail(key+"."+name, "write ${env:%s}; header values take only that form", m[1])
+			continue
+		}
 		if !onlyRef.MatchString(value) {
 			v.fail(key+"."+name, "inline values are rejected; put the value in EMBER_HOME/export.env as NAME=value and write ${env:NAME}")
 			continue
@@ -175,18 +198,37 @@ func (v *validator) gateway(cfg Config) {
 		}
 		if token == "" || cert == "" {
 			v.fail(l.key, "%s is reachable from other machines, so the gateway needs gateway.token and gateway.tls "+
-				"(cert_file, key_file); set them, listen on 127.0.0.1, or set gateway.insecure: true", value)
+				"(cert_file, key_file); set them, listen on 127.0.0.1, or set gateway.insecure: true", shown(l.raw, value))
 		}
+	}
+	if status, _ := expand(cfg.Listen.Status, v.lookup); !loopback(status) {
+		v.fail("listen.status", "%s is reachable from other machines, and /status has no auth; listen on 127.0.0.1, "+
+			"or set gateway.insecure: true", shown(cfg.Listen.Status, status))
 	}
 }
 
+var hostName = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$`)
+
+// hostPort returns the host of [IPv6]:port, or of host:port with an IPv4 address, a host name or no host (every
+// interface).
 func hostPort(addr string) (string, error) {
-	i := strings.LastIndex(addr, ":")
-	if i < 0 {
-		return "", errors.New("missing port")
+	if strings.HasPrefix(addr, "[") {
+		ap, err := netip.ParseAddrPort(addr)
+		if err != nil {
+			return "", errors.New("bad [IPv6]:port")
+		}
+		return ap.Addr().String(), nil
 	}
-	host, port := strings.Trim(addr[:i], "[]"), addr[i+1:]
-	if n, err := strconv.Atoi(port); err != nil || n < 0 || n > 65535 {
+	host, port, ok := strings.Cut(addr, ":")
+	switch {
+	case !ok:
+		return "", errors.New("missing port")
+	case strings.Contains(port, ":"):
+		return "", errors.New("an IPv6 address needs brackets, e.g. [::1]:4318")
+	case host != "" && !hostName.MatchString(host):
+		return "", fmt.Errorf("bad host %q", host)
+	}
+	if _, err := strconv.ParseUint(port, 10, 16); err != nil {
 		return "", fmt.Errorf("bad port %q", port)
 	}
 	return host, nil

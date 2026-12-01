@@ -31,7 +31,8 @@ type RenderOptions struct {
 
 // Render returns the collector configuration for a validated cfg as the collector's confmap reads it: spec 0001 §3's
 // pipelines for cfg.Mode, one exporter per signal. `${env:…}` references are kept for the collector to expand, so
-// no secret appears in it. It has no service.telemetry section: `ember run` turns the collector's own metrics off.
+// no secret appears in it. It has no service.telemetry section, so the collector's own telemetry is whatever
+// `ember run` sets when a config leaves it out.
 func Render(cfg Config, opts RenderOptions) map[string]any {
 	gateway := cfg.Mode == ModeGateway
 	auth := false

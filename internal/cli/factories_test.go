@@ -22,7 +22,8 @@ import (
 )
 
 // collectorFactories are the real factories of the binary's components (cmd/ember/components.go, generated in
-// package main, so tests here cannot call it).
+// package main, so tests here cannot call it). TestComponentsMatchSpec keeps components.go to spec 0001 §1; keep this
+// list to the same components.
 func collectorFactories() (otelcol.Factories, error) {
 	var err error
 	f := otelcol.Factories{Telemetry: otelconftelemetry.NewFactory()}

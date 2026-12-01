@@ -24,6 +24,22 @@ func envValue(data []byte, key string) (string, bool) {
 	return value, found
 }
 
+// ParseEnv returns the variables of KEY=VALUE text read as envValue reads one: an `export ` prefix and matching quotes
+// are allowed, a later line wins, and comments and lines without a variable name are skipped.
+func ParseEnv(data []byte) map[string]string {
+	vars := map[string]string{}
+	for _, line := range strings.Split(string(data), "\n") {
+		key, _, ok := strings.Cut(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "export ")), "=")
+		if !ok || !envKey.MatchString(key) {
+			continue
+		}
+		if value, ok := envLineValue(line, key); ok {
+			vars[key] = value
+		}
+	}
+	return vars
+}
+
 func envLineValue(line, key string) (string, bool) {
 	line = strings.TrimSpace(line)
 	line = strings.TrimSpace(strings.TrimPrefix(line, "export "))

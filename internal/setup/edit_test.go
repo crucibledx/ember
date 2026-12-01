@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"maps"
 	"strings"
 	"testing"
 )
@@ -92,5 +93,13 @@ func TestShellQuoting(t *testing.T) {
 	}
 	if !strings.HasPrefix(headerVariable("traces", "x-api-key"), "EMBER_EXPORT_TRACES_X_API_KEY") {
 		t.Errorf("headerVariable = %s", headerVariable("traces", "x-api-key"))
+	}
+}
+
+func TestParseEnv(t *testing.T) {
+	in := "# comment\r\nA=1\r\nexport B=\"two words\"\nC='x'\nD=a=b\nBAD NAME=x\nE = spaced\nA=last\n\n"
+	want := map[string]string{"A": "last", "B": "two words", "C": "x", "D": "a=b"}
+	if got := ParseEnv([]byte(in)); !maps.Equal(got, want) {
+		t.Errorf("ParseEnv = %v, want %v", got, want)
 	}
 }

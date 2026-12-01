@@ -1,15 +1,14 @@
 package cli
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"path/filepath"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -17,6 +16,7 @@ import (
 	"go.opentelemetry.io/collector/otelcol"
 
 	"github.com/crucibledx/ember/internal/config"
+	"github.com/crucibledx/ember/internal/setup"
 )
 
 // renderedURI is the default config location of `ember run`: the provider below renders it from EMBER_HOME.
@@ -43,20 +43,31 @@ func newRunCommand(collector otelcol.CollectorSettings, sys System) *cobra.Comma
 	flags.StringVar(&f.collectorConfig, "collector-config", "", "run this collector config file instead of the one rendered from config.yaml")
 	flags.DurationVar(&f.rescan, "rescan", 0, "re-emit sessions active within this duration")
 	cmd.PersistentPreRunE = func(c *cobra.Command, _ []string) error {
+		configFlag := c.Flags().Lookup("config")
 		if f.collectorConfig != "" {
-			if f.mode != "" || f.rescan != 0 {
-				return errors.New("--collector-config replaces the rendered config; --mode and --rescan apply only to the rendered one")
-			}
-			flag := c.Flags().Lookup("config")
-			if flag == nil {
+			if configFlag == nil {
 				return errors.New("--collector-config: this command takes no collector config")
 			}
-			if flag.Changed {
+			if configFlag.Changed {
 				return errors.New("--collector-config and --config both name a collector config; pass one")
 			}
+		}
+		own := f.collectorConfig != "" || configFlag != nil && configFlag.Changed
+		switch {
+		case own && (f.mode != "" || f.rescan != 0):
+			return errors.New("--mode and --rescan apply only to the config rendered from config.yaml, not to --collector-config or --config")
+		case f.mode != "" && f.mode != config.ModeAgent && f.mode != config.ModeGateway:
+			return fmt.Errorf("--mode: %q is not one of agent, gateway", f.mode)
+		case f.rescan < 0:
+			return errors.New("--rescan: must not be negative, e.g. 24h")
+		}
+		if f.collectorConfig != "" {
 			if err := c.Flags().Set("config", "file:"+f.collectorConfig); err != nil {
 				return fmt.Errorf("--collector-config: %w", err)
 			}
+		}
+		if _, _, err := sys.homes(); own && err != nil {
+			return nil // a collector config of its own may run without a home directory, and so without export.env
 		}
 		return loadExportEnv(sys)
 	}
@@ -78,21 +89,16 @@ func loadExportEnv(sys System) error {
 	if err != nil {
 		return fmt.Errorf("read %s: %w", path, err)
 	}
-	scanner := bufio.NewScanner(bytes.NewReader(data))
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		name, value, ok := strings.Cut(line, "=")
-		if !ok || strings.HasPrefix(line, "#") {
-			continue
-		}
+	vars := setup.ParseEnv(data)
+	for _, name := range slices.Sorted(maps.Keys(vars)) {
 		if _, set := sys.LookupEnv(name); set {
 			continue
 		}
-		if err := sys.Setenv(name, value); err != nil {
+		if err := sys.Setenv(name, vars[name]); err != nil {
 			return fmt.Errorf("%s: %w", path, err)
 		}
 	}
-	return scanner.Err()
+	return nil
 }
 
 // renderedProvider resolves renderedURI to the collector config rendered from EMBER_HOME/config.yaml.

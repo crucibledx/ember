@@ -86,10 +86,43 @@ func TestValidate(t *testing.T) {
 			},
 		},
 		{
-			name:   "an expanded value is checked",
+			name:   "an expanded value is checked, and named by its reference",
 			edit:   func(c *Config) { c.Export.Endpoint = "${env:EMBER_EXPORT_AUTH}" },
-			errors: []string{`export.endpoint: "Bearer x" is not a URL`},
+			errors: []string{`export.endpoint: "${env:EMBER_EXPORT_AUTH}" (expanded) is not a URL`},
 		},
+		{
+			name:   "a written URL is shown without its credentials",
+			edit:   func(c *Config) { c.Export.Endpoint = "ftp://user:s3cret@otlp.example.com/?token=s3cret" },
+			errors: []string{`export.endpoint: "ftp://otlp.example.com/" is not a URL`},
+		},
+		{
+			name: "keys that decide what is rendered take no reference",
+			edit: func(c *Config) { c.Mode, c.Privacy.HumanIdentity = "${env:EMBER_MODE}", "${env:EMBER_IDENTITY}" },
+			env:  map[string]string{HashKeyVar: "k", "EMBER_MODE": "gateway", "EMBER_IDENTITY": "hash"},
+			errors: []string{
+				`mode: "${env:EMBER_MODE}" is a reference; write one of agent, gateway here`,
+				`privacy.human_identity: "${env:EMBER_IDENTITY}" is a reference; write one of hash, plain, off here`,
+			},
+		},
+		{
+			name: "a header takes only the plain env form",
+			edit: func(c *Config) {
+				c.Export.Headers = map[string]string{"A": "${EMBER_EXPORT_AUTH}", "B": "${env:EMBER_EXPORT_AUTH:-x}"}
+			},
+			errors: []string{"export.headers.A: write ${env:EMBER_EXPORT_AUTH}; header values take only that form", "export.headers.B: inline values are rejected"},
+		},
+		{
+			name: "listen addresses take a host and a port",
+			edit: func(c *Config) {
+				c.Listen.GRPC, c.Listen.HTTP, c.Listen.Status = "foo bar:4317", "a:b:4318", "[::1:4319"
+				c.Export.Endpoint = "https://otlp.example.com"
+			},
+			errors: []string{`listen.grpc: "foo bar:4317" is not host:port (bad host`, `listen.http: "a:b:4318" is not host:port (an IPv6 address needs brackets`, `listen.status: "[::1:4319" is not host:port`},
+		},
+		{name: "IPv6, host names and every interface are addresses", edit: func(c *Config) {
+			c.Listen.GRPC, c.Listen.HTTP, c.Listen.Status = "[::1]:4317", "localhost:4318", ":4319"
+		}},
+		{name: "a signed port is not a port", edit: func(c *Config) { c.Listen.HTTP = "h:+80" }, errors: []string{`listen.http: "h:+80" is not host:port (bad port "+80")`}},
 		{
 			name:   "hash identities need a hash key",
 			edit:   func(*Config) {},
@@ -108,6 +141,9 @@ func TestValidate(t *testing.T) {
 				lookup = tc.env
 			}
 			err := Validate(cfg, lookupOf(lookup))
+			if err != nil && (strings.Contains(err.Error(), "Bearer x") || strings.Contains(err.Error(), "s3cret")) {
+				t.Errorf("an error shows a secret:\n%v", err)
+			}
 			if len(tc.errors) == 0 {
 				if err != nil {
 					t.Fatalf("want valid, got:\n%v", err)
@@ -149,15 +185,33 @@ func gatewayCases() []struct {
 			name: "a gateway beyond loopback without token and TLS refuses to start",
 			edit: open,
 			errors: []string{
-				"listen.grpc: 0.0.0.0:4317 is reachable from other machines, so the gateway needs gateway.token and gateway.tls",
-				"listen.http: :4318 is reachable from other machines",
+				`listen.grpc: "0.0.0.0:4317" is reachable from other machines, so the gateway needs gateway.token and gateway.tls`,
+				`listen.http: ":4318" is reachable from other machines`,
 			},
 		},
 		{
 			name:   "a token without TLS is not enough",
 			edit:   open,
 			env:    withToken,
-			errors: []string{"listen.grpc: 0.0.0.0:4317 is reachable", "listen.http: :4318 is reachable"},
+			errors: []string{`listen.grpc: "0.0.0.0:4317" is reachable`, `listen.http: ":4318" is reachable`},
+		},
+		{
+			name:   "TLS without a token is not enough",
+			edit:   func(c *Config) { open(c); c.Gateway.TLS = tls },
+			errors: []string{`listen.grpc: "0.0.0.0:4317" is reachable`, `listen.http: ":4318" is reachable`},
+		},
+		{
+			name:   "an open status endpoint is refused, since it has no auth",
+			edit:   func(c *Config) { open(c); c.Gateway.TLS = tls; c.Listen.Status = "0.0.0.0:4319" },
+			env:    withToken,
+			errors: []string{`listen.status: "0.0.0.0:4319" is reachable from other machines, and /status has no auth`},
+		},
+		{
+			name: "IPv6 and named loopback gateways need no token or TLS",
+			edit: func(c *Config) {
+				c.Mode = ModeGateway
+				c.Listen.GRPC, c.Listen.HTTP, c.Listen.Status = "[::1]:4317", "localhost:4318", "[::1]:4319"
+			},
 		},
 		{name: "token and TLS are enough", edit: func(c *Config) { open(c); c.Gateway.TLS = tls }, env: withToken},
 		{name: "insecure opts out", edit: func(c *Config) { open(c); c.Gateway.Insecure = true }},

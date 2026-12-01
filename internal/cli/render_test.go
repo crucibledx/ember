@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/collector/confmap"
@@ -131,7 +132,7 @@ func TestRenderConfig(t *testing.T) {
 		if out, err := runCollectorCommand(sys, "validate", "--mode", "agent", "--rescan", "24h"); err != nil {
 			t.Errorf("validate --mode agent --rescan: %v\n%s", err, out)
 		}
-		rendered, err = renderCollectorConfig(sys, runFlags{rescan: 24 * 60 * 60 * 1e9})
+		rendered, err = renderCollectorConfig(sys, runFlags{rescan: 24 * time.Hour})
 		if err != nil || rendered["receivers"].(map[string]any)["ember_sessions"].(map[string]any)["rescan"] != "24h0m0s" {
 			t.Errorf("--rescan not rendered (err %v): %v", err, rendered["receivers"])
 		}
@@ -148,8 +149,15 @@ func TestRenderConfig(t *testing.T) {
 		if out, err := runCollectorCommand(sys, "validate", "--collector-config", own); err != nil {
 			t.Errorf("--collector-config: %v\n%s", err, out)
 		}
-		if _, err := runCollectorCommand(sys, "validate", "--collector-config", own, "--mode", "gateway"); err == nil || !strings.Contains(err.Error(), "--mode and --rescan apply only to the rendered one") {
-			t.Errorf("--collector-config with --mode: err %v", err)
+		for _, args := range [][]string{{"--collector-config", own, "--mode", "gateway"}, {"--config", own, "--rescan", "1h"}} {
+			if _, err := runCollectorCommand(sys, append([]string{"validate"}, args...)...); err == nil || !strings.Contains(err.Error(), "--mode and --rescan apply only to the config rendered from config.yaml") {
+				t.Errorf("validate %v: err %v, want --mode and --rescan refused", args, err)
+			}
+		}
+		for args, want := range map[string]string{"--mode=nope": `--mode: "nope" is not one of agent, gateway`, "--rescan=-1h": "--rescan: must not be negative"} {
+			if _, err := runCollectorCommand(sys, "validate", args); err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("validate %s: err %v, want %q", args, err, want)
+			}
 		}
 		if _, err := runCollectorCommand(sys, "validate", "--collector-config", own, "--config", own); err == nil || !strings.Contains(err.Error(), "pass one") {
 			t.Errorf("--collector-config with --config: err %v", err)
@@ -168,9 +176,21 @@ func TestRenderConfig(t *testing.T) {
 
 	t.Run("export.env never overrides the environment", func(t *testing.T) {
 		home, sys := runHome(t, httpConfig)
-		writeFile(t, filepath.Join(home, ".ember", "export.env"), "# comment\nEMBER_HASH_KEY=from-file\nEMBER_EXPORT_AUTH=from-file\n")
+		for _, name := range []string{"EMBER_EXPORT_AUTH", "EMBER_TENANT", "EMBER_X"} {
+			t.Setenv(name, "")
+			if err := os.Unsetenv(name); err != nil {
+				t.Fatal(err)
+			}
+		}
+		writeFile(t, filepath.Join(home, ".ember", "export.env"), "# comment\r\nEMBER_HASH_KEY=from-file\r\n"+
+			"EMBER_EXPORT_AUTH=from-file\r\nexport EMBER_TENANT=\"acme corp\"\nEMBER_X=a=b\nBAD NAME=x\n")
 		if err := loadExportEnv(sys); err != nil {
 			t.Fatal(err)
+		}
+		for name, want := range map[string]string{"EMBER_TENANT": "acme corp", "EMBER_X": "a=b"} {
+			if got := os.Getenv(name); got != want {
+				t.Errorf("%s = %q, want %q, read the way setup writes export.env", name, got, want)
+			}
 		}
 		if got := os.Getenv("EMBER_HASH_KEY"); got != testHashKey {
 			t.Errorf("EMBER_HASH_KEY = %q, want the environment's", got)
