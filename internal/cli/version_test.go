@@ -36,7 +36,7 @@ func TestVersion(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			root := NewRootCommand(info, otelcol.CollectorSettings{})
+			root := NewRootCommand(info, otelcol.CollectorSettings{}, NewSystem())
 			var out bytes.Buffer
 			root.SetOut(&out)
 			root.SetArgs(tt.args)

@@ -1,0 +1,236 @@
+package cli
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/crucibledx/ember/internal/config"
+	"github.com/crucibledx/ember/internal/setup"
+)
+
+type setupFlags struct {
+	harnesses                                        []string
+	endpoint, hashKeyFile                            string
+	stack, profile, factoryApp, adopt, dryRun, force bool
+	undo                                             bool
+	lookback                                         time.Duration
+}
+
+func newSetupCommand(sys System) *cobra.Command {
+	var f setupFlags
+	cmd := &cobra.Command{
+		Use:   "setup",
+		Short: "Detect harnesses and point their telemetry at Ember, with backups",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return runSetup(cmd.OutOrStdout(), cmd.ErrOrStderr(), sys, f)
+		},
+	}
+	flags := cmd.Flags()
+	flags.StringSliceVar(&f.harnesses, "harness", nil, "set up only these harnesses (comma-separated names)")
+	flags.StringVar(&f.endpoint, "endpoint", "", "export to this OTLP/HTTP base URL")
+	flags.BoolVar(&f.stack, "stack", false, "export to the local stack (macOS and Linux)")
+	flags.BoolVar(&f.profile, "profile", false, "source EMBER_HOME/env.* from your shell profiles")
+	flags.BoolVar(&f.factoryApp, "factory-app", false, "also write the Factory App daemon environment")
+	flags.BoolVar(&f.adopt, "adopt-existing", false, "make a harness's existing OTLP endpoint Ember's export destination")
+	flags.StringVar(&f.hashKeyFile, "hash-key-file", "", "read the human id hash key from this file")
+	flags.DurationVar(&f.lookback, "lookback", 0, "export sessions active within this duration on the first run (default 168h)")
+	flags.BoolVar(&f.dryRun, "dry-run", false, "print the plan and write nothing")
+	flags.BoolVar(&f.force, "force", false, "overwrite conflicting values (with --undo: restore files edited since setup)")
+	flags.BoolVar(&f.undo, "undo", false, "restore the files the last setup changed")
+	return cmd
+}
+
+func runSetup(out, errOut io.Writer, sys System, f setupFlags) error {
+	home, emberHome, err := sys.homes()
+	if err != nil {
+		return err
+	}
+	if f.undo {
+		return runUndo(out, sys, emberHome, f.force)
+	}
+	req, err := f.request(sys, home, emberHome)
+	if err != nil {
+		return err
+	}
+	plan, err := setup.Build(req, sys.Files)
+	if err != nil {
+		return err
+	}
+	if f.dryRun {
+		printPlan(out, plan)
+	}
+	if len(plan.Conflicts) > 0 {
+		printConflicts(errOut, plan.Conflicts)
+		return &exitError{code: 2, err: errors.New("setup found conflicts; nothing was written")}
+	}
+	if f.dryRun {
+		return nil
+	}
+	backup, err := setup.Apply(plan, sys.Files, emberHome, req.Now)
+	if err != nil {
+		return err
+	}
+	printNextSteps(out, plan, backup, emberHome, f.profile)
+	return nil
+}
+
+func (f setupFlags) request(sys System, home, emberHome string) (setup.Request, error) {
+	if strings.ContainsAny(emberHome, "\r\n") {
+		return setup.Request{}, errors.New("EMBER_HOME must not contain a line break")
+	}
+	key := sys.Getenv("EMBER_HASH_KEY")
+	if key == "" && f.hashKeyFile != "" {
+		data, err := sys.Files.ReadFile(f.hashKeyFile)
+		if err != nil {
+			return setup.Request{}, fmt.Errorf("--hash-key-file: %w", err)
+		}
+		if key = strings.TrimSpace(string(data)); key == "" {
+			return setup.Request{}, fmt.Errorf("--hash-key-file %s is empty", f.hashKeyFile)
+		}
+	}
+	return setup.Request{
+		EmberHome: emberHome, Env: sys.harnessEnv(home), Adapters: sys.Adapters(), Harnesses: f.harnesses,
+		Endpoint: f.endpoint, Stack: f.stack, Profile: f.profile, FactoryApp: f.factoryApp, AdoptExisting: f.adopt,
+		Force: f.force, HashKey: key, Lookback: f.lookback, Now: sys.Now(), Rand: sys.Rand, PortTaken: sys.PortTaken,
+	}, nil
+}
+
+func printPlan(out io.Writer, plan setup.Plan) {
+	p := printer{w: out}
+	p.line("Ember setup plan (dry run: nothing is written)")
+	p.line("Harnesses:")
+	for _, h := range plan.Harnesses {
+		state := "not detected"
+		if h.Detected {
+			state = strings.TrimSpace("detected " + h.Version)
+		}
+		p.line("  %s: %s", h.Name, state)
+	}
+	p.line("Export: %s", describeExport(plan.Config))
+	p.line("Files to change:")
+	if len(plan.Edits) == 0 {
+		p.line("  none")
+	}
+	for _, edit := range plan.Edits {
+		verb := "update"
+		if !edit.Existed {
+			verb = "create"
+		}
+		p.line("  %s %s", verb, edit.Path)
+	}
+	p.line("Downloads: none")
+	p.line("Backfill: the first run exports %d sessions active in the last %s.", plan.Backfill, hours(plan.Config.Sessions.Lookback))
+	p.line("Hash key id: %s", plan.HashKeyID)
+}
+
+func printConflicts(out io.Writer, conflicts []setup.Conflict) {
+	p := printer{w: out}
+	for _, c := range conflicts {
+		p.line("conflict: %s", c.File)
+		p.line("  key:     %s", c.Key)
+		p.line("  current: %s", c.Current)
+		p.line("  ember:   %s", c.Wanted)
+		p.line("  fix:     %s", c.Fix)
+	}
+}
+
+func printNextSteps(out io.Writer, plan setup.Plan, backup, emberHome string, profile bool) {
+	p := printer{w: out}
+	if backup == "" {
+		p.line("Nothing to change: setup is already applied.")
+	} else {
+		p.line("Changed %d files (backup in %s; undo with ember setup --undo):", len(plan.Edits), backup)
+		for _, edit := range plan.Edits {
+			p.line("  %s", edit.Path)
+		}
+	}
+	p.line("Next steps:")
+	var restart []string
+	if plan.EnvScript != "" {
+		step := fmt.Sprintf("open a new shell or run . '%s' in each open one", plan.EnvScript)
+		if !profile {
+			step += " (add --profile to source it from your shell profile)"
+		}
+		restart = append(restart, step)
+	}
+	for _, path := range plan.Restart {
+		restart = append(restart, "restart whatever reads "+path)
+	}
+	if len(restart) == 0 {
+		restart = append(restart, "nothing to restart")
+	}
+	p.line("1. Restart: %s.", strings.Join(restart, "; "))
+	p.line("2. Start Ember: ember up")
+	if plan.Config.Stack {
+		p.line("3. Open Grafana: %s", setup.StackGrafana)
+	} else {
+		p.line("3. Open your backend: Ember exports to %s", describeExport(plan.Config))
+	}
+	p.line("4. The first run exports %d sessions active in the last %s; on a paid backend that is ingest volume.",
+		plan.Backfill, hours(plan.Config.Sessions.Lookback))
+	p.line("5. Copy %s to every machine that sends to the same backend (hash key id %s).",
+		filepath.Join(emberHome, "export.env"), plan.HashKeyID)
+}
+
+func runUndo(out io.Writer, sys System, emberHome string, force bool) error {
+	result, err := setup.Undo(sys.Files, emberHome, force)
+	p := printer{w: out}
+	if errors.Is(err, setup.ErrNothingToUndo) {
+		p.line("Nothing to undo.")
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	p.line("Restored %d files from %s:", len(result.Restored), result.Backup)
+	for _, path := range result.Restored {
+		p.line("  %s", path)
+	}
+	if len(result.Refused) == 0 {
+		return nil
+	}
+	p.line("Not restored, edited since setup:")
+	for _, r := range result.Refused {
+		if r.Backup == "" {
+			p.line("  %s (setup created it; delete it by hand)", r.Path)
+		} else {
+			p.line("  %s (pre-setup copy: %s)", r.Path, r.Backup)
+		}
+	}
+	return &exitError{code: 2, err: errors.New("undo refused files edited since setup; restore them by hand or rerun with --undo --force")}
+}
+
+func describeExport(cfg config.Config) string {
+	e := cfg.Export
+	if cfg.Stack {
+		return fmt.Sprintf("local stack (traces %s, metrics %s, logs %s)", e.Traces.Endpoint, e.Metrics.Endpoint, e.Logs.Endpoint)
+	}
+	return fmt.Sprintf("%s (%s)", e.Endpoint, e.Protocol)
+}
+
+// hours prints whole-hour durations as "168h" rather than "168h0m0s".
+func hours(d time.Duration) string {
+	if d%time.Hour == 0 {
+		return fmt.Sprintf("%dh", d/time.Hour)
+	}
+	return d.String()
+}
+
+// printer writes lines and keeps the first write error, so output code needs no error check per line.
+type printer struct {
+	w   io.Writer
+	err error
+}
+
+func (p *printer) line(format string, args ...any) {
+	if p.err == nil {
+		_, p.err = fmt.Fprintf(p.w, format+"\n", args...)
+	}
+}

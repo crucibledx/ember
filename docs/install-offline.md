@@ -32,3 +32,17 @@ The second command logs `Everything is ready` and keeps running until Ctrl-C. It
 `127.0.0.1:4317` and `127.0.0.1:4318` and prints received telemetry locally. It makes no outbound connections and
 fetches nothing at install or run time. Add `$HOME/.local/bin` to your shell profile to make `ember` available in new
 shells.
+
+## Point your harnesses at Ember
+
+`ember setup --dry-run` lists the harnesses it detected and the files it would change, and writes nothing. `ember setup`
+then writes `~/.ember/config.yaml` (`EMBER_HOME` moves it), the harness environment in `~/.ember/env.sh`, `env.fish`
+and `env.ps1`, and the human id hash key in `~/.ember/export.env` (mode 0600), and prints the next steps. Pass
+`--endpoint URL` to export to your own OTLP backend; without it setup exports to the local stack's loopback ports.
+`--profile` sources `env.sh` from your shell profiles; `--factory-app` also writes the Factory App daemon environment.
+
+Every file setup changes is saved first under `~/.ember/backups/<UTC time>/` with a manifest of content hashes, and a
+rerun with the same flags changes nothing. If a harness already exports OTLP elsewhere, or the `listen.http` port is
+taken, setup writes nothing and exits 2 naming the file, key and values: rerun with `--adopt-existing` to make the
+existing endpoint Ember's export destination, or `--force` to overwrite. `ember setup --undo` restores the last setup's
+files, except files edited since, which it names with their saved copy (`--undo --force` restores them too).
