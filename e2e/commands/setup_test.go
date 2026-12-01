@@ -29,21 +29,17 @@ func setupHome(t *testing.T, listen string) (string, []string) {
 	return home, []string{"PATH=" + filepath.Join(home, "bin")}
 }
 
-func TestSetupDryRunApplyUndo(t *testing.T) {
+func TestSetupDryRunApply(t *testing.T) {
 	home, env := setupHome(t, "127.0.0.1:0")
-	zshrc := filepath.Join(home, ".zshrc")
-	if err := os.WriteFile(zshrc, []byte("# mine\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	before := tree(t, home)
-	dry := ember.RunEnv(t, home, env, "setup", "--dry-run", "--profile")
+	dry := ember.RunEnv(t, home, env, "setup", "--dry-run")
 	if dry.ExitCode != 0 || !strings.Contains(dry.Stdout, "droid: detected") || !strings.Contains(dry.Stdout, "nothing is written") {
 		t.Fatalf("setup --dry-run: exit %d\n%s%s", dry.ExitCode, dry.Stdout, dry.Stderr)
 	}
 	if after := tree(t, home); !maps.Equal(after, before) {
 		t.Fatalf("--dry-run changed the home directory:\nbefore %v\nafter  %v", before, after)
 	}
-	res := ember.RunEnv(t, home, env, "setup", "--profile")
+	res := ember.RunEnv(t, home, env, "setup")
 	if res.ExitCode != 0 || !strings.Contains(res.Stdout, "2. Start Ember: ember up") {
 		t.Fatalf("setup: exit %d\n%s%s", res.ExitCode, res.Stdout, res.Stderr)
 	}
@@ -51,28 +47,11 @@ func TestSetupDryRunApplyUndo(t *testing.T) {
 	if err != nil || len(backups) != 1 {
 		t.Fatalf("want one backup manifest, got %v (err %v)", backups, err)
 	}
-	if res := ember.RunEnv(t, home, env, "setup", "--profile"); res.ExitCode != 0 || !strings.Contains(res.Stdout, "Nothing to change") {
+	if _, err := os.Stat(filepath.Join(home, ".ember", "env.sh")); err != nil {
+		t.Errorf("setup did not write env.sh: %v", err)
+	}
+	if res := ember.RunEnv(t, home, env, "setup"); res.ExitCode != 0 || !strings.Contains(res.Stdout, "Nothing to change") {
 		t.Errorf("rerun: exit %d\n%s%s", res.ExitCode, res.Stdout, res.Stderr)
-	}
-	edited, err := os.ReadFile(zshrc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(zshrc, append(edited, "# edited after setup\n"...), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	refused := ember.RunEnv(t, home, env, "setup", "--undo")
-	if refused.ExitCode != 2 || !strings.Contains(refused.Stdout, filepath.Dir(backups[0])) {
-		t.Fatalf("undo of an edited file: exit %d, want 2 naming the backup\n%s%s", refused.ExitCode, refused.Stdout, refused.Stderr)
-	}
-	if res := ember.RunEnv(t, home, env, "setup", "--undo", "--force"); res.ExitCode != 0 {
-		t.Fatalf("undo --force: exit %d\n%s%s", res.ExitCode, res.Stdout, res.Stderr)
-	}
-	if got, err := os.ReadFile(zshrc); err != nil || string(got) != "# mine\n" {
-		t.Errorf(".zshrc after undo = %q (err %v)", got, err)
-	}
-	if _, err := os.Stat(filepath.Join(home, ".ember", "env.sh")); !os.IsNotExist(err) {
-		t.Errorf("undo left env.sh (err %v)", err)
 	}
 }
 
@@ -80,17 +59,13 @@ func TestSetupExistingEndpointExitsTwo(t *testing.T) {
 	home, env := setupHome(t, "127.0.0.1:0")
 	env = append(env, "OTEL_TELEMETRY_ENDPOINT=https://otlp.corp.example")
 	res := ember.RunEnv(t, home, env, "setup")
-	for _, part := range []string{"OTEL_TELEMETRY_ENDPOINT", "https://otlp.corp.example", "--adopt-existing", "--force"} {
+	for _, part := range []string{"OTEL_TELEMETRY_ENDPOINT", "https://otlp.corp.example", "--force"} {
 		if res.ExitCode != 2 || !strings.Contains(res.Stderr, part) {
 			t.Fatalf("exit %d, want 2 naming %q\n%s", res.ExitCode, part, res.Stderr)
 		}
 	}
-	if res := ember.RunEnv(t, home, env, "setup", "--adopt-existing"); res.ExitCode != 0 {
-		t.Fatalf("--adopt-existing: exit %d\n%s", res.ExitCode, res.Stderr)
-	}
-	config, err := os.ReadFile(filepath.Join(home, ".ember", "config.yaml"))
-	if err != nil || !strings.Contains(string(config), "https://otlp.corp.example") {
-		t.Errorf("config.yaml does not export to the adopted endpoint (err %v):\n%s", err, config)
+	if _, err := os.Stat(filepath.Join(home, ".ember", "env.sh")); !os.IsNotExist(err) {
+		t.Errorf("a conflict wrote env.sh (err %v)", err)
 	}
 }
 

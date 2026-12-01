@@ -10,7 +10,7 @@ import (
 
 const shellHeader = "Written by ember setup: harness telemetry settings. Rerun ember setup instead of editing."
 
-// shProfiles are the POSIX shell profiles setup reads for existing exports and, with --profile, edits.
+// shProfiles are the POSIX shell profiles setup reads for existing exports.
 func shProfiles(env harness.Env) []string {
 	if env.OS == "windows" {
 		return nil
@@ -59,52 +59,6 @@ func (b *builder) renderShells() (string, error) {
 		return filepath.Join(b.req.EmberHome, "env.ps1"), nil
 	}
 	return filepath.Join(b.req.EmberHome, "env.sh"), nil
-}
-
-// profile adds one line sourcing EMBER_HOME/env.* to each shell's profile: ~/.zshrc, and ~/.bashrc and
-// ~/.bash_profile if present; fish's conf.d when fish is configured; each of Request.PowerShellProfiles.
-func (b *builder) profile() error {
-	home, emberHome := b.req.Env.Home, b.req.EmberHome
-	envSh := shQuote(filepath.Join(emberHome, "env.sh"))
-	for i, path := range shProfiles(b.req.Env) {
-		if _, err := b.content(path); err != nil {
-			return err
-		}
-		if i > 0 && !b.edits[path].Existed {
-			continue
-		}
-		b.appendLine(path, fmt.Sprintf("[ -f %[1]s ] && . %[1]s # ember setup", envSh))
-	}
-	if b.req.Env.OS != "windows" && b.exists(filepath.Join(home, ".config", "fish")) {
-		path := filepath.Join(home, ".config", "fish", "conf.d", "ember.fish")
-		if _, err := b.content(path); err != nil {
-			return err
-		}
-		envFish := fishQuote(filepath.Join(emberHome, "env.fish"))
-		b.put(path, []byte(fmt.Sprintf("test -f %[1]s; and source %[1]s\n", envFish)), 0o644)
-	}
-	envPs := psQuote(filepath.Join(emberHome, "env.ps1"))
-	for _, ps := range b.req.PowerShellProfiles {
-		if _, err := b.content(ps); err != nil {
-			return err
-		}
-		b.appendLine(ps, fmt.Sprintf("if (Test-Path %[1]s) { . %[1]s } # ember setup", envPs))
-	}
-	return nil
-}
-
-// appendLine adds line to a file already loaded with content, unless the file has it.
-func (b *builder) appendLine(path, line string) {
-	data := string(b.edits[path].After)
-	for _, existing := range strings.Split(data, "\n") {
-		if strings.TrimSpace(existing) == line {
-			return
-		}
-	}
-	if data != "" && !strings.HasSuffix(data, "\n") {
-		data += "\n"
-	}
-	b.put(path, []byte(data+line+"\n"), 0o644)
 }
 
 func shQuote(s string) string {
