@@ -12,7 +12,7 @@ const powerShellProfile = "Microsoft.PowerShell_profile.ps1"
 // powerShellProfiles returns the profile file of each PowerShell edition present: the path its own $PROFILE names,
 // which follows a Documents folder moved by OneDrive, else the edition's default path. Windows PowerShell ships with
 // Windows; PowerShell 7 (pwsh) counts when it is on PATH or its profile folder exists.
-func (s System) powerShellProfiles(home string) []string {
+func (s System) powerShellProfiles(ctx context.Context, home string) []string {
 	type edition struct {
 		program, fallback string
 		always            bool
@@ -28,7 +28,7 @@ func (s System) powerShellProfiles(home string) []string {
 	for _, e := range editions {
 		path := ""
 		if _, err := s.LookPath(e.program); err == nil {
-			out, err := s.Command(context.Background(), e.program, "-NoProfile", "-NonInteractive", "-Command", "$PROFILE.CurrentUserCurrentHost")
+			out, err := s.Command(ctx, e.program, "-NoProfile", "-NonInteractive", "-Command", "$PROFILE.CurrentUserCurrentHost")
 			if path = strings.TrimSpace(out); err != nil || !filepath.IsAbs(path) {
 				path = e.fallback
 			}

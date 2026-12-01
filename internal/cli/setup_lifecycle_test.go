@@ -205,6 +205,34 @@ func TestSetupLifecycle(t *testing.T) {
 		}
 	})
 
+	t.Run("--undo restores a file's mode", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("Windows has no POSIX file modes")
+		}
+		home := droidHome(t)
+		bashrc := filepath.Join(home, ".bashrc")
+		writeFile(t, bashrc, "# mine\n")
+		if err := os.Chmod(bashrc, 0o664); err != nil {
+			t.Fatal(err)
+		}
+		ts := newTestSystem(t, home)
+		if r := ts.run("--profile"); r.code != 0 {
+			t.Fatalf("setup: exit %d\n%s", r.code, r.stderr)
+		}
+		if info, err := os.Stat(bashrc); err != nil || info.Mode().Perm() != 0o664 {
+			t.Errorf(".bashrc mode after setup %v (err %v), want 0664", info.Mode(), err)
+		}
+		if err := os.Chmod(bashrc, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if r := ts.run("--undo"); r.code != 0 {
+			t.Fatalf("undo: exit %d\n%s%s", r.code, r.stdout, r.stderr)
+		}
+		if info, err := os.Stat(bashrc); err != nil || info.Mode().Perm() != 0o664 || readFile(t, bashrc) != "# mine\n" {
+			t.Errorf(".bashrc after undo: mode %v (err %v), want 0664 and the original content", info.Mode(), err)
+		}
+	})
+
 	t.Run("--undo keeps removed files, refuses an edited created file and skips stray backup entries", func(t *testing.T) {
 		home := droidHome(t)
 		ts := newTestSystem(t, home)
@@ -331,6 +359,12 @@ func TestSetupLifecycle(t *testing.T) {
 		if strings.Contains(r.stderr+r.stdout, "key-from-") {
 			t.Error("output reveals a hash key")
 		}
+		ts.env["EMBER_HASH_KEY"] = "other-key-from-env"
+		if r := ts.run(); r.code != 2 || !strings.Contains(r.stderr, "key id "+privacy.KeyID("other-key-from-env")) {
+			t.Errorf("different EMBER_HASH_KEY: exit %d, want 2 naming its key id\n%s", r.code, r.stderr)
+		}
+		mustContain(t, "export.env", readFile(t, exportEnv), "EMBER_HASH_KEY=key-from-env\n")
+		delete(ts.env, "EMBER_HASH_KEY")
 		other := droidHome(t)
 		writeFile(t, filepath.Join(other, "key.txt"), "key-from-file\n")
 		ts = newTestSystem(t, other)

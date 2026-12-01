@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -29,7 +30,7 @@ func newSetupCommand(sys System) *cobra.Command {
 		Short: "Detect harnesses and point their telemetry at Ember, with backups",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return runSetup(cmd.OutOrStdout(), cmd.ErrOrStderr(), sys, f)
+			return runSetup(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), sys, f)
 		},
 	}
 	flags := cmd.Flags()
@@ -51,7 +52,7 @@ func newSetupCommand(sys System) *cobra.Command {
 	return cmd
 }
 
-func runSetup(out, errOut io.Writer, sys System, f setupFlags) error {
+func runSetup(ctx context.Context, out, errOut io.Writer, sys System, f setupFlags) error {
 	home, emberHome, err := sys.homes()
 	if err != nil {
 		return err
@@ -59,7 +60,7 @@ func runSetup(out, errOut io.Writer, sys System, f setupFlags) error {
 	if f.undo {
 		return runUndo(out, sys, emberHome, f.force)
 	}
-	req, err := f.request(sys, home, emberHome)
+	req, err := f.request(ctx, sys, home, emberHome)
 	if err != nil {
 		return err
 	}
@@ -85,7 +86,7 @@ func runSetup(out, errOut io.Writer, sys System, f setupFlags) error {
 	return nil
 }
 
-func (f setupFlags) request(sys System, home, emberHome string) (setup.Request, error) {
+func (f setupFlags) request(ctx context.Context, sys System, home, emberHome string) (setup.Request, error) {
 	if strings.ContainsAny(emberHome, "\r\n") {
 		return setup.Request{}, errors.New("EMBER_HOME must not contain a line break")
 	}
@@ -109,7 +110,7 @@ func (f setupFlags) request(sys System, home, emberHome string) (setup.Request, 
 		Force: f.force, HashKey: key, Lookback: f.lookback, Now: sys.Now(), Rand: sys.Rand, CheckPort: sys.CheckPort,
 	}
 	if f.profile {
-		req.PowerShellProfiles = sys.powerShellProfiles(home)
+		req.PowerShellProfiles = sys.powerShellProfiles(ctx, home)
 	}
 	return req, nil
 }
