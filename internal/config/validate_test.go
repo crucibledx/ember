@@ -1,0 +1,170 @@
+package config
+
+import (
+	"strings"
+	"testing"
+)
+
+func lookupOf(env map[string]string) Lookup {
+	return func(name string) (string, bool) {
+		v, ok := env[name]
+		return v, ok
+	}
+}
+
+func validConfig() Config {
+	cfg := Default()
+	cfg.Export.Endpoint = "https://otlp.example.com"
+	return cfg
+}
+
+func TestValidate(t *testing.T) {
+	env := map[string]string{HashKeyVar: "k", "EMBER_EXPORT_AUTH": "Bearer x", "EMBER_ENDPOINT": "https://env.example.com"}
+	empty := map[string]string{}
+	tests := []struct {
+		name   string
+		edit   func(*Config)
+		env    map[string]string
+		errors []string // each a substring naming the key and the fix; none means valid
+	}{
+		{name: "defaults with an endpoint and a hash key are valid", edit: func(*Config) {}},
+		{
+			name:   "missing endpoint names the key and setup",
+			edit:   func(c *Config) { c.Export.Endpoint = "" },
+			errors: []string{"export.endpoint: required; run ember setup --endpoint URL"},
+		},
+		{
+			name:   "bad endpoint gives an example",
+			edit:   func(c *Config) { c.Export.Endpoint = "otlp.example.com" },
+			errors: []string{`export.endpoint: "otlp.example.com" is not a URL, e.g. https://otlp.example.com`},
+		},
+		{
+			name: "every bad key is reported at once",
+			edit: func(c *Config) {
+				c.Mode, c.Export.Protocol, c.Export.Compression = "proxy", "thrift", "zstd"
+				c.Listen.HTTP, c.Sessions.Poll, c.Sessions.NativeGrace = "4318", 0, -1
+				c.Export.Logs.Protocol, c.Export.Metrics.Endpoint = "udp", "ftp://x"
+				c.Privacy.HumanIdentity = "maybe"
+				c.WorkID.BranchPatterns = []BranchPattern{{Match: "(", ID: ""}}
+				c.Attribution.Files = []AttributionFile{{Path: "", Format: "csv"}}
+			},
+			errors: []string{
+				`mode: "proxy" is not one of agent, gateway`, `export.protocol: "thrift" is not one of http/protobuf, grpc`,
+				`export.compression: "zstd" is not one of gzip, none`, `listen.http: "4318" is not host:port`,
+				"sessions.poll: must be greater than zero", "sessions.native_grace: must not be negative",
+				`export.logs.protocol: "udp"`, `export.metrics.endpoint: "ftp://x" is not a URL`,
+				`privacy.human_identity: "maybe" is not one of hash, plain, off`,
+				"work_id.branch_patterns[0].match: not a regular expression", "work_id.branch_patterns[0].id: required",
+				"attribution.files[0].path: required", `attribution.files[0].format: "csv" is not one of ember, ledger`,
+			},
+		},
+		{
+			name: "inline header secrets are rejected, shared and per signal",
+			edit: func(c *Config) {
+				c.Export.Headers = map[string]string{"Authorization": "Bearer abc"}
+				c.Export.Traces.Headers = &map[string]string{"X-Key": "abc${env:EMBER_EXPORT_AUTH}"}
+			},
+			errors: []string{"export.headers.Authorization: inline values are rejected; put the value in EMBER_HOME/export.env", "export.traces.headers.X-Key: inline values are rejected"},
+		},
+		{
+			name: "header references and an empty per-signal map are valid",
+			edit: func(c *Config) {
+				c.Export.Headers = map[string]string{"Authorization": "${env:EMBER_EXPORT_AUTH}"}
+				c.Export.Metrics.Headers = &map[string]string{}
+			},
+		},
+		{
+			name:   "an unset header reference names the variable and export.env",
+			edit:   func(c *Config) { c.Export.Headers = map[string]string{"Authorization": "${env:EMBER_MISSING}"} },
+			errors: []string{"export.headers.Authorization: ${env:EMBER_MISSING} is not set; set it, or add EMBER_MISSING=<value> to EMBER_HOME/export.env"},
+		},
+		{
+			name: "references are expanded before checking",
+			edit: func(c *Config) {
+				c.Export.Endpoint = "${env:EMBER_ENDPOINT}"
+				c.Export.Traces.Endpoint = "${env:EMBER_UNSET:-http://127.0.0.1:4317}"
+			},
+		},
+		{
+			name:   "an expanded value is checked",
+			edit:   func(c *Config) { c.Export.Endpoint = "${env:EMBER_EXPORT_AUTH}" },
+			errors: []string{`export.endpoint: "Bearer x" is not a URL`},
+		},
+		{
+			name:   "hash identities need a hash key",
+			edit:   func(*Config) {},
+			env:    empty,
+			errors: []string{"privacy.human_identity: hash needs EMBER_HASH_KEY; run ember setup"},
+		},
+		{name: "no hash key is needed with human_identity off", edit: func(c *Config) { c.Privacy.HumanIdentity = "off" }, env: empty},
+	}
+	tests = append(tests, gatewayCases()...)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := validConfig()
+			tc.edit(&cfg)
+			lookup := env
+			if tc.env != nil {
+				lookup = tc.env
+			}
+			err := Validate(cfg, lookupOf(lookup))
+			if len(tc.errors) == 0 {
+				if err != nil {
+					t.Fatalf("want valid, got:\n%v", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("want errors %q, got none", tc.errors)
+			}
+			for _, want := range tc.errors {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error lacks %q:\n%v", want, err)
+				}
+			}
+			if got, want := strings.Count(err.Error(), "\n")+1, len(tc.errors); got != want {
+				t.Errorf("%d errors, want %d:\n%v", got, want, err)
+			}
+		})
+	}
+}
+
+func gatewayCases() []struct {
+	name   string
+	edit   func(*Config)
+	env    map[string]string
+	errors []string
+} {
+	open := func(c *Config) { c.Mode = ModeGateway; c.Listen.GRPC, c.Listen.HTTP = "0.0.0.0:4317", ":4318" }
+	tls := GatewayTLS{CertFile: "/etc/ember/cert.pem", KeyFile: "/etc/ember/key.pem"}
+	withToken := map[string]string{HashKeyVar: "k", "EMBER_GATEWAY_TOKEN": "t"}
+	return []struct {
+		name   string
+		edit   func(*Config)
+		env    map[string]string
+		errors []string
+	}{
+		{name: "a loopback gateway needs no token or TLS", edit: func(c *Config) { c.Mode = ModeGateway }},
+		{
+			name: "a gateway beyond loopback without token and TLS refuses to start",
+			edit: open,
+			errors: []string{
+				"listen.grpc: 0.0.0.0:4317 is reachable from other machines, so the gateway needs gateway.token and gateway.tls",
+				"listen.http: :4318 is reachable from other machines",
+			},
+		},
+		{
+			name:   "a token without TLS is not enough",
+			edit:   open,
+			env:    withToken,
+			errors: []string{"listen.grpc: 0.0.0.0:4317 is reachable", "listen.http: :4318 is reachable"},
+		},
+		{name: "token and TLS are enough", edit: func(c *Config) { open(c); c.Gateway.TLS = tls }, env: withToken},
+		{name: "insecure opts out", edit: func(c *Config) { open(c); c.Gateway.Insecure = true }},
+		{
+			name:   "half a TLS pair is named",
+			edit:   func(c *Config) { c.Mode = ModeGateway; c.Gateway.TLS.CertFile = tls.CertFile },
+			errors: []string{"gateway.tls: set both cert_file and key_file"},
+		},
+	}
+}

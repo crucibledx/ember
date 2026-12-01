@@ -1,0 +1,91 @@
+exporters:
+    otlp_grpc/traces:
+        compression: gzip
+        endpoint: http://127.0.0.1:14317
+        headers:
+            X-Tenant: ${env:EMBER_TENANT}
+        tls:
+            insecure: false
+    otlp_http/logs:
+        compression: gzip
+        endpoint: https://otlp.example.com
+        headers:
+            Authorization: ${env:EMBER_EXPORT_AUTH}
+        tls:
+            insecure: false
+    otlp_http/metrics:
+        compression: gzip
+        metrics_endpoint: https://metrics.example.com/api/v1/otlp/v1/metrics
+        tls:
+            insecure: false
+extensions:
+    ember:
+        endpoint: 127.0.0.1:4319
+        hash_key_id: 153abdb0
+        mode: agent
+processors:
+    batch: {}
+    deltatocumulative: {}
+    ember:
+        privacy:
+            allow: []
+            content: false
+            deny: []
+            hash_key: ${env:EMBER_HASH_KEY}
+            hash_key_id: 153abdb0
+            human_identity: hash
+            restore_tool_names: true
+        registry: ember
+    memory_limiter:
+        check_interval: 1s
+        limit_mib: 512
+        spike_limit_mib: 128
+receivers:
+    ember_sessions:
+        home: HOME
+        idle: 30m0s
+        lookback: 168h0m0s
+        native_grace: 2m0s
+        poll: 5s
+        registry: ember
+    otlp:
+        protocols:
+            grpc:
+                endpoint: 127.0.0.1:4317
+            http:
+                endpoint: 127.0.0.1:4318
+service:
+    extensions:
+        - ember
+    pipelines:
+        logs:
+            exporters:
+                - otlp_http/logs
+            processors:
+                - memory_limiter
+                - ember
+                - batch
+            receivers:
+                - otlp
+                - ember_sessions
+        metrics:
+            exporters:
+                - otlp_http/metrics
+            processors:
+                - memory_limiter
+                - ember
+                - deltatocumulative
+                - batch
+            receivers:
+                - otlp
+                - ember_sessions
+        traces:
+            exporters:
+                - otlp_grpc/traces
+            processors:
+                - memory_limiter
+                - ember
+                - batch
+            receivers:
+                - otlp
+                - ember_sessions

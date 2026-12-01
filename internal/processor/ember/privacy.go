@@ -14,7 +14,7 @@ import (
 
 func (p *emberProcessor) policy(adapter harness.Adapter, matched bool) (*privacy.Policy, error) {
 	config := privacy.Config{Content: p.config.Privacy.Content, Allow: p.config.Privacy.Allow,
-		Deny: p.config.Privacy.Deny, HumanIdentity: p.config.Privacy.HumanIdentity, HashKey: p.config.Privacy.HashKey}
+		Deny: p.config.Privacy.Deny, HumanIdentity: p.config.Privacy.HumanIdentity, HashKey: string(p.config.Privacy.HashKey)}
 	if matched {
 		mapping := adapter.Mapping()
 		config.NativeAllow = mapping.NativeAllow
