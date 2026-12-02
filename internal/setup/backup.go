@@ -56,7 +56,7 @@ func Apply(plan Plan, files Files, emberHome string, now time.Time) (string, err
 		return "", nil
 	}
 	dir := filepath.Join(emberHome, "backups", now.UTC().Format(backupLayout))
-	manifest := Manifest{Version: manifestVersion, CreatedAt: now.UTC(), ListenHTTP: plan.Config.Listen.HTTP, Changes: plan.Applied}
+	manifest := Manifest{Version: manifestVersion, CreatedAt: now.UTC(), ListenHTTP: plan.Config.Listen.HTTP}
 	for i, edit := range plan.Edits {
 		entry := ManifestFile{Path: edit.Path, Existed: edit.Existed, After: digest(edit.After), Perm: uint32(edit.Perm)}
 		if edit.Existed {
@@ -71,12 +71,31 @@ func Apply(plan Plan, files Files, emberHome string, now time.Time) (string, err
 	if err := writeManifest(files, dir, manifest); err != nil {
 		return "", err
 	}
-	for _, edit := range plan.Edits {
+	// Values are recorded as Ember's only once their file is written: a later setup overwrites recorded values.
+	for i, edit := range plan.Edits {
 		if err := files.WriteFile(edit.Path, edit.After, edit.Perm); err != nil {
+			manifest.Changes = written(plan, plan.Edits[i:])
+			_ = writeManifest(files, dir, manifest)
 			return dir, fmt.Errorf("write %s: %w; the pre-setup copies of the files already written are in %s", edit.Path, err, dir)
 		}
 	}
-	return dir, nil
+	manifest.Changes = plan.Applied
+	return dir, writeManifest(files, dir, manifest)
+}
+
+// written returns the plan's applied values whose file is not among unwritten. Shell values live in the env script.
+func written(plan Plan, unwritten []Edit) []AppliedChange {
+	var changes []AppliedChange
+	for _, change := range plan.Applied {
+		path := change.Path
+		if change.Target == harness.EnvShell {
+			path = plan.EnvScript
+		}
+		if !slices.ContainsFunc(unwritten, func(e Edit) bool { return e.Path == path }) {
+			changes = append(changes, change)
+		}
+	}
+	return changes
 }
 
 // applied is what earlier setups recorded.
