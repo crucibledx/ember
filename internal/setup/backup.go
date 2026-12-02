@@ -4,8 +4,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
+	"slices"
 	"time"
 )
 
@@ -16,9 +19,11 @@ const (
 
 // Manifest records one setup run in EMBER_HOME/backups/<UTC timestamp>/manifest.json.
 type Manifest struct {
-	Version   int            `json:"version"`
-	CreatedAt time.Time      `json:"created_at"`
-	Files     []ManifestFile `json:"files"`
+	Version   int       `json:"version"`
+	CreatedAt time.Time `json:"created_at"`
+	// ListenHTTP is the listen.http address the harness changes of this run point at.
+	ListenHTTP string         `json:"listen_http,omitempty"`
+	Files      []ManifestFile `json:"files"`
 }
 
 // ManifestFile is one file setup changed: the SHA-256 of its content before and after, its saved copy, and its mode
@@ -39,7 +44,7 @@ func Apply(plan Plan, files Files, emberHome string, now time.Time) (string, err
 		return "", nil
 	}
 	dir := filepath.Join(emberHome, "backups", now.UTC().Format(backupLayout))
-	manifest := Manifest{Version: manifestVersion, CreatedAt: now.UTC()}
+	manifest := Manifest{Version: manifestVersion, CreatedAt: now.UTC(), ListenHTTP: plan.Config.Listen.HTTP}
 	for i, edit := range plan.Edits {
 		entry := ManifestFile{Path: edit.Path, Existed: edit.Existed, After: digest(edit.After), Perm: uint32(edit.Perm)}
 		if edit.Existed {
@@ -60,6 +65,39 @@ func Apply(plan Plan, files Files, emberHome string, now time.Time) (string, err
 		}
 	}
 	return dir, nil
+}
+
+// lastListen returns the listen.http address the latest setup pointed harnesses at, or "" when no backup records
+// one. Values setup wrote for that address are Ember's own, even after config.yaml's listen.http was edited.
+func lastListen(files Files, emberHome string) (string, error) {
+	root := filepath.Join(emberHome, "backups")
+	names, err := files.ReadDir(root)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read %s: %w", root, err)
+	}
+	slices.Sort(names)
+	slices.Reverse(names)
+	for _, name := range names {
+		if _, err := time.Parse(backupLayout, name); err != nil {
+			continue // not a backup, such as .DS_Store
+		}
+		data, err := files.ReadFile(filepath.Join(root, name, "manifest.json"))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return "", fmt.Errorf("read backup manifest: %w", err)
+		}
+		var manifest Manifest
+		if json.Unmarshal(data, &manifest) != nil || manifest.Version != manifestVersion {
+			continue
+		}
+		return manifest.ListenHTTP, nil
+	}
+	return "", nil
 }
 
 func writeManifest(files Files, dir string, manifest Manifest) error {

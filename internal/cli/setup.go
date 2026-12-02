@@ -19,6 +19,7 @@ type setupFlags struct {
 	endpoint                         string
 	stack, factoryApp, dryRun, force bool
 	lookback                         time.Duration
+	lookbackSet                      bool
 }
 
 func newSetupCommand(sys System) *cobra.Command {
@@ -28,6 +29,7 @@ func newSetupCommand(sys System) *cobra.Command {
 		Short: "Detect harnesses and point their telemetry at Ember, with backups",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			f.lookbackSet = cmd.Flags().Changed("lookback")
 			return runSetup(cmd.OutOrStdout(), cmd.ErrOrStderr(), sys, f)
 		},
 	}
@@ -57,11 +59,13 @@ func runSetup(out, errOut io.Writer, sys System, f setupFlags) error {
 		return err
 	}
 	if f.dryRun {
-		printPlan(out, plan)
+		if err := printPlan(out, plan); err != nil {
+			return err
+		}
 	}
 	if len(plan.Conflicts) > 0 {
-		printConflicts(errOut, plan.Conflicts)
-		return &exitError{code: 2, err: errors.New("setup found conflicts; nothing was written")}
+		conflicts := errors.New("setup found conflicts; nothing was written")
+		return &exitError{code: 2, err: errors.Join(conflicts, printConflicts(errOut, plan.Conflicts))}
 	}
 	if f.dryRun {
 		return nil
@@ -70,13 +74,15 @@ func runSetup(out, errOut io.Writer, sys System, f setupFlags) error {
 	if err != nil {
 		return err
 	}
-	printNextSteps(out, plan, backup, emberHome)
-	return nil
+	return printNextSteps(out, plan, backup, emberHome)
 }
 
 func (f setupFlags) request(sys System, home, emberHome string) (setup.Request, error) {
 	if strings.ContainsAny(emberHome, "\r\n") {
 		return setup.Request{}, errors.New("EMBER_HOME must not contain a line break")
+	}
+	if f.lookbackSet && f.lookback <= 0 {
+		return setup.Request{}, fmt.Errorf("--lookback %s: must be greater than zero", f.lookback)
 	}
 	return setup.Request{
 		EmberHome: emberHome, Env: sys.harnessEnv(home), Adapters: sys.Adapters(), Harnesses: f.harnesses,
@@ -85,7 +91,7 @@ func (f setupFlags) request(sys System, home, emberHome string) (setup.Request, 
 	}, nil
 }
 
-func printPlan(out io.Writer, plan setup.Plan) {
+func printPlan(out io.Writer, plan setup.Plan) error {
 	p := printer{w: out}
 	p.line("Ember setup plan (dry run: nothing is written)")
 	p.line("Harnesses:")
@@ -111,9 +117,10 @@ func printPlan(out io.Writer, plan setup.Plan) {
 	p.line("Downloads: none")
 	p.line("Backfill: the first run exports %d sessions active in the last %s.", plan.Backfill, hours(plan.Config.Sessions.Lookback))
 	p.line("Hash key id: %s", plan.HashKeyID)
+	return p.err
 }
 
-func printConflicts(out io.Writer, conflicts []setup.Conflict) {
+func printConflicts(out io.Writer, conflicts []setup.Conflict) error {
 	p := printer{w: out}
 	for _, c := range conflicts {
 		p.line("conflict: %s", c.File)
@@ -122,9 +129,10 @@ func printConflicts(out io.Writer, conflicts []setup.Conflict) {
 		p.line("  ember:   %s", c.Wanted)
 		p.line("  fix:     %s", c.Fix)
 	}
+	return p.err
 }
 
-func printNextSteps(out io.Writer, plan setup.Plan, backup, emberHome string) {
+func printNextSteps(out io.Writer, plan setup.Plan, backup, emberHome string) error {
 	p := printer{w: out}
 	if backup == "" {
 		p.line("Nothing to change: setup is already applied.")
@@ -137,9 +145,9 @@ func printNextSteps(out io.Writer, plan setup.Plan, backup, emberHome string) {
 	p.line("Next steps:")
 	var restart []string
 	if plan.EnvScript != "" {
-		source := fmt.Sprintf("run . '%s'", plan.EnvScript)
+		source := "run " + setup.SourceLine(plan.EnvScript)
 		if filepath.Base(plan.EnvScript) == "env.sh" {
-			source += fmt.Sprintf(" (fish: source '%s')", filepath.Join(filepath.Dir(plan.EnvScript), "env.fish"))
+			source += " (fish: " + setup.SourceLine(filepath.Join(filepath.Dir(plan.EnvScript), "env.fish")) + ")"
 		}
 		restart = append(restart, source+" in each shell that starts a harness, or add that line to your shell profile")
 	}
@@ -164,6 +172,7 @@ func printNextSteps(out io.Writer, plan setup.Plan, backup, emberHome string) {
 		plan.Backfill, hours(plan.Config.Sessions.Lookback))
 	p.line("5. Copy %s to every machine that sends to the same backend (hash key id %s).",
 		filepath.Join(emberHome, "export.env"), plan.HashKeyID)
+	return p.err
 }
 
 func describeExport(cfg config.Config) string {

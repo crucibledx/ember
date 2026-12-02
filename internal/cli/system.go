@@ -34,8 +34,8 @@ type System struct {
 	Now      func() time.Time
 	Rand     io.Reader
 	Adapters func() []harness.Adapter
-	// CheckPort says why Ember cannot listen on addr, or returns nil when addr is free or held by this user's Ember,
-	// whose status is at statusAddr.
+	// CheckPort says why Ember cannot listen on addr, or returns nil when addr is free or, with statusAddr set, in
+	// use while this user's Ember answers at statusAddr.
 	CheckPort func(addr, statusAddr string) error
 	Files     setup.Files
 }
@@ -88,13 +88,14 @@ func checkPort(addr, statusAddr string) error {
 		_ = listener.Close() // only probing; nothing was served
 		return nil
 	}
-	if ownEmber(statusAddr) {
+	inUse := errors.Is(err, syscall.EADDRINUSE) || runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(wsaEADDRINUSE))
+	if !inUse {
+		return fmt.Errorf("cannot listen on %s: %w", addr, err)
+	}
+	if statusAddr != "" && ownEmber(statusAddr) {
 		return nil
 	}
-	if errors.Is(err, syscall.EADDRINUSE) || runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(wsaEADDRINUSE)) {
-		return fmt.Errorf("%s is in use by another process", addr)
-	}
-	return fmt.Errorf("cannot listen on %s: %w", addr, err)
+	return fmt.Errorf("%s is in use by another process", addr)
 }
 
 // ownEmber reports whether the Ember answering at statusAddr runs as the current user.
@@ -140,8 +141,23 @@ func (osFiles) Perm(name string) (fs.FileMode, error) {
 	return info.Mode().Perm(), nil
 }
 
+func (osFiles) ReadDir(name string) ([]string, error) {
+	entries, err := os.ReadDir(name)
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	return names, nil
+}
+
 func (osFiles) WriteFile(name string, data []byte, perm fs.FileMode) error {
-	name = linkTarget(name)
+	name, err := linkTarget(name)
+	if err != nil {
+		return err
+	}
 	dir := filepath.Dir(name)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -163,17 +179,25 @@ func (osFiles) WriteFile(name string, data []byte, perm fs.FileMode) error {
 	return nil
 }
 
-// linkTarget follows symlinks, including a dangling one, whose target the write then creates.
-func linkTarget(name string) string {
-	if target, err := filepath.EvalSymlinks(name); err == nil {
-		return target
+// maxLinks bounds how many symlinks linkTarget follows, as the kernel does, so a loop fails instead of spinning.
+const maxLinks = 40
+
+// linkTarget follows a chain of symlinks to the file it ends at, which may not exist yet: the write then creates it,
+// and every link in the chain stays a link.
+func linkTarget(name string) (string, error) {
+	for range maxLinks {
+		info, err := os.Lstat(name)
+		if err != nil || info.Mode()&fs.ModeSymlink == 0 {
+			return name, nil
+		}
+		target, err := os.Readlink(name)
+		if err != nil {
+			return "", fmt.Errorf("read link %s: %w", name, err)
+		}
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(filepath.Dir(name), target)
+		}
+		name = target
 	}
-	target, err := os.Readlink(name)
-	if err != nil {
-		return name
-	}
-	if !filepath.IsAbs(target) {
-		target = filepath.Join(filepath.Dir(name), target)
-	}
-	return target
+	return "", fmt.Errorf("%s: more than %d symlinks", name, maxLinks)
 }

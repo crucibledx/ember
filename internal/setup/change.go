@@ -36,7 +36,7 @@ func chooseExport(cfg *config.Config, req Request, hadConfig bool) error {
 		cfg.Stack = false
 	case req.Stack && req.Env.OS == "windows":
 		return errors.New("--stack: the local stack is not supported on Windows; pass --endpoint URL")
-	case req.Stack, !hadConfig || cfg.Export.Endpoint == "":
+	case req.Stack, !hadConfig || !hasDestination(cfg.Export):
 		if req.Env.OS == "windows" {
 			return errors.New("no export destination: pass --endpoint URL (the local stack is not supported on Windows)")
 		}
@@ -50,6 +50,11 @@ func chooseExport(cfg *config.Config, req Request, hadConfig bool) error {
 		}
 	}
 	return nil
+}
+
+// hasDestination reports whether every signal has an endpoint: the shared one or its own.
+func hasDestination(e config.Export) bool {
+	return e.Endpoint != "" || e.Traces.Endpoint != "" && e.Metrics.Endpoint != "" && e.Logs.Endpoint != ""
 }
 
 func (b *builder) apply(change harness.Change, cfg *config.Config, earlier []harness.Change) error {
@@ -104,16 +109,7 @@ func (b *builder) current(change harness.Change, key string) (string, string, er
 		if value := b.req.Env.Getenv(key); value != "" {
 			return value, "environment variable " + key, nil
 		}
-		for _, path := range shProfiles(b.req.Env) {
-			data, err := b.content(path)
-			if err != nil {
-				return "", "", err
-			}
-			if value, ok := envValue(data, key); ok {
-				return value, path, nil
-			}
-		}
-		return "", "", nil
+		return b.profileValue(key)
 	case harness.EnvFile:
 		data, err := b.content(change.Path)
 		if err != nil {

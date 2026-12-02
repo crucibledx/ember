@@ -31,6 +31,8 @@ type testSystem struct {
 	System
 	env   map[string]string
 	taken bool
+	// probes records the statusAddr of each CheckPort call.
+	probes []string
 }
 
 func newTestSystem(t *testing.T, home string) *testSystem {
@@ -47,7 +49,8 @@ func newTestSystem(t *testing.T, home string) *testSystem {
 		Now:      func() time.Time { return setupNow },
 		Rand:     bytes.NewReader(bytes.Repeat([]byte{7}, 64)),
 		Adapters: func() []harness.Adapter { return append(harness.Adapters(), harnesstest.NewFake()) },
-		CheckPort: func(addr, _ string) error {
+		CheckPort: func(addr, statusAddr string) error {
+			ts.probes = append(ts.probes, statusAddr)
 			if ts.taken {
 				return fmt.Errorf("%s is in use by another process", addr)
 			}
@@ -117,13 +120,15 @@ func snapshot(t *testing.T, dir string) map[string]string {
 	return files
 }
 
-// droidHome is a home directory where Droid is installed with one session from an hour ago.
+// droidHome is a home directory where Droid is installed with one session active an hour ago, in a file whose
+// modification time is older than the lookback, as a copy that preserved times leaves it: backfill goes by records.
 func droidHome(t *testing.T) string {
 	t.Helper()
 	home := t.TempDir()
 	session := filepath.Join(home, ".factory", "sessions", "project", "00000000-0000-4000-8000-000000000001.jsonl")
-	writeFile(t, session, "{}\n")
-	if err := os.Chtimes(session, setupNow.Add(-time.Hour), setupNow.Add(-time.Hour)); err != nil {
+	writeFile(t, session, `{"type":"message","id":"m1","timestamp":"2026-12-01T11:00:00Z","message":{"role":"user","content":[]}}`+"\n")
+	old := setupNow.Add(-30 * 24 * time.Hour)
+	if err := os.Chtimes(session, old, old); err != nil {
 		t.Fatal(err)
 	}
 	return home
