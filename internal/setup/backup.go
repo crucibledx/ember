@@ -193,24 +193,17 @@ func readApplied(files Files, emberHome string) (applied, error) {
 // Undo restores the files of the latest setup not yet undone. A file edited since that setup is refused unless force
 // is set; the backup stays undoable until nothing is refused.
 func Undo(files Files, emberHome string, force bool) (UndoResult, error) {
-	var result UndoResult
-	var restoreErr error
-	found := false
-	err := eachManifest(files, emberHome, func(dir string, manifest Manifest) bool {
+	result, err := UndoResult{}, ErrNothingToUndo
+	if walkErr := eachManifest(files, emberHome, func(dir string, manifest Manifest) bool {
 		if manifest.Undone {
 			return false
 		}
-		found = true
-		result, restoreErr = restore(files, dir, manifest, force)
+		result, err = restore(files, dir, manifest, force)
 		return true
-	})
-	if err != nil {
-		return UndoResult{}, err
+	}); walkErr != nil {
+		return UndoResult{}, walkErr
 	}
-	if !found {
-		return UndoResult{}, ErrNothingToUndo
-	}
-	return result, restoreErr
+	return result, err
 }
 
 func restore(files Files, dir string, manifest Manifest, force bool) (UndoResult, error) {
