@@ -143,6 +143,8 @@ func adoptInto(cfg *config.Config, signal string, a adoption, refs map[string]st
 			for name, ref := range refs {
 				cfg.Export.Headers[name] = ref
 			}
+			// Every signal the harness sends goes to the adopted destination.
+			cfg.Export.Traces, cfg.Export.Metrics, cfg.Export.Logs = config.Signal{}, config.Signal{}, config.Signal{}
 			return nil
 		}
 		cfg.Stack = false
