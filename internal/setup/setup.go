@@ -50,9 +50,17 @@ type Request struct {
 	Lookback time.Duration
 	Now      time.Time
 	Rand     io.Reader
-	// CheckPort says why Ember cannot listen on addr, or returns nil when addr is free. When statusAddr is set, addr
-	// may also be in use by this user's Ember answering there; setup sets it only for the address it last applied.
-	CheckPort func(addr, statusAddr string) error
+	// CheckPort says why Ember cannot listen on addr, or returns nil when addr is free or, for a non-zero owner, held
+	// by the Ember owner describes.
+	CheckPort func(addr string, owner PortOwner) error
+}
+
+// PortOwner describes the Ember that may hold the listen address setup last applied: this user's Ember answering at
+// StatusAddr and started at or after Since, when setup applied that address. An Ember started earlier still runs an
+// older config, so it does not listen there.
+type PortOwner struct {
+	StatusAddr string
+	Since      time.Time
 }
 
 // Plan is what setup would change. Nothing is written until Apply.
@@ -133,15 +141,15 @@ func Build(req Request, files Files) (Plan, error) {
 	if req.Lookback > 0 {
 		cfg.Sessions.Lookback = req.Lookback
 	}
-	last, err := lastListen(files, req.EmberHome)
+	earlier, err := readApplied(files, req.EmberHome)
 	if err != nil {
 		return Plan{}, err
 	}
 	plan := Plan{}
-	if err := b.applyHarnesses(&plan, &cfg, last); err != nil {
+	if err := b.applyHarnesses(&plan, &cfg, earlier.listens); err != nil {
 		return Plan{}, err
 	}
-	b.checkPort(cfg, cfgPath, len(raw) > 0, last)
+	b.checkPort(cfg, cfgPath, len(raw) > 0, earlier)
 	if plan.HashKeyID, err = b.hashKey(); err != nil {
 		return Plan{}, err
 	}
@@ -166,15 +174,15 @@ func Build(req Request, files Files) (Plan, error) {
 	return plan, nil
 }
 
-func (b *builder) checkPort(cfg config.Config, cfgPath string, hadConfig bool, last string) {
+func (b *builder) checkPort(cfg config.Config, cfgPath string, hadConfig bool, earlier applied) {
 	if b.req.Force {
 		return
 	}
-	statusAddr := ""
-	if last != "" && last == cfg.Listen.HTTP {
-		statusAddr = cfg.Listen.Status
+	var owner PortOwner
+	if len(earlier.listens) > 0 && earlier.listens[0] == cfg.Listen.HTTP {
+		owner = PortOwner{StatusAddr: cfg.Listen.Status, Since: earlier.since}
 	}
-	err := b.req.CheckPort(cfg.Listen.HTTP, statusAddr)
+	err := b.req.CheckPort(cfg.Listen.HTTP, owner)
 	if err == nil {
 		return
 	}
@@ -188,9 +196,9 @@ func (b *builder) checkPort(cfg config.Config, cfgPath string, hadConfig bool, l
 	})
 }
 
-// applyHarnesses plans each detected adapter's changes. last is the listen address of the latest setup, whose values
+// applyHarnesses plans each detected adapter's changes. listens are the addresses earlier setups applied, whose values
 // are Ember's own rather than conflicts.
-func (b *builder) applyHarnesses(plan *Plan, cfg *config.Config, last string) error {
+func (b *builder) applyHarnesses(plan *Plan, cfg *config.Config, listens []string) error {
 	adapters, err := selectAdapters(b.req.Adapters, b.req.Harnesses)
 	if err != nil {
 		return err
@@ -203,10 +211,10 @@ func (b *builder) applyHarnesses(plan *Plan, cfg *config.Config, last string) er
 		}
 		opts := harness.SetupOptions{ListenHTTP: cfg.Listen.HTTP, FactoryApp: b.req.FactoryApp, Content: cfg.Privacy.Content}
 		var earlier []harness.Change
-		if last != "" {
+		for _, listen := range listens {
 			earlierOpts := opts
-			earlierOpts.ListenHTTP = last
-			earlier = adapter.Setup(b.req.Env, earlierOpts)
+			earlierOpts.ListenHTTP = listen
+			earlier = append(earlier, adapter.Setup(b.req.Env, earlierOpts)...)
 		}
 		for _, change := range adapter.Setup(b.req.Env, opts) {
 			if len(change.OS) > 0 && !slices.Contains(change.OS, b.req.Env.OS) {

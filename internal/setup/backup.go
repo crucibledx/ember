@@ -67,19 +67,28 @@ func Apply(plan Plan, files Files, emberHome string, now time.Time) (string, err
 	return dir, nil
 }
 
-// lastListen returns the listen.http address the latest setup pointed harnesses at, or "" when no backup records
-// one. Values setup wrote for that address are Ember's own, even after config.yaml's listen.http was edited.
-func lastListen(files Files, emberHome string) (string, error) {
+// applied is what earlier setups recorded about listen.http. Values setup wrote for any of listens are Ember's own,
+// even after config.yaml's listen.http was edited or a later setup skipped that harness or file.
+type applied struct {
+	// listens are the addresses earlier setups pointed harnesses at, newest first, each once.
+	listens []string
+	// since is when the newest address was first applied: the oldest manifest of the latest run of manifests that
+	// recorded it. An Ember started before then cannot be listening there.
+	since time.Time
+}
+
+func readApplied(files Files, emberHome string) (applied, error) {
 	root := filepath.Join(emberHome, "backups")
 	names, err := files.ReadDir(root)
 	if errors.Is(err, fs.ErrNotExist) {
-		return "", nil
+		return applied{}, nil
 	}
 	if err != nil {
-		return "", fmt.Errorf("read %s: %w", root, err)
+		return applied{}, fmt.Errorf("read %s: %w", root, err)
 	}
 	slices.Sort(names)
 	slices.Reverse(names)
+	var a applied
 	for _, name := range names {
 		if _, err := time.Parse(backupLayout, name); err != nil {
 			continue // not a backup, such as .DS_Store
@@ -89,15 +98,20 @@ func lastListen(files Files, emberHome string) (string, error) {
 			continue
 		}
 		if err != nil {
-			return "", fmt.Errorf("read backup manifest: %w", err)
+			return applied{}, fmt.Errorf("read backup manifest: %w", err)
 		}
 		var manifest Manifest
-		if json.Unmarshal(data, &manifest) != nil || manifest.Version != manifestVersion {
+		if json.Unmarshal(data, &manifest) != nil || manifest.Version != manifestVersion || manifest.ListenHTTP == "" {
 			continue
 		}
-		return manifest.ListenHTTP, nil
+		if !slices.Contains(a.listens, manifest.ListenHTTP) {
+			a.listens = append(a.listens, manifest.ListenHTTP)
+		}
+		if len(a.listens) == 1 {
+			a.since = manifest.CreatedAt
+		}
 	}
-	return "", nil
+	return a, nil
 }
 
 func writeManifest(files Files, dir string, manifest Manifest) error {

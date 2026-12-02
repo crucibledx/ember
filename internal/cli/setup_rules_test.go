@@ -12,6 +12,8 @@ import (
 	"go.opentelemetry.io/collector/otelcol"
 
 	"github.com/crucibledx/ember/internal/buildinfo"
+	"github.com/crucibledx/ember/internal/config"
+	"github.com/crucibledx/ember/internal/setup"
 )
 
 // fakeSession writes the fake adapter's session file with records from start to end, and gives the file mtime.
@@ -61,24 +63,62 @@ func TestSetupBackfillCountsWhatTheReceiverExports(t *testing.T) {
 func TestSetupListenerChange(t *testing.T) {
 	home := droidHome(t)
 	ts := newTestSystem(t, home)
+	at := func(minute int) {
+		ts.Now = func() time.Time { return setupNow.Add(time.Duration(minute) * time.Minute) }
+	}
 	if r := ts.run("--factory-app"); r.code != 0 {
 		t.Fatalf("setup: exit %d\n%s", r.code, r.stderr)
 	}
 	configPath := filepath.Join(home, ".ember", "config.yaml")
 	writeFile(t, configPath, strings.Replace(readFile(t, configPath), "127.0.0.1:4318", "127.0.0.1:5318", 1))
-	if r := ts.run("--factory-app"); r.code != 0 {
+	daemonEnv := filepath.Join(home, filepath.FromSlash(".config/droid/daemon.env"))
+	at(1)
+	if r := ts.run(); r.code != 0 {
 		t.Fatalf("rerun after a listen change: exit %d, want 0 without --force\n%s", r.code, r.stderr)
 	}
-	daemonEnv := filepath.Join(home, filepath.FromSlash(".config/droid/daemon.env"))
-	mustContain(t, "daemon.env", readFile(t, daemonEnv), "OTEL_TELEMETRY_ENDPOINT=http://127.0.0.1:5318\n")
+	mustContain(t, "daemon.env after a run without --factory-app", readFile(t, daemonEnv), "OTEL_TELEMETRY_ENDPOINT=http://127.0.0.1:4318\n")
 	mustContain(t, "env.sh", readFile(t, filepath.Join(home, ".ember", "env.sh")), "OTEL_TELEMETRY_ENDPOINT='http://127.0.0.1:5318'")
-	if r := ts.run("--factory-app"); r.code != 0 || !strings.Contains(r.stdout, "Nothing to change") {
-		t.Fatalf("third run: exit %d\n%s%s", r.code, r.stdout, r.stderr)
+	at(2)
+	if r := ts.run("--factory-app"); r.code != 0 {
+		t.Fatalf("--factory-app again: exit %d, want 0 without --force: daemon.env holds Ember's older address\n%s", r.code, r.stderr)
 	}
-	// A running Ember may hold only the address setup last applied: the first run had none, the second changed it.
-	want := []string{"", "", "127.0.0.1:4319"}
-	if strings.Join(ts.probes, "|") != strings.Join(want, "|") {
-		t.Errorf("CheckPort status addresses %q, want %q", ts.probes, want)
+	mustContain(t, "daemon.env", readFile(t, daemonEnv), "OTEL_TELEMETRY_ENDPOINT=http://127.0.0.1:5318\n")
+	at(3)
+	if r := ts.run("--factory-app"); r.code != 0 || !strings.Contains(r.stdout, "Nothing to change") {
+		t.Fatalf("last run: exit %d\n%s%s", r.code, r.stdout, r.stderr)
+	}
+	// A running Ember may hold only the address setup last applied, and only if it started after the run that first
+	// applied it (minute 1); the first two runs had nothing to compare.
+	owner := setup.PortOwner{StatusAddr: "127.0.0.1:4319", Since: setupNow.Add(time.Minute)}
+	want := []setup.PortOwner{{}, {}, owner, owner}
+	if len(ts.probes) != len(want) {
+		t.Fatalf("CheckPort owners %v, want %v", ts.probes, want)
+	}
+	for i, got := range ts.probes {
+		if got.StatusAddr != want[i].StatusAddr || !got.Since.Equal(want[i].Since) {
+			t.Errorf("run %d: CheckPort owner %v, want %v", i+1, got, want[i])
+		}
+	}
+}
+
+func TestDescribeExport(t *testing.T) {
+	shared := config.Export{Endpoint: "https://otlp.example.com", Protocol: config.ProtocolHTTP}
+	perSignal := shared
+	perSignal.Traces = config.Signal{Endpoint: "https://traces.example.com", Protocol: config.ProtocolGRPC}
+	protocolOnly := shared
+	protocolOnly.Logs.Protocol = config.ProtocolGRPC
+	cases := []struct {
+		export config.Export
+		want   string
+	}{
+		{shared, "https://otlp.example.com (http/protobuf)"},
+		{perSignal, "traces https://traces.example.com (grpc), metrics https://otlp.example.com (http/protobuf), logs https://otlp.example.com (http/protobuf)"},
+		{protocolOnly, "traces https://otlp.example.com (http/protobuf), metrics https://otlp.example.com (http/protobuf), logs https://otlp.example.com (grpc)"},
+	}
+	for _, c := range cases {
+		if got := describeExport(config.Config{Export: c.export}); got != c.want {
+			t.Errorf("describeExport(%+v) = %q, want %q", c.export, got, c.want)
+		}
 	}
 }
 
@@ -95,9 +135,12 @@ func TestSetupKeepsPerSignalDestinations(t *testing.T) {
 `)
 			ts := newTestSystem(t, home)
 			ts.OS = goos
-			if r := ts.run(); r.code != 0 {
+			r := ts.run()
+			if r.code != 0 {
 				t.Fatalf("exit %d\n%s", r.code, r.stderr)
 			}
+			mustContain(t, "next steps", r.stdout, "3. Open your backend: Ember exports to traces https://traces.example.com (http/protobuf), "+
+				"metrics https://metrics.example.com (http/protobuf), logs https://logs.example.com (http/protobuf)\n")
 			cfg := decodeConfig(t, configPath)
 			e := cfg.Export
 			if cfg.Stack || e.Endpoint != "" || e.Traces.Endpoint != "https://traces.example.com" ||
@@ -131,6 +174,44 @@ func TestSetupReadsEveryShellProfile(t *testing.T) {
 				t.Fatalf("exit %d, want 2\n%s%s", r.code, r.stdout, r.stderr)
 			}
 			mustContain(t, "stderr", r.stderr, "conflict: "+profile, "current: https://otlp.corp.example")
+			if after := snapshot(t, home); !maps.Equal(after, before) {
+				t.Errorf("a conflict changed the home directory")
+			}
+		})
+	}
+}
+
+func TestSetupChecksEveryShellSource(t *testing.T) {
+	const ours, theirs = "http://127.0.0.1:4318", "https://otlp.corp.example"
+	cases := []struct {
+		name, env, ownProfile, ownLine, profile, line string
+	}{
+		{"zshrc matches, fish differs", "", ".zshrc", "export OTEL_TELEMETRY_ENDPOINT=" + ours,
+			".config/fish/config.fish", "set -gx OTEL_TELEMETRY_ENDPOINT " + theirs},
+		{"environment matches, PowerShell differs", ours, "", "",
+			".config/powershell/Microsoft.PowerShell_profile.ps1", "$env:OTEL_TELEMETRY_ENDPOINT = '" + theirs + "'"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			home := droidHome(t)
+			if c.ownProfile != "" {
+				writeFile(t, filepath.Join(home, c.ownProfile), c.ownLine+"\n")
+			}
+			profile := filepath.Join(home, filepath.FromSlash(c.profile))
+			writeFile(t, profile, c.line+"\n")
+			ts := newTestSystem(t, home)
+			if c.env != "" {
+				ts.env["OTEL_TELEMETRY_ENDPOINT"] = c.env
+			}
+			before := snapshot(t, home)
+			r := ts.run()
+			if r.code != 2 {
+				t.Fatalf("exit %d, want 2\n%s%s", r.code, r.stdout, r.stderr)
+			}
+			mustContain(t, "stderr", r.stderr, "conflict: "+profile, "current: "+theirs)
+			if strings.Count(r.stderr, "conflict: ") != 1 {
+				t.Errorf("want one conflict, for %s:\n%s", c.profile, r.stderr)
+			}
 			if after := snapshot(t, home); !maps.Equal(after, before) {
 				t.Errorf("a conflict changed the home directory")
 			}

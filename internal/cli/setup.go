@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -180,7 +181,20 @@ func describeExport(cfg config.Config) string {
 	if cfg.Stack {
 		return fmt.Sprintf("local stack (traces %s, metrics %s, logs %s)", e.Traces.Endpoint, e.Metrics.Endpoint, e.Logs.Endpoint)
 	}
-	return fmt.Sprintf("%s (%s)", e.Endpoint, e.Protocol)
+	if e.Traces.Endpoint == "" && e.Metrics.Endpoint == "" && e.Logs.Endpoint == "" &&
+		e.Traces.Protocol == "" && e.Metrics.Protocol == "" && e.Logs.Protocol == "" {
+		return fmt.Sprintf("%s (%s)", e.Endpoint, e.Protocol)
+	}
+	// A signal's own endpoint or protocol replaces the shared one.
+	parts := make([]string, 0, 3)
+	for _, s := range []struct {
+		name   string
+		signal config.Signal
+	}{{"traces", e.Traces}, {"metrics", e.Metrics}, {"logs", e.Logs}} {
+		endpoint, protocol := cmp.Or(s.signal.Endpoint, e.Endpoint), cmp.Or(s.signal.Protocol, e.Protocol)
+		parts = append(parts, fmt.Sprintf("%s %s (%s)", s.name, endpoint, protocol))
+	}
+	return strings.Join(parts, ", ")
 }
 
 // hours prints whole-hour durations as "168h" rather than "168h0m0s".
