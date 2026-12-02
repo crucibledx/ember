@@ -64,7 +64,7 @@ func segmentEmitted(state *runState, number int) bool {
 	return number <= state.LastSegment || slices.Contains(state.EmittedSegments, number)
 }
 func (c *core) emitTraces(ctx context.Context, forest *tree.Forest, now time.Time) error {
-	out := emit.Traces(forest, emit.Config{})
+	out := emit.Traces(forest, c.emitConfig)
 	var reserved []reservation
 	for _, resource := range out.ResourceSpans().All() {
 		state := traceResourceState(c, resource)

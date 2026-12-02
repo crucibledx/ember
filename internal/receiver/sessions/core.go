@@ -34,6 +34,7 @@ type core struct {
 	userHome    string
 	state       *diskState
 	metricState emit.MetricsState
+	emitConfig  emit.Config
 	startup     bool
 	// empty holds the file states of sessions whose last parse found no records, so they are parsed again only
 	// after a file changes.
@@ -44,7 +45,7 @@ func newCore(config *Config, adapters []harness.Adapter) *core {
 	if adapters == nil {
 		adapters = harness.Adapters()
 	}
-	return &core{config: config, adapters: adapters, now: time.Now, log: zap.NewNop(), empty: map[string]map[string]fileState{}}
+	return &core{config: config, adapters: adapters, emitConfig: newEmitConfig("", "", adapters), now: time.Now, log: zap.NewNop(), empty: map[string]map[string]fileState{}}
 }
 func (c *core) logger() *zap.Logger { return c.log }
 func (c *core) start(home string) error {
