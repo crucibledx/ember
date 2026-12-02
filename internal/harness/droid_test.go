@@ -74,8 +74,8 @@ func TestDroidParse(t *testing.T) {
 		if run.Harness != "droid" || run.Kind != harness.KindOrchestrator || run.WorkstreamID != "w-1" {
 			t.Errorf("unexpected identity: %+v", run)
 		}
-		if run.Parent != nil || run.Status != harness.StatusUnknown {
-			t.Errorf("unexpected parent or status: %+v, %s", run.Parent, run.Status)
+		if run.Parent != nil || run.Status != harness.StatusRunning || run.ClosedStatus != harness.StatusCompleted {
+			t.Errorf("unexpected parent or status: %+v, %s, %s", run.Parent, run.Status, run.ClosedStatus)
 		}
 		if run.Cwd != "/workspace/orchestrator" || run.Owner != "owner-1" || run.HostID != "host-1" {
 			t.Errorf("unexpected session metadata: %+v", run)
@@ -123,15 +123,19 @@ func TestDroidParse(t *testing.T) {
 		if run.Cwd != "/workspace/agent" || run.Owner != "owner-1" || run.HostID != "host-1" {
 			t.Errorf("unexpected session metadata: %+v", run)
 		}
-		// The malformed line and the record with a bad timestamp are the two skipped.
-		if run.Records != 7 || run.Skipped != 2 {
-			t.Errorf("records %d, skipped %d; want 7 and 2", run.Records, run.Skipped)
+		if run.Status != harness.StatusRunning || run.ClosedStatus != harness.StatusCancelled {
+			t.Errorf("status %s, closed status %s; want running and cancelled", run.Status, run.ClosedStatus)
+		}
+		// The malformed line and the record with a bad timestamp are the two skipped; the outcome after them counts.
+		if run.Records != 8 || run.Skipped != 2 {
+			t.Errorf("records %d, skipped %d; want 8 and 2", run.Records, run.Skipped)
 		}
 	})
 
 	t.Run("Task subagent uses first invocation", func(t *testing.T) {
 		run := runs[droidSubagentID]
-		if run.Kind != harness.KindSubagent || run.AgentType != "worker" || run.Status != harness.StatusCompleted {
+		if run.Kind != harness.KindSubagent || run.AgentType != "worker" || run.Status != harness.StatusCompleted ||
+			run.ClosedStatus != harness.StatusCompleted {
 			t.Errorf("unexpected identity: %+v", run)
 		}
 		if run.Parent == nil || run.Parent.SessionID != droidAgentID || run.Parent.ToolCallID != "toolu_task" {
@@ -139,6 +143,23 @@ func TestDroidParse(t *testing.T) {
 		}
 		if run.Model != "model-y" || run.LLMTurns != 1 || run.Cwd != "/workspace/subagent" || run.HostID != "host-2" {
 			t.Errorf("unexpected model, turns or metadata: %+v", run)
+		}
+	})
+	t.Run("Task subagent closes with its last turn outcome while its invocation runs", func(t *testing.T) {
+		sessionPath := ".factory/sessions/project/s.jsonl"
+		taskPath := ".factory/state/task-invocations.json"
+		fsys := fstest.MapFS{
+			sessionPath: {Data: []byte(`{"type":"message","timestamp":"2026-11-11T10:00:00Z","message":{"role":"user","content":[]}}
+{"type":"agent_turn_outcome","turnId":"turn","reason":"cancelled","resultKind":"text"}
+`)},
+			taskPath: {Data: []byte(`{"invocations":[{"childSessionId":"s","parentSessionId":"p","parentToolUseId":"toolu","subagentType":"worker","status":"running"}]}`)},
+		}
+		run, err := droidAdapterUnderTest(t).Parse(fsys, harness.SessionRef{RunID: "s", Files: []string{sessionPath, taskPath}})
+		if err != nil {
+			t.Fatalf("Parse(): %v", err)
+		}
+		if run.Kind != harness.KindSubagent || run.Status != harness.StatusRunning || run.ClosedStatus != harness.StatusCancelled {
+			t.Errorf("kind %s, status %s, closed status %s; want subagent, running, cancelled", run.Kind, run.Status, run.ClosedStatus)
 		}
 	})
 	t.Run("null assistant content is skipped", func(t *testing.T) {
@@ -158,6 +179,44 @@ func TestDroidParse(t *testing.T) {
 `, `{}`)
 		if run.Records != 2 || run.Skipped != 1 {
 			t.Errorf("records %d, skipped %d; want 2 and 1", run.Records, run.Skipped)
+		}
+	})
+
+	t.Run("run without a Task invocation closes with its last turn outcome", func(t *testing.T) {
+		user := `{"type":"message","timestamp":"2026-11-11T10:00:00Z","message":{"role":"user","content":[]}}` + "\n"
+		outcome := func(reason string) string {
+			return `{"type":"agent_turn_outcome","turnId":"turn","reason":"` + reason + `","resultKind":"text"}` + "\n"
+		}
+		for _, tc := range []struct {
+			name, session string
+			want          harness.RunStatus
+		}{
+			{"no outcome", user, harness.StatusCompleted},
+			{"completed", user + outcome("completed"), harness.StatusCompleted},
+			{"cancelled", user + outcome("cancelled"), harness.StatusCancelled},
+			{"permission rejected", user + outcome("permission_rejected"), harness.StatusFailed},
+			{"model usage exhausted", user + outcome("model_usage_exhausted"), harness.StatusFailed},
+			{"unrecognized reason", user + outcome("new_reason"), harness.StatusUnknown},
+			{"last outcome wins", user + outcome("cancelled") + user + outcome("completed"), harness.StatusCompleted},
+			{"turn in progress after an outcome", user + outcome("cancelled") + user, harness.StatusCompleted},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				run := droidParseSynthetic(t, tc.session, `{}`)
+				if run.Kind != harness.KindSession || run.Status != harness.StatusRunning || run.ClosedStatus != tc.want {
+					t.Errorf("kind %s, status %s, closed status %s; want session, running, %s", run.Kind, run.Status, run.ClosedStatus, tc.want)
+				}
+				if run.Skipped != 0 {
+					t.Errorf("skipped %d records, want 0", run.Skipped)
+				}
+			})
+		}
+	})
+	t.Run("turn outcome without a reason counts as skipped", func(t *testing.T) {
+		run := droidParseSynthetic(t, `{"type":"message","timestamp":"2026-11-11T10:00:00Z","message":{"role":"user","content":[]}}
+{"type":"agent_turn_outcome","turnId":"turn"}
+`, `{}`)
+		if run.Records != 2 || run.Skipped != 1 || run.ClosedStatus != harness.StatusCompleted {
+			t.Errorf("records %d, skipped %d, closed status %s; want 2, 1 and completed", run.Records, run.Skipped, run.ClosedStatus)
 		}
 	})
 

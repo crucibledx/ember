@@ -51,7 +51,7 @@ func appendLineage(metric pmetric.Metric, node *tree.Node, now time.Time) {
 		"ember.agent.kind", string(node.Run.Kind), "gen_ai.agent.name", agentName(node.Run),
 		"ember.harness", node.Run.Harness, "ember.workstream.id", node.WorkstreamID, "ember.work.id", node.WorkID,
 		"ember.human.started_by", node.StartedBy, "ember.human.active", tree.ActiveHumanIDs(node.Active),
-		"ember.agent.status", string(node.Run.Status))
+		"ember.agent.status", string(node.Status))
 	if node.Run.Parent != nil {
 		putString(attrs, "ember.parent.session.id", node.Run.Parent.SessionID)
 	}

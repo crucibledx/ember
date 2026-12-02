@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,7 +13,6 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"time"
 )
 
 const droidSessionsPath = ".factory/sessions"
@@ -177,19 +177,14 @@ func (droidAdapter) Parse(fsys fs.FS, ref SessionRef) (Run, error) {
 		return Run{}, fmt.Errorf("parse droid session %q: %w", ref.RunID, err)
 	}
 	invocation, hasInvocation := invocations[ref.RunID]
-	var start droidSessionStart
-	var startedAt, endedAt time.Time
-	var model string
-	var turnTimes []time.Time
-	calls := map[string]ToolCall{}
-
-	records, skipped := droidScanRecords(data, &start, &startedAt, &endedAt, &model, &turnTimes, calls)
-	if startedAt.IsZero() {
-		return Run{Records: records, Skipped: skipped}, fmt.Errorf("parse droid session %q: %w", ref.RunID, ErrNoRecords)
+	s := droidScan{calls: map[string]ToolCall{}}
+	s.scan(data)
+	if s.startedAt.IsZero() {
+		return Run{Records: s.records, Skipped: s.skipped}, fmt.Errorf("parse droid session %q: %w", ref.RunID, ErrNoRecords)
 	}
 
 	kind, workstreamID := droidKindAndWorkstream(settings, ref.RunID, hasInvocation)
-	parentSessionID := start.CallingSessionID
+	parentSessionID := s.start.CallingSessionID
 	parentToolCallID := ""
 	if hasInvocation {
 		parentSessionID = invocation.ParentSessionID
@@ -200,18 +195,19 @@ func (droidAdapter) Parse(fsys fs.FS, ref SessionRef) (Run, error) {
 		SessionID:    ref.RunID,
 		Kind:         kind,
 		WorkstreamID: workstreamID,
-		Status:       droidInvocationStatus(invocation.Status, hasInvocation),
-		StartedAt:    startedAt,
-		EndedAt:      endedAt,
-		Model:        model,
-		LLMTurns:     len(turnTimes),
-		TurnTimes:    turnTimes,
-		ToolCalls:    droidSortedToolCalls(calls),
-		Cwd:          start.Cwd,
-		Owner:        start.Owner,
-		HostID:       start.HostID,
-		Records:      records,
-		Skipped:      skipped,
+		Status:       droidRunStatus(invocation.Status, hasInvocation),
+		ClosedStatus: cmp.Or(s.closedStatus, StatusCompleted),
+		StartedAt:    s.startedAt,
+		EndedAt:      s.endedAt,
+		Model:        s.model,
+		LLMTurns:     len(s.turnTimes),
+		TurnTimes:    s.turnTimes,
+		ToolCalls:    droidSortedToolCalls(s.calls),
+		Cwd:          s.start.Cwd,
+		Owner:        s.start.Owner,
+		HostID:       s.start.HostID,
+		Records:      s.records,
+		Skipped:      s.skipped,
 	}
 	if hasInvocation {
 		run.AgentType = invocation.SubagentType
@@ -326,11 +322,14 @@ func droidKindAndWorkstream(settings droidSettings, sessionID string, hasInvocat
 	}
 }
 
-func droidInvocationStatus(status string, present bool) RunStatus {
-	if present {
-		if normalized, ok := droidStatusByInvocation[status]; ok {
-			return normalized
-		}
+// droidRunStatus keeps a Task invocation's status. A run without one is running: Droid's files never record that a
+// session ended, so the run stays open until sessions.idle passes and it takes its ClosedStatus.
+func droidRunStatus(status string, present bool) RunStatus {
+	if !present {
+		return StatusRunning
+	}
+	if normalized, ok := droidStatusByInvocation[status]; ok {
+		return normalized
 	}
 	return StatusUnknown
 }

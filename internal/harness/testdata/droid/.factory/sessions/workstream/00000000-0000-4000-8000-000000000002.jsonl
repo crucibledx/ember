@@ -5,3 +5,4 @@
 {"type":"message","id":"m9user","timestamp":"2026-11-11T10:09:00Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_task","content":"TOP-SECRET-PROMPT-TEXT"}]}}
 not json at all
 {"type":"message","timestamp":"not-a-time","message":{"role":"assistant","content":[{"type":"text","text":"TOP-SECRET-PROMPT-TEXT"}]}}
+{"type":"agent_turn_outcome","turnId":"turn-1","reason":"cancelled","resultKind":"text"}

@@ -38,6 +38,14 @@ func Segments(run harness.Run, idle time.Duration, now time.Time) []Segment {
 func Terminal(status harness.RunStatus) bool {
 	return status == harness.StatusCompleted || status == harness.StatusCancelled || status == harness.StatusFailed
 }
+
+// Status is the run's status at now: a run that is not terminal takes its ClosedStatus once it closes by idle.
+func Status(run harness.Run, now time.Time, idle time.Duration) harness.RunStatus {
+	if run.ClosedStatus != "" && !Terminal(run.Status) && RunClosed(run, now, idle) {
+		return run.ClosedStatus
+	}
+	return run.Status
+}
 func LastRecord(run harness.Run) time.Time {
 	return slices.MaxFunc(recordTimes(run), time.Time.Compare)
 }

@@ -136,6 +136,33 @@ func TestLogs(t *testing.T) {
 		eq(t, emit.MetricDue(active, o.Now, o.Idle, time.Hour, false, false), true)
 		eq(t, emit.MetricDue(active, o.Now, o.Idle, time.Hour, false, true), false)
 	})
+	t.Run("idle close reports the closed status", func(t *testing.T) {
+		open := run("open")
+		open.Status, open.ClosedStatus = harness.StatusRunning, harness.StatusFailed
+		o := tree.Options{Now: start.Add(2*time.Minute + 30*time.Second), Idle: 30 * time.Second}
+		lineageStatus := func() any {
+			lineage := metric(emit.Metrics(forest(o, open), emit.Config{}, o.Now), "open", "ember.lineage")
+			return lineage.Gauge().DataPoints().At(0).Attributes().AsRaw()["ember.agent.status"]
+		}
+		ended := func() map[string]any {
+			records := emit.Logs(forest(o, open), emit.Config{}).ResourceLogs().At(0).ScopeLogs().At(0).LogRecords()
+			for _, record := range records.All() {
+				if event, _ := record.Attributes().Get("event.name"); event.AsString() == emit.AgentEnded {
+					attrs := record.Attributes().AsRaw()
+					attrs["severity"], attrs["body"] = record.SeverityText(), record.Body().AsString()
+					return attrs
+				}
+			}
+			return nil
+		}
+		eq(t, lineageStatus(), "running")
+		eq(t, ended() == nil, true)
+		o.Now = o.Now.Add(time.Nanosecond)
+		eq(t, lineageStatus(), "failed")
+		got := ended()
+		eq(t, []any{got["ember.agent.status"], got["error.type"], got["severity"], got["body"]},
+			[]any{"failed", "agent_failed", "ERROR", "agent worker ended: failed, 1 tool calls, 2 llm turns"})
+	})
 }
 func TestMetrics(t *testing.T) {
 	config := emit.Config{MCP: map[string]*regexp.Regexp{"test-harness": regexp.MustCompile(`^mcp__(.+?)__(.+)$`)}}
