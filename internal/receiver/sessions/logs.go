@@ -33,7 +33,19 @@ func pruneLogs(out plog.Logs) {
 		return n == 0
 	})
 }
+
+// logIdentity includes an ended record's status, so a late turn outcome that changes it sends a corrected record.
 func logIdentity(resource plog.ResourceLogs, record plog.LogRecord) string {
+	identity := statuslessLogIdentity(resource, record)
+	if status, ok := record.Attributes().Get("ember.agent.status"); ok {
+		identity += fmt.Sprintf("/%q", status.Str())
+	}
+	return identity
+}
+
+// statuslessLogIdentity is the identity checkpoints saved before ended records carried their status; such a
+// checkpoint still counts as accepted, so an upgrade re-sends nothing.
+func statuslessLogIdentity(resource plog.ResourceLogs, record plog.LogRecord) string {
 	runID, _ := resource.Resource().Attributes().Get("service.instance.id")
 	harnessName, _ := record.Attributes().Get("ember.harness")
 	event, _ := record.Attributes().Get("event.name")
@@ -109,11 +121,16 @@ func (c *core) emitLogs(ctx context.Context, forest *tree.Forest, now time.Time)
 				ordinals[at.UnixNano()]++
 				identity := logIdentity(resource, record)
 				occurrences[identity]++
+				legacy := statuslessLogIdentity(resource, record)
+				if legacy != identity {
+					occurrences[legacy]++
+				}
 				if !recent(state.Run, now, c.lookback()) {
 					return true
 				}
 				if state.AcceptedLogs != nil {
-					return slices.Contains(state.AcceptedLogs, logCheckpoint(identity, occurrences[identity]))
+					return slices.Contains(state.AcceptedLogs, logCheckpoint(identity, occurrences[identity])) ||
+						legacy != identity && slices.Contains(state.AcceptedLogs, logCheckpoint(legacy, occurrences[legacy]))
 				}
 				if at.Before(state.LogTime) {
 					return true
