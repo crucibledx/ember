@@ -61,7 +61,7 @@ func hasDestination(e config.Export) bool {
 	return e.Endpoint != "" || e.Traces.Endpoint != "" && e.Metrics.Endpoint != "" && e.Logs.Endpoint != ""
 }
 
-func (b *builder) apply(change harness.Change, cfg *config.Config, earlier []harness.Change) error {
+func (b *builder) apply(change harness.Change, cfg *config.Config, earlier []AppliedChange) error {
 	if change.Exclusive {
 		existing, err := b.existing(change, change.Key)
 		if err != nil {
@@ -84,7 +84,7 @@ func (b *builder) apply(change harness.Change, cfg *config.Config, earlier []har
 				if err := b.adopt(change, e.value, e.where, cfg); err != nil {
 					return fmt.Errorf("%s: %w", change.Key, err)
 				}
-			case exportsTo(*cfg, e.value):
+			case exportsTo(*cfg, change, e.value):
 			case !b.req.Force:
 				b.conflicts = append(b.conflicts, Conflict{File: e.where, Key: change.Key, Current: e.value, Wanted: change.Value, Fix: exclusiveFix})
 				conflicted = true
@@ -102,9 +102,9 @@ type found struct {
 	value, where string
 }
 
-// wroteEarlier reports whether value is what setup wrote for this change under the previous config, so a changed
-// listen address replaces Ember's own old value instead of counting as someone else's export.
-func wroteEarlier(earlier []harness.Change, change harness.Change, value string) bool {
+// wroteEarlier reports whether an earlier setup wrote value for this change, so a changed listen address replaces
+// Ember's own old value instead of counting as someone else's export.
+func wroteEarlier(earlier []AppliedChange, change harness.Change, value string) bool {
 	for _, old := range earlier {
 		if old.Target == change.Target && old.Path == change.Path && old.Key == change.Key && old.Value == value {
 			return true
@@ -129,12 +129,16 @@ func (b *builder) emberShellSets(change harness.Change) (bool, error) {
 	return ok && value == change.Value, nil
 }
 
-// exportsTo reports whether Ember already exports to endpoint, as after an earlier --adopt-existing: the harness
-// value adopted then may still be in the caller's environment. With --adopt-existing the value is adopted again, so its
-// protocol and headers are reconciled too.
-func exportsTo(cfg config.Config, endpoint string) bool {
-	e := cfg.Export
-	return endpoint == e.Endpoint || endpoint == e.Traces.Endpoint || endpoint == e.Metrics.Endpoint || endpoint == e.Logs.Endpoint
+// exportsTo reports whether Ember already exports every signal of change to endpoint, as after an earlier
+// --adopt-existing: the harness value adopted then may still be in the caller's environment. With --adopt-existing the
+// value is adopted again, so its protocol and headers are reconciled too.
+func exportsTo(cfg config.Config, change harness.Change, endpoint string) bool {
+	for _, signal := range signals(change) {
+		if destination(cfg.Export, signal) != endpoint {
+			return false
+		}
+	}
+	return true
 }
 
 // companion reads a key that goes with a value found at where, such as an endpoint's protocol and headers: from the
@@ -194,6 +198,7 @@ func (b *builder) write(change harness.Change) error {
 	switch change.Target {
 	case harness.EnvShell:
 		b.shell = append(b.shell, change)
+		b.record(change)
 		return nil
 	case harness.EnvFile:
 		data, err := b.content(change.Path)
@@ -219,7 +224,14 @@ func (b *builder) write(change harness.Change) error {
 		return fmt.Errorf("unknown change target %q", change.Target)
 	}
 	b.restart = append(b.restart, Restart{Path: change.Path, Note: change.Note})
+	b.record(change)
 	return nil
+}
+
+func (b *builder) record(change harness.Change) {
+	if change.Exclusive {
+		b.applied = append(b.applied, AppliedChange{Target: change.Target, Path: change.Path, Key: change.Key, Value: change.Value})
+	}
 }
 
 func (b *builder) setExportEnv(name, value string) error {

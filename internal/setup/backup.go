@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"slices"
 	"time"
+
+	"github.com/crucibledx/ember/internal/harness"
 )
 
 const (
@@ -28,6 +30,16 @@ type Manifest struct {
 	// ListenHTTP is the listen.http address the harness changes of this run point at.
 	ListenHTTP string         `json:"listen_http,omitempty"`
 	Files      []ManifestFile `json:"files"`
+	// Changes are the exclusive harness values this run wrote, so a later run can tell them from someone else's.
+	Changes []AppliedChange `json:"changes,omitempty"`
+}
+
+// AppliedChange is one exclusive harness value setup wrote.
+type AppliedChange struct {
+	Target harness.Target `json:"target"`
+	Path   string         `json:"path,omitempty"`
+	Key    string         `json:"key"`
+	Value  string         `json:"value"`
 }
 
 // ManifestFile is one file setup changed: the SHA-256 of its content before and after, its saved copy, and its mode
@@ -68,7 +80,7 @@ func Apply(plan Plan, files Files, emberHome string, now time.Time) (string, err
 		return "", nil
 	}
 	dir := filepath.Join(emberHome, "backups", now.UTC().Format(backupLayout))
-	manifest := Manifest{Version: manifestVersion, CreatedAt: now.UTC(), ListenHTTP: plan.Config.Listen.HTTP}
+	manifest := Manifest{Version: manifestVersion, CreatedAt: now.UTC(), ListenHTTP: plan.Config.Listen.HTTP, Changes: plan.Applied}
 	for i, edit := range plan.Edits {
 		entry := ManifestFile{Path: edit.Path, Existed: edit.Existed, After: digest(edit.After), Perm: uint32(edit.Perm)}
 		if edit.Existed {
@@ -127,26 +139,31 @@ func eachManifest(files Files, emberHome string, visit func(dir string, manifest
 	return nil
 }
 
-// applied is what earlier setups not undone recorded about listen.http. Values setup wrote for any of listens are
-// Ember's own, even after config.yaml's listen.http was edited or a later setup skipped that harness or file.
+// applied is what earlier setups not undone recorded.
 type applied struct {
-	// listens are the addresses earlier setups pointed harnesses at, newest first, each once.
-	listens []string
-	// since is when the newest address was first applied: the oldest manifest of the latest run of manifests that
-	// recorded it. An Ember started before then cannot be listening there.
+	// listen is the address the latest setup pointed harnesses at.
+	listen string
+	// since is when listen was first applied: the oldest manifest of the latest run of manifests that recorded it.
+	// An Ember started before then cannot be listening there.
 	since time.Time
+	// changes are every exclusive value earlier setups wrote. Each is Ember's own, even after config.yaml's
+	// listen.http was edited or a later setup skipped that harness or file.
+	changes []AppliedChange
 }
 
 func readApplied(files Files, emberHome string) (applied, error) {
 	var a applied
+	latestRun := true
 	err := eachManifest(files, emberHome, func(_ string, manifest Manifest) bool {
 		if manifest.Undone || manifest.ListenHTTP == "" {
 			return false
 		}
-		if !slices.Contains(a.listens, manifest.ListenHTTP) {
-			a.listens = append(a.listens, manifest.ListenHTTP)
+		a.changes = append(a.changes, manifest.Changes...)
+		if a.listen == "" {
+			a.listen = manifest.ListenHTTP
 		}
-		if len(a.listens) == 1 {
+		latestRun = latestRun && manifest.ListenHTTP == a.listen
+		if latestRun {
 			a.since = manifest.CreatedAt
 		}
 		return false
