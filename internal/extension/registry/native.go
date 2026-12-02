@@ -101,16 +101,40 @@ func (r *Registry) RestoreFile(key Key, callID string, ref SpanRef) {
 }
 func (r *Registry) RestoreNativeTool(key Key, callID, nativeID string) {
 	r.mu.Lock()
+	r.setNativeCall(key, callID, nativeID)
+	r.mu.Unlock()
+}
+
+// setNativeCall records a native tool call and bumps the run's native revision when the call is new or changed.
+// The caller holds r.mu.
+func (r *Registry) setNativeCall(key Key, callID, nativeID string) {
 	if r.nativeCalls[key] == nil {
 		r.nativeCalls[key] = map[string]string{}
 	}
-	r.nativeCalls[key][callID] = nativeID
-	r.mu.Unlock()
+	if r.nativeCalls[key][callID] != nativeID {
+		r.nativeCalls[key][callID] = nativeID
+		r.nativeRevisions[key]++
+	}
 }
 func (r *Registry) NativeCalls(key Key) map[string]string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	out := map[string]string{}
+	return r.copyNativeCalls(key)
+}
+
+// NativeCallsSince returns a copy of a run's native tool calls and their revision only when the revision differs
+// from since, so a caller that polls every run copies only the histories that changed.
+func (r *Registry) NativeCallsSince(key Key, since uint64) (map[string]string, uint64, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	revision := r.nativeRevisions[key]
+	if revision == since {
+		return nil, revision, false
+	}
+	return r.copyNativeCalls(key), revision, true
+}
+func (r *Registry) copyNativeCalls(key Key) map[string]string {
+	out := make(map[string]string, len(r.nativeCalls[key]))
 	for id, nativeID := range r.nativeCalls[key] {
 		out[id] = nativeID
 	}
@@ -119,10 +143,7 @@ func (r *Registry) NativeCalls(key Key) map[string]string {
 func (r *Registry) NativeTool(key Key, callID, nativeID string) (string, SpanRef, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.nativeCalls[key] == nil {
-		r.nativeCalls[key] = map[string]string{}
-	}
-	r.nativeCalls[key][callID] = nativeID
+	r.setNativeCall(key, callID, nativeID)
 	if r.reserved[key][callID].SpanID != "" {
 		return nativeID, SpanRef{}, false
 	}

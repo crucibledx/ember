@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -128,16 +129,25 @@ func BenchmarkFirstPoll(b *testing.B) {
 
 // TestSteadyPollDoesNotScaleWithRecords keeps the cost of a poll in which nothing changed independent of how many
 // records the sessions on disk hold, so a regression shows up in make test without running the benchmarks. The
-// stale case covers sessions older than the lookback after a restart, which send nothing and keep no checkpoint.
+// stale case covers sessions older than the lookback after a restart, which send nothing and keep no checkpoint;
+// the native case covers runs whose every tool call native telemetry has claimed, restored after a restart.
 func TestSteadyPollDoesNotScaleWithRecords(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		age  time.Duration
-	}{{"fresh", 24 * time.Hour}, {"stale after restart", 30 * 24 * time.Hour}} {
+		name   string
+		age    time.Duration
+		native bool
+	}{{"fresh", 24 * time.Hour, false}, {"stale after restart", 30 * 24 * time.Hour, false}, {"native history after restart", 24 * time.Hour, true}} {
 		t.Run(tc.name, func(t *testing.T) {
-			allocs := func(turns int) float64 {
-				c, _, home := newSyntheticCore(t, 40, turns)
+			cost := func(turns int) (allocs, bytes float64) {
+				c, adapter, home := newSyntheticCore(t, 40, turns)
 				c.now = func() time.Time { return syntheticStart.Add(tc.age) }
+				if tc.native {
+					for id, run := range adapter.runs {
+						for _, call := range run.ToolCalls {
+							c.registry.RestoreNativeTool(registry.Key{Harness: run.Harness, RunID: id}, call.ID, "native-"+call.ID)
+						}
+					}
+				}
 				poll := func() {
 					if err := c.Poll(context.Background()); err != nil {
 						t.Fatal(err)
@@ -150,11 +160,17 @@ func TestSteadyPollDoesNotScaleWithRecords(t *testing.T) {
 				}
 				poll()
 				poll()
-				return testing.AllocsPerRun(3, poll)
+				var before, after runtime.MemStats
+				runtime.ReadMemStats(&before)
+				poll()
+				runtime.ReadMemStats(&after)
+				return testing.AllocsPerRun(3, poll), float64(after.TotalAlloc - before.TotalAlloc)
 			}
-			small, large := allocs(10), allocs(200)
-			if large > 2*small {
-				t.Fatalf("a steady poll over 20 times the records allocates %.0f times, against %.0f for the small set", large, small)
+			smallAllocs, smallBytes := cost(10)
+			largeAllocs, largeBytes := cost(200)
+			if largeAllocs > 2*smallAllocs || largeBytes > 2*smallBytes {
+				t.Fatalf("a steady poll over 20 times the records allocates %.0f times and %.0f bytes, against %.0f and %.0f for the small set",
+					largeAllocs, largeBytes, smallAllocs, smallBytes)
 			}
 		})
 	}

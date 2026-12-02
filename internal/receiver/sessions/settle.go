@@ -33,6 +33,8 @@ type runCache struct {
 	segmentsVersion uint64
 	segmentsClosed  bool
 	last            time.Time
+	// nativeRevision is the registry's native-call revision last copied into the run's state.
+	nativeRevision uint64
 }
 
 // segments returns tree.Segments for each run, recomputed only when the run changed or its last segment closed.

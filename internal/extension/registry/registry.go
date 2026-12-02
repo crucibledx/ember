@@ -50,6 +50,7 @@ type Registry struct {
 	nativeLast               map[Key]time.Time
 	nativeWorkIDs            map[Key]string
 	nativeCalls              map[Key]map[string]string
+	nativeRevisions          map[Key]uint64
 	emitted                  map[Key]map[string]SpanRef
 	reserved                 map[Key]map[string]SpanRef
 	source                   Source
@@ -61,7 +62,7 @@ type Registry struct {
 }
 
 func New() *Registry {
-	return &Registry{snaps: map[Key]Snapshot{}, parents: map[Key]parent{}, parentAttempts: map[Key]uint64{}, owners: map[string]Key{}, native: map[Key]time.Time{}, nativeLast: map[Key]time.Time{}, nativeWorkIDs: map[Key]string{}, nativeCalls: map[Key]map[string]string{}, emitted: map[Key]map[string]SpanRef{}, reserved: map[Key]map[string]SpanRef{}, lastResolve: map[Key]time.Time{}, inflight: map[Key]*resolveCall{}, dropped: map[string]uint64{}, started: time.Now()}
+	return &Registry{snaps: map[Key]Snapshot{}, parents: map[Key]parent{}, parentAttempts: map[Key]uint64{}, owners: map[string]Key{}, native: map[Key]time.Time{}, nativeLast: map[Key]time.Time{}, nativeWorkIDs: map[Key]string{}, nativeCalls: map[Key]map[string]string{}, nativeRevisions: map[Key]uint64{}, emitted: map[Key]map[string]SpanRef{}, reserved: map[Key]map[string]SpanRef{}, lastResolve: map[Key]time.Time{}, inflight: map[Key]*resolveCall{}, dropped: map[string]uint64{}, started: time.Now()}
 }
 func FromHost(host component.Host, id component.ID) (*Registry, error) {
 	extension, ok := host.GetExtensions()[id]

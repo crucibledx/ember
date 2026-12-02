@@ -53,7 +53,13 @@ func (c *core) syncNative() {
 			c.state.NativeLast[id] = at
 			c.dirty = true
 		}
-		if calls := c.registry.NativeCalls(key); !maps.Equal(calls, state.NativeTools) {
+		entry := c.runCache(id)
+		calls, revision, changed := c.registry.NativeCallsSince(key, entry.nativeRevision)
+		if !changed {
+			continue
+		}
+		entry.nativeRevision = revision
+		if !maps.Equal(calls, state.NativeTools) {
 			state.NativeTools = calls
 			c.dirty = true
 		}
