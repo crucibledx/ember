@@ -13,7 +13,7 @@ import (
 var hostName = regexp.MustCompile(`^[A-Za-z0-9_]([A-Za-z0-9_.-]*[A-Za-z0-9_])?\.?$`)
 
 // hostPort returns the host of [IPv6]:port, or of host:port with an IPv4 address, a host name or no host (every
-// interface).
+// interface). Its errors never quote addr, which may be an expanded secret.
 func hostPort(addr string) (string, error) {
 	if strings.HasPrefix(addr, "[") {
 		ap, err := netip.ParseAddrPort(addr)
@@ -29,10 +29,10 @@ func hostPort(addr string) (string, error) {
 	case strings.Contains(port, ":"):
 		return "", errors.New("an IPv6 address needs brackets, e.g. [::1]:4318")
 	case host != "" && !hostName.MatchString(host):
-		return "", fmt.Errorf("bad host %q", host)
+		return "", errors.New("bad host")
 	}
 	if _, err := strconv.ParseUint(port, 10, 16); err != nil {
-		return "", fmt.Errorf("bad port %q", port)
+		return "", errors.New("bad port")
 	}
 	return host, nil
 }
