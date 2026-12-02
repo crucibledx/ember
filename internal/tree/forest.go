@@ -54,6 +54,8 @@ type Options struct {
 	Work         WorkIDOptions
 	Attribution  []AttributionRecord
 	DefaultHuman string
+	// Segments, when set, replaces Segments(run, Idle, Now), so a caller can reuse segments across builds.
+	Segments func(harness.Run) []Segment
 }
 type Node struct {
 	Run           harness.Run
@@ -187,7 +189,11 @@ func assignLineage(node *Node, root, rootSession, inheritedWS string, preserveRo
 		node.RootKey, node.RootSessionID, node.Detached = pinned, node.Run.SessionID, true
 		preserveRoot = true
 	}
-	node.Segments = Segments(node.Run, options.Idle, options.Now)
+	if options.Segments != nil {
+		node.Segments = options.Segments(node.Run)
+	} else {
+		node.Segments = Segments(node.Run, options.Idle, options.Now)
+	}
 	node.Idle = options.Idle
 	node.WorkID = ownWorkID(node.Run, options.Work)
 	if node.WorkID == "" && node.parent != nil {

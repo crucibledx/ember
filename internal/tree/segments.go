@@ -29,8 +29,9 @@ func Segments(run harness.Run, idle time.Duration, now time.Time) []Segment {
 			result[len(result)-1].End = at
 		}
 	}
+	closed := Terminal(run.Status) || now.After(times[len(times)-1].Add(idle))
 	for i := range result {
-		result[i].Closed = i < len(result)-1 || RunClosed(run, now, idle)
+		result[i].Closed = i < len(result)-1 || closed
 		result[i].LLMTurns, result[i].ToolCalls = segmentCounts(run, result[i])
 	}
 	return result
@@ -38,8 +39,25 @@ func Segments(run harness.Run, idle time.Duration, now time.Time) []Segment {
 func Terminal(status harness.RunStatus) bool {
 	return status == harness.StatusCompleted || status == harness.StatusCancelled || status == harness.StatusFailed
 }
+
+// LastRecord is the latest record time of a run. It runs on every poll for every run, so it scans without
+// allocating instead of sorting recordTimes.
 func LastRecord(run harness.Run) time.Time {
-	return slices.MaxFunc(recordTimes(run), time.Time.Compare)
+	last := run.StartedAt
+	later := func(at time.Time) {
+		if at.After(last) {
+			last = at
+		}
+	}
+	for _, at := range run.TurnTimes {
+		later(at)
+	}
+	for _, call := range run.ToolCalls {
+		later(call.StartedAt)
+		later(call.EndedAt)
+	}
+	later(run.EndedAt)
+	return last
 }
 func RunClosed(run harness.Run, now time.Time, idle time.Duration) bool {
 	return Terminal(run.Status) || now.After(LastRecord(run).Add(idle))

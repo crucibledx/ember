@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"reflect"
 	"runtime"
 	"slices"
 	"sync"
@@ -38,13 +39,16 @@ type core struct {
 	// empty holds the file states of sessions whose last parse found no records, so they are parsed again only
 	// after a file changes.
 	empty map[string]map[string]fileState
+	cache map[string]*runCache
+	// dirty is set by every change to state, so a poll that changed nothing does not rewrite sessions.json.
+	dirty bool
 }
 
 func newCore(config *Config, adapters []harness.Adapter) *core {
 	if adapters == nil {
 		adapters = harness.Adapters()
 	}
-	return &core{config: config, adapters: adapters, now: time.Now, log: zap.NewNop(), empty: map[string]map[string]fileState{}}
+	return &core{config: config, adapters: adapters, now: time.Now, log: zap.NewNop(), empty: map[string]map[string]fileState{}, cache: map[string]*runCache{}}
 }
 func (c *core) logger() *zap.Logger { return c.log }
 func (c *core) start(home string) error {
@@ -59,6 +63,8 @@ func (c *core) start(home string) error {
 		c.userHome = home
 	}
 	c.state = state
+	c.cache = map[string]*runCache{}
+	c.dirty = true
 	c.startup = true
 	c.restore()
 	c.rescan()
@@ -109,6 +115,8 @@ func (c *core) Poll(ctx context.Context) error {
 			return err
 		}
 		c.state = state
+		c.cache = map[string]*runCache{}
+		c.dirty = true
 		c.restore()
 	}
 	now := c.now()
@@ -116,6 +124,9 @@ func (c *core) Poll(ctx context.Context) error {
 	errs := []error{discoverErr}
 	seen := map[string]bool{}
 	for _, item := range refs {
+		if ctx.Err() != nil {
+			break
+		}
 		key := stateKey(item.adapter.Name(), item.ref.RunID)
 		if seen[key] {
 			continue
@@ -137,36 +148,32 @@ func (c *core) Poll(ctx context.Context) error {
 		}
 		c.updateRun(run, files)
 	}
-	for key := range c.empty {
-		if !seen[key] {
-			delete(c.empty, key)
+	// A cancelled discovery did not see every session, so it keeps the entries it did not reach.
+	if ctx.Err() == nil {
+		for key := range c.empty {
+			if !seen[key] {
+				delete(c.empty, key)
+			}
 		}
 	}
 	c.applyParents()
 	c.applyRegistryOwners()
 	c.applyRegistryWorkIDs()
 	forest := c.forest(now)
-	c.publish(forest)
-	if c.traces != nil {
-		errs = append(errs, c.emitTraces(ctx, forest, now))
+	keys := c.nodeKeys(forest)
+	c.publish(forest, keys)
+	// Every emitter checks ctx between runs as well, so a shutdown does not wait for a whole backlog to be sent.
+	if c.traces != nil && ctx.Err() == nil {
+		errs = append(errs, c.emitTraces(ctx, forest, keys, now))
 	}
-	if c.logs != nil {
-		errs = append(errs, c.emitLogs(ctx, forest, now))
+	if c.logs != nil && ctx.Err() == nil {
+		errs = append(errs, c.emitLogs(ctx, forest, keys, now))
 	}
-	if c.metrics != nil {
-		errs = append(errs, c.emitMetrics(ctx, forest, now))
+	if c.metrics != nil && ctx.Err() == nil {
+		errs = append(errs, c.emitMetrics(ctx, forest, keys, now))
 	}
-	for id, state := range c.state.Runs {
-		key := registry.Key{Harness: state.Run.Harness, RunID: state.Run.SessionID}
-		if at, ok := c.registry.NativeFirst(key); ok {
-			c.state.Native[id] = at
-		}
-		if at, ok := c.registry.NativeLast(key); ok {
-			c.state.NativeLast[id] = at
-		}
-		state.NativeTools = c.registry.NativeCalls(key)
-	}
-	errs = append(errs, saveState(c.home, c.state))
+	c.syncNative()
+	errs = append(errs, c.save(), ctx.Err())
 	return errors.Join(errs...)
 }
 
@@ -229,6 +236,7 @@ func (c *core) updateRun(run harness.Run, files map[string]fileState) {
 	if state == nil {
 		state = &runState{}
 		c.state.Runs[id] = state
+		c.runCache(id).version++
 	} else {
 		if run.Owner == "" {
 			run.Owner = state.Run.Owner
@@ -236,39 +244,16 @@ func (c *core) updateRun(run harness.Run, files map[string]fileState) {
 		if state.FinalMetrics && runSupersedes(state.Run, run) {
 			state.FinalMetrics = false
 		}
+		if !reflect.DeepEqual(state.Run, run) {
+			c.runCache(id).version++
+		}
 	}
 	state.Files, state.Run = files, run
+	c.dirty = true
 }
 func runSupersedes(previous, next harness.Run) bool {
 	return tree.LastRecord(next).After(tree.LastRecord(previous)) ||
 		tree.Terminal(previous.Status) != tree.Terminal(next.Status)
-}
-func (c *core) applyParents() {
-	for _, s := range c.state.Runs {
-		key := registry.Key{Harness: s.Run.Harness, RunID: s.Run.SessionID}
-		if parent, call, ok := c.registry.Parent(key); ok {
-			s.Run.Parent = &harness.ParentRef{SessionID: parent.RunID, ToolCallID: call}
-		}
-	}
-}
-func (c *core) applyRegistryOwners() {
-	for _, state := range c.state.Runs {
-		if state.Run.Owner != "" {
-			continue
-		}
-		key := registry.Key{Harness: state.Run.Harness, RunID: state.Run.SessionID}
-		if snapshot, ok := c.registry.Get(key); ok && snapshot.Run.Owner != "" {
-			state.Run.Owner = snapshot.Run.Owner
-		}
-	}
-}
-func (c *core) applyRegistryWorkIDs() {
-	for _, state := range c.state.Runs {
-		key := registry.Key{Harness: state.Run.Harness, RunID: state.Run.SessionID}
-		if workID, ok := c.registry.WorkID(key); ok {
-			state.NativeWorkID = workID
-		}
-	}
 }
 func (c *core) forest(now time.Time) *tree.Forest {
 	runs := make([]harness.Run, 0, len(c.state.Runs))
@@ -279,13 +264,22 @@ func (c *core) forest(now time.Time) *tree.Forest {
 			explicit[stateKey(s.Run.Harness, s.Run.SessionID)] = s.NativeWorkID
 		}
 	}
-	return tree.BuildForest(runs, tree.Options{Now: now, Idle: c.config.Idle, Roots: &c.state.Roots, Work: tree.WorkIDOptions{Explicit: explicit}})
+	pins, missing := len(c.state.Roots.Roots), len(c.state.Roots.Missing)
+	forest := tree.BuildForest(runs, tree.Options{Now: now, Idle: c.config.Idle, Roots: &c.state.Roots,
+		Work: tree.WorkIDOptions{Explicit: explicit}, Segments: c.segments(now)})
+	if len(c.state.Roots.Roots) != pins || len(c.state.Roots.Missing) != missing {
+		c.dirty = true
+	}
+	return forest
 }
-func (c *core) publish(forest *tree.Forest) {
+func (c *core) publish(forest *tree.Forest, keys map[string]nodeKey) {
 	for _, node := range forest.Ordered() {
-		if node.Held {
+		id := stateKey(node.Run.Harness, node.Run.SessionID)
+		key, entry := keys[id], c.runCache(id)
+		if node.Held || settledAt(entry.published, key) {
 			continue
 		}
+		entry.published = &key
 		spans := map[string]registry.SpanRef{}
 		for _, call := range node.Run.ToolCalls {
 			spans[call.ID] = registry.SpanRef{TraceID: node.TraceID(), SpanID: tree.ToolSpanID(node.Run.Harness, call.ID)}
@@ -307,8 +301,9 @@ func (c *core) Resolve(ctx context.Context, key registry.Key, after time.Time) (
 	c.applyParents()
 	c.applyRegistryOwners()
 	c.applyRegistryWorkIDs()
-	c.publish(c.forest(c.now()))
-	if err := saveState(c.home, c.state); err != nil {
+	forest := c.forest(c.now())
+	c.publish(forest, c.nodeKeys(forest))
+	if err := c.save(); err != nil {
 		return registry.Snapshot{}, err
 	}
 	snapshot, ok := c.registry.Get(key)

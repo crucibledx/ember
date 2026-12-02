@@ -214,6 +214,14 @@ func (r *Registry) NoteOwner(key Key, owner string) {
 	}
 	r.mu.Unlock()
 }
+
+// Owner returns the owner recorded for a run without copying its snapshot.
+func (r *Registry) Owner(key Key) (string, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	s, ok := r.snaps[key]
+	return s.Run.Owner, ok
+}
 func (r *Registry) IncUnresolved()           { r.mu.Lock(); r.unresolved++; r.mu.Unlock() }
 func (r *Registry) IncHashKeyMismatch()      { r.mu.Lock(); r.hashMismatch++; r.mu.Unlock() }
 func (r *Registry) RecordDropped(key string) { r.mu.Lock(); r.dropped[key]++; r.mu.Unlock() }
