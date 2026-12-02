@@ -125,7 +125,7 @@ func (renderedProvider) Scheme() string { return "ember" }
 func (renderedProvider) Shutdown(context.Context) error { return nil }
 
 func renderCollectorConfig(sys System, f runFlags) (map[string]any, error) {
-	home, emberHome, err := sys.homes()
+	_, emberHome, err := sys.homes()
 	if err != nil {
 		return nil, err
 	}
@@ -147,7 +147,7 @@ func renderCollectorConfig(sys System, f runFlags) (map[string]any, error) {
 	if err := config.Validate(cfg, sys.LookupEnv); err != nil {
 		return nil, fmt.Errorf("%s is not valid:\n%w", path, err)
 	}
-	return config.Render(cfg, config.RenderOptions{Home: home, Rescan: f.rescan, Lookup: sys.LookupEnv}), nil
+	return config.Render(cfg, config.RenderOptions{EmberHome: emberHome, Rescan: f.rescan, Lookup: sys.LookupEnv}), nil
 }
 
 // internalMetricsOff turns the collector's own metrics off when the config does not set service.telemetry.metrics
