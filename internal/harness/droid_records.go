@@ -12,47 +12,90 @@ type droidSessionStart struct {
 	Cwd, Owner, HostID string
 }
 
-// droidScanRecords reads the session's records and counts the non-blank lines it read and those it could not use.
-func droidScanRecords(data []byte, start *droidSessionStart, startedAt, endedAt *time.Time, model *string, turnTimes *[]time.Time, calls map[string]ToolCall) (records, skipped int) {
+// droidScan collects what Parse needs from a session's records.
+type droidScan struct {
+	start              droidSessionStart
+	startedAt, endedAt time.Time
+	model              string
+	turnTimes          []time.Time
+	calls              map[string]ToolCall
+	// closedStatus comes from how the last turn ended; any later message means another turn started, which resets it.
+	closedStatus     RunStatus
+	records, skipped int
+}
+
+// scan reads the session's records and counts the non-blank lines it read and those it could not use.
+func (s *droidScan) scan(data []byte) {
 	for _, line := range strings.Split(string(data), "\n") {
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
-		records++
+		s.records++
 		var envelope struct {
 			Type      string `json:"type"`
 			Timestamp string `json:"timestamp"`
 		}
 		if json.Unmarshal([]byte(line), &envelope) != nil || envelope.Type == "" {
-			skipped++
+			s.skipped++
 			continue
 		}
-		if envelope.Type == "session_start" {
+		switch envelope.Type {
+		case "session_start":
 			if parsed, ok := droidParseSessionStart([]byte(line)); ok {
-				*start = parsed
+				s.start = parsed
 			} else {
-				skipped++
+				s.skipped++
+			}
+			continue
+		case "agent_turn_outcome":
+			// Droid writes this record without a timestamp when a turn ends.
+			if status, ok := droidParseTurnOutcome([]byte(line)); ok {
+				s.closedStatus = status
+			} else {
+				s.skipped++
 			}
 			continue
 		}
 		at, err := time.Parse(time.RFC3339Nano, envelope.Timestamp)
 		if err != nil {
-			skipped++
+			s.skipped++
 			continue
 		}
-		if startedAt.IsZero() || at.Before(*startedAt) {
-			*startedAt = at
+		if s.startedAt.IsZero() || at.Before(s.startedAt) {
+			s.startedAt = at
 		}
-		if endedAt.IsZero() || at.After(*endedAt) {
-			*endedAt = at
+		if s.endedAt.IsZero() || at.After(s.endedAt) {
+			s.endedAt = at
 		}
-		if envelope.Type == "message" && !droidApplyMessage([]byte(line), at, model, turnTimes, calls) {
-			skipped++
+		if envelope.Type == "message" {
+			s.closedStatus = ""
+			if !droidApplyMessage([]byte(line), at, &s.model, &s.turnTimes, s.calls) {
+				s.skipped++
+			}
 		}
 	}
-	return records, skipped
 }
 
+// droidParseTurnOutcome maps how a turn ended to the status its run takes if no turn follows. An unrecognized reason
+// maps to unknown rather than a guess.
+func droidParseTurnOutcome(data []byte) (RunStatus, bool) {
+	var record struct {
+		Reason string `json:"reason"`
+	}
+	if json.Unmarshal(data, &record) != nil || record.Reason == "" {
+		return "", false
+	}
+	switch record.Reason {
+	case "completed":
+		return StatusCompleted, true
+	case "cancelled":
+		return StatusCancelled, true
+	case "permission_rejected", "model_usage_exhausted":
+		return StatusFailed, true
+	default:
+		return StatusUnknown, true
+	}
+}
 func droidParseSessionStart(data []byte) (droidSessionStart, bool) {
 	var record struct {
 		ID               string  `json:"id"`

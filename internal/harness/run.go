@@ -59,6 +59,9 @@ type Run struct {
 	WorkstreamID string
 	Parent       *ParentRef
 	Status       RunStatus
+	// ClosedStatus is the status a run whose Status is not terminal takes once it closes because sessions.idle passed
+	// after its last record. Empty keeps Status.
+	ClosedStatus RunStatus
 	StartedAt    time.Time
 	EndedAt      time.Time
 	Model        string

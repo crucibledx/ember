@@ -89,12 +89,12 @@ func logEntries(node *tree.Node) []logEntry {
 		end = run.StartedAt
 	}
 	severity := plog.SeverityNumberInfo
-	if run.Status == harness.StatusFailed {
+	if node.Status == harness.StatusFailed {
 		severity = plog.SeverityNumberError
 	}
 	if !runOpen(node) {
 		entries = append(entries, logEntry{at: end, event: AgentEnded, severity: severity,
-			body:   fmt.Sprintf("agent %s ended: %s, %d tool calls, %d llm turns", agentName(run), run.Status, len(run.ToolCalls), run.LLMTurns),
+			body:   fmt.Sprintf("agent %s ended: %s, %d tool calls, %d llm turns", agentName(run), node.Status, len(run.ToolCalls), run.LLMTurns),
 			spanID: segmentIDAt(node, end)})
 	}
 	sort.SliceStable(entries, func(i, j int) bool { return entries[i].at.Before(entries[j].at) })
@@ -123,8 +123,8 @@ func appendLog(record plog.LogRecord, node *tree.Node, entry logEntry) {
 		attrs.PutInt("ember.llm.turn", int64(entry.turn))
 	}
 	if entry.event == AgentEnded {
-		attrs.PutStr("ember.agent.status", string(run.Status))
-		if run.Status == harness.StatusFailed {
+		attrs.PutStr("ember.agent.status", string(node.Status))
+		if node.Status == harness.StatusFailed {
 			attrs.PutStr("error.type", "agent_failed")
 		}
 	}
