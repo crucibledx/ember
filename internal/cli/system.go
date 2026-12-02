@@ -153,6 +153,14 @@ func (osFiles) Perm(name string) (fs.FileMode, error) {
 	return info.Mode().Perm(), nil
 }
 
+func (osFiles) Remove(name string) error {
+	name, err := linkTarget(name)
+	if err != nil {
+		return err
+	}
+	return os.Remove(name)
+}
+
 func (osFiles) ReadDir(name string) ([]string, error) {
 	entries, err := os.ReadDir(name)
 	if err != nil {

@@ -41,6 +41,11 @@ func (b *builder) put(path string, data []byte, perm fs.FileMode) {
 	}
 }
 
+func (b *builder) exists(path string) bool {
+	_, err := b.files.ReadDir(path)
+	return err == nil
+}
+
 func (b *builder) changed() []Edit {
 	var edits []Edit
 	for _, path := range b.order {

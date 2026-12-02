@@ -42,6 +42,8 @@ func (m memFiles) WriteFile(name string, data []byte, _ fs.FileMode) error {
 	return nil
 }
 
+func (m memFiles) Remove(name string) error { delete(m.data, name); return nil }
+
 func (m memFiles) ReadDir(name string) ([]string, error) {
 	var names []string
 	for path := range m.data {

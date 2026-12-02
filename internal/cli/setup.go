@@ -2,6 +2,7 @@ package cli
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -16,11 +17,11 @@ import (
 )
 
 type setupFlags struct {
-	harnesses                        []string
-	endpoint                         string
-	stack, factoryApp, dryRun, force bool
-	lookback                         time.Duration
-	lookbackSet                      bool
+	harnesses                                        []string
+	endpoint, hashKeyFile                            string
+	stack, profile, factoryApp, adopt, dryRun, force bool
+	undo, lookbackSet                                bool
+	lookback                                         time.Duration
 }
 
 func newSetupCommand(sys System) *cobra.Command {
@@ -31,27 +32,37 @@ func newSetupCommand(sys System) *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			f.lookbackSet = cmd.Flags().Changed("lookback")
-			return runSetup(cmd.OutOrStdout(), cmd.ErrOrStderr(), sys, f)
+			return runSetup(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), sys, f)
 		},
 	}
 	flags := cmd.Flags()
 	flags.StringSliceVar(&f.harnesses, "harness", nil, "set up only these harnesses (comma-separated names)")
 	flags.StringVar(&f.endpoint, "endpoint", "", "export to this OTLP/HTTP base URL")
 	flags.BoolVar(&f.stack, "stack", false, "export to the local stack (macOS and Linux)")
+	flags.BoolVar(&f.profile, "profile", false, "source EMBER_HOME/env.* from your shell profiles")
 	flags.BoolVar(&f.factoryApp, "factory-app", false, "also write the Factory App daemon environment")
+	flags.BoolVar(&f.adopt, "adopt-existing", false, "make a harness's existing OTLP endpoint Ember's export destination")
+	flags.StringVar(&f.hashKeyFile, "hash-key-file", "", "read the human id hash key from this file")
 	flags.DurationVar(&f.lookback, "lookback", 0, "export sessions active within this duration on the first run (default 168h)")
 	flags.BoolVar(&f.dryRun, "dry-run", false, "print the plan and write nothing")
-	flags.BoolVar(&f.force, "force", false, "overwrite conflicting values")
+	flags.BoolVar(&f.force, "force", false, "overwrite conflicting values (with --undo: restore files edited since setup)")
+	flags.BoolVar(&f.undo, "undo", false, "restore the files the last setup changed")
 	cmd.MarkFlagsMutuallyExclusive("endpoint", "stack")
+	for _, name := range []string{"harness", "endpoint", "stack", "profile", "factory-app", "adopt-existing", "hash-key-file", "lookback", "dry-run"} {
+		cmd.MarkFlagsMutuallyExclusive("undo", name)
+	}
 	return cmd
 }
 
-func runSetup(out, errOut io.Writer, sys System, f setupFlags) error {
+func runSetup(ctx context.Context, out, errOut io.Writer, sys System, f setupFlags) error {
 	home, emberHome, err := sys.homes()
 	if err != nil {
 		return err
 	}
-	req, err := f.request(sys, home, emberHome)
+	if f.undo {
+		return runUndo(out, sys, emberHome, f.force)
+	}
+	req, err := f.request(ctx, sys, home, emberHome)
 	if err != nil {
 		return err
 	}
@@ -75,21 +86,37 @@ func runSetup(out, errOut io.Writer, sys System, f setupFlags) error {
 	if err != nil {
 		return err
 	}
-	return printNextSteps(out, plan, backup, emberHome)
+	return printNextSteps(out, plan, backup, emberHome, f.profile)
 }
 
-func (f setupFlags) request(sys System, home, emberHome string) (setup.Request, error) {
+func (f setupFlags) request(ctx context.Context, sys System, home, emberHome string) (setup.Request, error) {
 	if strings.ContainsAny(emberHome, "\r\n") {
 		return setup.Request{}, errors.New("EMBER_HOME must not contain a line break")
 	}
 	if f.lookbackSet && f.lookback <= 0 {
 		return setup.Request{}, fmt.Errorf("--lookback %s: must be greater than zero", f.lookback)
 	}
-	return setup.Request{
+	key, source := strings.TrimSpace(sys.Getenv("EMBER_HASH_KEY")), "EMBER_HASH_KEY"
+	if key == "" && f.hashKeyFile != "" {
+		data, err := sys.Files.ReadFile(f.hashKeyFile)
+		if err != nil {
+			return setup.Request{}, fmt.Errorf("--hash-key-file: %w", err)
+		}
+		if key, source = strings.TrimSpace(string(data)), "--hash-key-file "+f.hashKeyFile; key == "" {
+			return setup.Request{}, fmt.Errorf("%s is empty", source)
+		}
+	}
+	// export.env stores the key unquoted; a key with spaces or quotes would read back as a different key.
+	if strings.ContainsAny(key, " \t\"'") {
+		return setup.Request{}, fmt.Errorf("%s: a hash key must not contain spaces or quotes", source)
+	}
+	req := setup.Request{
 		EmberHome: emberHome, Env: sys.harnessEnv(home), Adapters: sys.Adapters(), Harnesses: f.harnesses,
-		Endpoint: f.endpoint, Stack: f.stack, FactoryApp: f.factoryApp, Force: f.force, Lookback: f.lookback,
-		Now: sys.Now(), Rand: sys.Rand, CheckPort: sys.CheckPort,
-	}, nil
+		Endpoint: f.endpoint, Stack: f.stack, Profile: f.profile, FactoryApp: f.factoryApp, AdoptExisting: f.adopt,
+		Force: f.force, HashKey: key, Lookback: f.lookback, Now: sys.Now(), Rand: sys.Rand, CheckPort: sys.CheckPort,
+		PowerShellProfiles: sys.powerShellProfiles(ctx, home),
+	}
+	return req, nil
 }
 
 func printPlan(out io.Writer, plan setup.Plan) error {
@@ -133,12 +160,12 @@ func printConflicts(out io.Writer, conflicts []setup.Conflict) error {
 	return p.err
 }
 
-func printNextSteps(out io.Writer, plan setup.Plan, backup, emberHome string) error {
+func printNextSteps(out io.Writer, plan setup.Plan, backup, emberHome string, profile bool) error {
 	p := printer{w: out}
 	if backup == "" {
 		p.line("Nothing to change: setup is already applied.")
 	} else {
-		p.line("Changed %d files (backup in %s):", len(plan.Edits), backup)
+		p.line("Changed %d files (backup in %s; undo with ember setup --undo):", len(plan.Edits), backup)
 		for _, edit := range plan.Edits {
 			p.line("  %s", edit.Path)
 		}
@@ -146,11 +173,15 @@ func printNextSteps(out io.Writer, plan setup.Plan, backup, emberHome string) er
 	p.line("Next steps:")
 	var restart []string
 	if plan.EnvScript != "" {
-		source := "run " + setup.SourceLine(plan.EnvScript)
+		step := "open a new shell or run " + setup.SourceLine(plan.EnvScript)
 		if filepath.Base(plan.EnvScript) == "env.sh" {
-			source += " (fish: " + setup.SourceLine(filepath.Join(filepath.Dir(plan.EnvScript), "env.fish")) + ")"
+			step += " (fish: " + setup.SourceLine(filepath.Join(filepath.Dir(plan.EnvScript), "env.fish")) + ")"
 		}
-		restart = append(restart, source+" in each shell that starts a harness, or add that line to your shell profile")
+		step += " in each open one"
+		if !profile {
+			step += " (add --profile to source it from your shell profile)"
+		}
+		restart = append(restart, step)
 	}
 	for _, r := range plan.Restart {
 		if r.Note != "" {
@@ -174,6 +205,39 @@ func printNextSteps(out io.Writer, plan setup.Plan, backup, emberHome string) er
 	p.line("5. Copy %s to every machine that sends to the same backend (hash key id %s).",
 		filepath.Join(emberHome, "export.env"), plan.HashKeyID)
 	return p.err
+}
+
+func runUndo(out io.Writer, sys System, emberHome string, force bool) error {
+	result, err := setup.Undo(sys.Files, emberHome, force)
+	p := printer{w: out}
+	if errors.Is(err, setup.ErrNothingToUndo) {
+		p.line("Nothing to undo.")
+		return p.err
+	}
+	if err != nil {
+		return err
+	}
+	p.line("Restored %d files from %s:", len(result.Restored), result.Backup)
+	for _, r := range result.Restored {
+		if r.Copy != "" {
+			p.line("  %s (removed; its content is kept in %s)", r.Path, r.Copy)
+		} else {
+			p.line("  %s", r.Path)
+		}
+	}
+	if len(result.Refused) == 0 {
+		return p.err
+	}
+	p.line("Not restored, edited since setup:")
+	for _, r := range result.Refused {
+		if r.Backup == "" {
+			p.line("  %s (setup created it; delete it by hand)", r.Path)
+		} else {
+			p.line("  %s (pre-setup copy: %s)", r.Path, r.Backup)
+		}
+	}
+	refused := errors.New("undo refused files edited since setup; restore them by hand or rerun with --undo --force")
+	return &exitError{code: 2, err: errors.Join(refused, p.err)}
 }
 
 func describeExport(cfg config.Config) string {

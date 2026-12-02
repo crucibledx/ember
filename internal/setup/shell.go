@@ -19,7 +19,7 @@ const (
 
 var psAssignment = regexp.MustCompile(`(?i)^\s*\$env:([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$`)
 
-// shProfiles are the POSIX shell profiles setup reads for existing exports.
+// shProfiles are the POSIX shell profiles setup reads for existing exports and, with --profile, edits.
 func shProfiles(env harness.Env) []string {
 	if env.OS == "windows" {
 		return nil
@@ -84,13 +84,19 @@ func (b *builder) profileValues(key string) ([]found, error) {
 	for _, path := range psProfiles(b.req.Env) {
 		profiles = append(profiles, profile{path, psValue})
 	}
+	for _, path := range b.req.PowerShellProfiles {
+		if !slices.ContainsFunc(profiles, func(p profile) bool { return p.path == path }) {
+			profiles = append(profiles, profile{path, psValue})
+		}
+	}
 	var values []found
 	for _, p := range profiles {
 		data, err := b.content(p.path)
 		if err != nil {
 			return nil, err
 		}
-		if value, ok := p.value(data, key); ok && value != "" {
+		text, _ := decodeText(data)
+		if value, ok := p.value([]byte(text), key); ok && value != "" {
 			values = append(values, found{value, p.path})
 		}
 	}
@@ -176,6 +182,56 @@ func (b *builder) renderShells() (string, error) {
 		return filepath.Join(b.req.EmberHome, "env.ps1"), nil
 	}
 	return filepath.Join(b.req.EmberHome, "env.sh"), nil
+}
+
+// profile adds one line sourcing EMBER_HOME/env.* to each shell's profile: ~/.zshrc, and ~/.bashrc and
+// ~/.bash_profile if present; fish's conf.d when fish is configured; each of Request.PowerShellProfiles.
+func (b *builder) profile() error {
+	home, emberHome := b.req.Env.Home, b.req.EmberHome
+	envSh := shQuote(filepath.Join(emberHome, "env.sh"))
+	for i, path := range shProfiles(b.req.Env) {
+		if _, err := b.content(path); err != nil {
+			return err
+		}
+		if i > 0 && !b.edits[path].Existed {
+			continue
+		}
+		b.appendLine(path, fmt.Sprintf("[ -f %[1]s ] && . %[1]s # ember setup", envSh))
+	}
+	if b.req.Env.OS != "windows" && b.exists(filepath.Join(home, ".config", "fish")) {
+		path := filepath.Join(home, ".config", "fish", "conf.d", "ember.fish")
+		if _, err := b.content(path); err != nil {
+			return err
+		}
+		envFish := fishQuote(filepath.Join(emberHome, "env.fish"))
+		b.appendLine(path, fmt.Sprintf("test -f %[1]s; and source %[1]s # ember setup", envFish))
+	}
+	envPs := psQuote(filepath.Join(emberHome, "env.ps1"))
+	for _, ps := range b.req.PowerShellProfiles {
+		if _, err := b.content(ps); err != nil {
+			return err
+		}
+		b.appendLine(ps, fmt.Sprintf("if (Test-Path -LiteralPath %[1]s) { . %[1]s } # ember setup", envPs))
+	}
+	return nil
+}
+
+// appendLine adds line to a file already loaded with content, unless the file has it, keeping the file's encoding.
+func (b *builder) appendLine(path, line string) {
+	data, encode := decodeText(b.edits[path].After)
+	for _, existing := range strings.Split(data, "\n") {
+		if strings.TrimSpace(existing) == line {
+			return
+		}
+	}
+	newline := "\n"
+	if strings.Contains(data, "\r\n") {
+		newline = "\r\n"
+	}
+	if data != "" && !strings.HasSuffix(data, "\n") {
+		data += newline
+	}
+	b.put(path, encode(data+line+newline), 0o644)
 }
 
 func shQuote(s string) string {

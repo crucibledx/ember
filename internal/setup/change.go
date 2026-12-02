@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/url"
 	"path/filepath"
+	"strings"
 
 	"github.com/crucibledx/ember/internal/config"
 	"github.com/crucibledx/ember/internal/harness"
@@ -21,6 +22,9 @@ const (
 	// StackGrafana is the local stack's Grafana.
 	StackGrafana = "http://127.0.0.1:13000"
 )
+
+const hashKeyFix = "every agent and gateway sending to one backend must share one key: unset EMBER_HASH_KEY or drop " +
+	"--hash-key-file to keep the persisted key, or rerun with --force to replace it"
 
 func chooseExport(cfg *config.Config, req Request, hadConfig bool) error {
 	switch {
@@ -69,7 +73,19 @@ func (b *builder) apply(change harness.Change, cfg *config.Config, earlier []App
 		}
 		conflicted := false
 		for _, e := range existing {
-			if e.value != change.Value && !ours && !wroteEarlier(earlier, change, e.value) && !b.req.Force {
+			if _, ok := b.seen[e.value]; !ok {
+				b.seen[e.value] = e.where
+			}
+			if e.value == change.Value || ours || wroteEarlier(earlier, change, e.value) {
+				continue
+			}
+			switch {
+			case b.req.AdoptExisting:
+				if err := b.adopt(change, e.value, e.where, cfg); err != nil {
+					return fmt.Errorf("%s: %w", change.Key, err)
+				}
+			case exportsTo(*cfg, change, e.value):
+			case !b.req.Force:
 				b.conflicts = append(b.conflicts, Conflict{File: e.where, Key: change.Key, Current: e.value, Wanted: change.Value, Fix: exclusiveFix})
 				conflicted = true
 			}
@@ -111,6 +127,34 @@ func (b *builder) emberShellSets(change harness.Change) (bool, error) {
 	}
 	value, ok := envValue(data, change.Key)
 	return ok && value == change.Value, nil
+}
+
+// exportsTo reports whether Ember already exports every signal of change to endpoint, as after an earlier
+// --adopt-existing: the harness value adopted then may still be in the caller's environment. With --adopt-existing the
+// value is adopted again, so its protocol and headers are reconciled too.
+func exportsTo(cfg config.Config, change harness.Change, endpoint string) bool {
+	for _, signal := range signals(change) {
+		if destination(cfg.Export, signal) != endpoint {
+			return false
+		}
+	}
+	return true
+}
+
+// companion reads a key that goes with a value found at where, such as an endpoint's protocol and headers: from the
+// same file or profile, or from the environment when the value came from there.
+func (b *builder) companion(change harness.Change, key, where string) (string, error) {
+	values, err := b.existing(change, key)
+	if err != nil {
+		return "", err
+	}
+	const environment = "environment variable "
+	for _, v := range values {
+		if v.where == where || strings.HasPrefix(v.where, environment) && strings.HasPrefix(where, environment) {
+			return v.value, nil
+		}
+	}
+	return "", nil
 }
 
 // existing finds every non-empty value a key has for a change's target. A shell variable is checked in the caller's
@@ -204,14 +248,23 @@ func (b *builder) setExportEnv(name, value string) error {
 	return nil
 }
 
-// hashKey keeps the persisted key or generates one, and returns its id.
+// hashKey keeps the persisted key, takes a provided one, or generates one, and returns its id.
 func (b *builder) hashKey() (string, error) {
 	data, err := b.content(filepath.Join(b.req.EmberHome, exportEnvFile))
 	if err != nil {
 		return "", err
 	}
-	key, _ := envValue(data, hashKeyVar)
-	if key == "" {
+	existing, _ := envValue(data, hashKeyVar)
+	key := existing
+	switch provided := b.req.HashKey; {
+	case provided != "" && existing != "" && provided != existing && !b.req.Force:
+		b.conflicts = append(b.conflicts, Conflict{
+			File: filepath.Join(b.req.EmberHome, exportEnvFile), Key: hashKeyVar,
+			Current: "key id " + privacy.KeyID(existing), Wanted: "key id " + privacy.KeyID(provided), Fix: hashKeyFix,
+		})
+	case provided != "":
+		key = provided
+	case existing == "":
 		random := make([]byte, 32)
 		if _, err := io.ReadFull(b.req.Rand, random); err != nil {
 			return "", fmt.Errorf("generate hash key: %w", err)
