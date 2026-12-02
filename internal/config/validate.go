@@ -3,11 +3,9 @@ package config
 import (
 	"errors"
 	"fmt"
-	"net/netip"
 	"net/url"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -65,11 +63,18 @@ func (v *validator) fail(key, format string, args ...any) {
 
 // value expands raw, recording an unset reference against key.
 func (v *validator) value(key, raw string) string {
+	out, _ := v.expanded(key, raw)
+	return out
+}
+
+// expanded is value that also reports whether raw expanded, so a check of the value can be skipped when it did not.
+func (v *validator) expanded(key, raw string) (string, bool) {
 	out, err := expand(raw, v.lookup)
 	if err != nil {
 		v.fail(key, "%v", err)
+		return "", false
 	}
-	return out
+	return out, true
 }
 
 // oneOf takes no reference: Render decides what to build from the written value, which must be the one checked.
@@ -83,7 +88,10 @@ func (v *validator) oneOf(key, raw string, allowed ...string) {
 }
 
 func (v *validator) address(key, raw string) {
-	value := v.value(key, raw)
+	value, ok := v.expanded(key, raw)
+	if !ok {
+		return
+	}
 	if _, err := hostPort(value); err != nil {
 		v.fail(key, "%s is not host:port (%v); e.g. 127.0.0.1:4318", shown(raw, value), err)
 	}
@@ -125,18 +133,31 @@ func (v *validator) export(e Export) {
 	}
 }
 
+const notURL = "is not an http(s) URL with a host, e.g. https://otlp.example.com"
+
+// url shows a value only when it can drop the credentials from it: a reference by its name, a written URL without its
+// user info, query and fragment. A URL that does not parse, or parses as opaque (`user:pass@host` reads as the scheme
+// `user`), is not shown at all.
 func (v *validator) url(key, raw string) {
-	value := v.value(key, raw)
+	value, ok := v.expanded(key, raw)
+	if !ok {
+		return
+	}
 	u, err := url.Parse(value)
 	if err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" {
 		return
 	}
-	if err == nil && raw == value {
-		// Credentials in the user info or query stay out of the message.
-		u.User, u.RawQuery = nil, ""
-		raw, value = u.String(), u.String()
+	if onlyRef.MatchString(raw) {
+		v.fail(key, "%s %s", shown(raw, value), notURL)
+		return
 	}
-	v.fail(key, "%s is not a URL, e.g. https://otlp.example.com", shown(raw, value))
+	written, err := url.Parse(raw)
+	if err != nil || written.Opaque != "" {
+		v.fail(key, notURL)
+		return
+	}
+	written.User, written.RawQuery, written.ForceQuery, written.Fragment, written.RawFragment = nil, "", false, "", ""
+	v.fail(key, "%q %s", written.String(), notURL)
 }
 
 // headers accepts only `${env:NAME}` values, so a credential never sits in config.yaml.
@@ -145,6 +166,11 @@ func (v *validator) headers(key string, headers map[string]string) {
 		value := headers[name]
 		if m := bareRef.FindStringSubmatch(value); m != nil {
 			v.fail(key+"."+name, "write ${env:%s}; header values take only that form", m[1])
+			continue
+		}
+		if m := envRef.FindStringSubmatch(value); m != nil && m[0] == value && strings.Contains(value, ":-") {
+			v.fail(key+"."+name, "write ${env:%s}; a header reference takes no default, so put the value in "+
+				"EMBER_HOME/export.env as %s=value", m[1], m[1])
 			continue
 		}
 		if !onlyRef.MatchString(value) {
@@ -192,59 +218,19 @@ func (v *validator) gateway(cfg Config) {
 		return
 	}
 	for _, l := range []struct{ key, raw string }{{"listen.grpc", cfg.Listen.GRPC}, {"listen.http", cfg.Listen.HTTP}} {
-		value, _ := expand(l.raw, v.lookup)
-		if loopback(value) {
-			continue
+		value, err := expand(l.raw, v.lookup)
+		if err != nil || loopback(value) {
+			continue // an unset reference is already reported by address
 		}
 		if token == "" || cert == "" {
 			v.fail(l.key, "%s is reachable from other machines, so the gateway needs gateway.token and gateway.tls "+
 				"(cert_file, key_file); set them, listen on 127.0.0.1, or set gateway.insecure: true", shown(l.raw, value))
 		}
 	}
-	if status, _ := expand(cfg.Listen.Status, v.lookup); !loopback(status) {
+	if status, err := expand(cfg.Listen.Status, v.lookup); err == nil && !loopback(status) {
 		v.fail("listen.status", "%s is reachable from other machines, and /status has no auth; listen on 127.0.0.1, "+
 			"or set gateway.insecure: true", shown(cfg.Listen.Status, status))
 	}
-}
-
-var hostName = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$`)
-
-// hostPort returns the host of [IPv6]:port, or of host:port with an IPv4 address, a host name or no host (every
-// interface).
-func hostPort(addr string) (string, error) {
-	if strings.HasPrefix(addr, "[") {
-		ap, err := netip.ParseAddrPort(addr)
-		if err != nil {
-			return "", errors.New("bad [IPv6]:port")
-		}
-		return ap.Addr().String(), nil
-	}
-	host, port, ok := strings.Cut(addr, ":")
-	switch {
-	case !ok:
-		return "", errors.New("missing port")
-	case strings.Contains(port, ":"):
-		return "", errors.New("an IPv6 address needs brackets, e.g. [::1]:4318")
-	case host != "" && !hostName.MatchString(host):
-		return "", fmt.Errorf("bad host %q", host)
-	}
-	if _, err := strconv.ParseUint(port, 10, 16); err != nil {
-		return "", fmt.Errorf("bad port %q", port)
-	}
-	return host, nil
-}
-
-// loopback reports whether addr only accepts connections from this machine.
-func loopback(addr string) bool {
-	host, err := hostPort(addr)
-	if err != nil {
-		return false
-	}
-	if host == "localhost" {
-		return true
-	}
-	ip, err := netip.ParseAddr(host)
-	return err == nil && ip.IsLoopback()
 }
 
 func sortedKeys(m map[string]string) []string {

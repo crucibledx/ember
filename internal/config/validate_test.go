@@ -36,7 +36,7 @@ func TestValidate(t *testing.T) {
 		{
 			name:   "bad endpoint gives an example",
 			edit:   func(c *Config) { c.Export.Endpoint = "otlp.example.com" },
-			errors: []string{`export.endpoint: "otlp.example.com" is not a URL, e.g. https://otlp.example.com`},
+			errors: []string{`export.endpoint: "otlp.example.com" is not an http(s) URL with a host, e.g. https://otlp.example.com`},
 		},
 		{
 			name: "every bad key is reported at once",
@@ -52,7 +52,7 @@ func TestValidate(t *testing.T) {
 				`mode: "proxy" is not one of agent, gateway`, `export.protocol: "thrift" is not one of http/protobuf, grpc`,
 				`export.compression: "zstd" is not one of gzip, none`, `listen.http: "4318" is not host:port`,
 				"sessions.poll: must be greater than zero", "sessions.native_grace: must not be negative",
-				`export.logs.protocol: "udp"`, `export.metrics.endpoint: "ftp://x" is not a URL`,
+				`export.logs.protocol: "udp"`, `export.metrics.endpoint: "ftp://x" is not an http(s) URL`,
 				`privacy.human_identity: "maybe" is not one of hash, plain, off`,
 				"work_id.branch_patterns[0].match: not a regular expression", "work_id.branch_patterns[0].id: required",
 				"attribution.files[0].path: required", `attribution.files[0].format: "csv" is not one of ember, ledger`,
@@ -88,12 +88,29 @@ func TestValidate(t *testing.T) {
 		{
 			name:   "an expanded value is checked, and named by its reference",
 			edit:   func(c *Config) { c.Export.Endpoint = "${env:EMBER_EXPORT_AUTH}" },
-			errors: []string{`export.endpoint: "${env:EMBER_EXPORT_AUTH}" (expanded) is not a URL`},
+			errors: []string{`export.endpoint: "${env:EMBER_EXPORT_AUTH}" (expanded) is not an http(s) URL`},
 		},
 		{
 			name:   "a written URL is shown without its credentials",
 			edit:   func(c *Config) { c.Export.Endpoint = "ftp://user:s3cret@otlp.example.com/?token=s3cret" },
-			errors: []string{`export.endpoint: "ftp://otlp.example.com/" is not a URL`},
+			errors: []string{`export.endpoint: "ftp://otlp.example.com/" is not an http(s) URL`},
+		},
+		{
+			name: "a URL that does not parse, or parses as opaque, is not shown at all",
+			edit: func(c *Config) {
+				c.Export.Endpoint = "https://user:s3cret@otlp example.com/"
+				c.Export.Traces.Endpoint = "http://user:s3cret%zz@host/"
+				c.Export.Logs.Endpoint = "user:s3cret@otlp.example.com:4318"
+			},
+			errors: []string{
+				"export.endpoint: is not an http(s) URL with a host", "export.traces.endpoint: is not an http(s) URL with a host",
+				"export.logs.endpoint: is not an http(s) URL with a host",
+			},
+		},
+		{
+			name:   "an unset endpoint reference is one error",
+			edit:   func(c *Config) { c.Export.Endpoint = "${env:EMBER_MISSING}" },
+			errors: []string{"export.endpoint: ${env:EMBER_MISSING} is not set"},
 		},
 		{
 			name: "keys that decide what is rendered take no reference",
@@ -109,7 +126,10 @@ func TestValidate(t *testing.T) {
 			edit: func(c *Config) {
 				c.Export.Headers = map[string]string{"A": "${EMBER_EXPORT_AUTH}", "B": "${env:EMBER_EXPORT_AUTH:-x}"}
 			},
-			errors: []string{"export.headers.A: write ${env:EMBER_EXPORT_AUTH}; header values take only that form", "export.headers.B: inline values are rejected"},
+			errors: []string{
+				"export.headers.A: write ${env:EMBER_EXPORT_AUTH}; header values take only that form",
+				"export.headers.B: write ${env:EMBER_EXPORT_AUTH}; a header reference takes no default",
+			},
 		},
 		{
 			name: "listen addresses take a host and a port",
@@ -121,6 +141,9 @@ func TestValidate(t *testing.T) {
 		},
 		{name: "IPv6, host names and every interface are addresses", edit: func(c *Config) {
 			c.Listen.GRPC, c.Listen.HTTP, c.Listen.Status = "[::1]:4317", "localhost:4318", ":4319"
+		}},
+		{name: "host names may end in a dot and hold underscores", edit: func(c *Config) {
+			c.Listen.GRPC, c.Listen.HTTP, c.Listen.Status = "otlp_collector:4317", "host.example.com.:4318", "localhost.:4319"
 		}},
 		{name: "a signed port is not a port", edit: func(c *Config) { c.Listen.HTTP = "h:+80" }, errors: []string{`listen.http: "h:+80" is not host:port (bad port "+80")`}},
 		{
@@ -215,6 +238,21 @@ func gatewayCases() []struct {
 		},
 		{name: "token and TLS are enough", edit: func(c *Config) { open(c); c.Gateway.TLS = tls }, env: withToken},
 		{name: "insecure opts out", edit: func(c *Config) { open(c); c.Gateway.Insecure = true }},
+		{
+			name: "an unset listen reference is reported once, not also as reachable",
+			edit: func(c *Config) {
+				c.Mode = ModeGateway
+				c.Listen.GRPC, c.Listen.Status = "${env:EMBER_GRPC}", "${env:EMBER_STATUS}"
+			},
+			errors: []string{"listen.grpc: ${env:EMBER_GRPC} is not set", "listen.status: ${env:EMBER_STATUS} is not set"},
+		},
+		{
+			name: "a trailing-dot localhost gateway is loopback",
+			edit: func(c *Config) {
+				c.Mode = ModeGateway
+				c.Listen.GRPC, c.Listen.HTTP = "localhost.:4317", "localhost.:4318"
+			},
+		},
 		{
 			name:   "half a TLS pair is named",
 			edit:   func(c *Config) { c.Mode = ModeGateway; c.Gateway.TLS.CertFile = tls.CertFile },
