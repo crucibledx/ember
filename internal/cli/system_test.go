@@ -10,6 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/crucibledx/ember/internal/setup"
 )
 
 func TestCheckPort(t *testing.T) {
@@ -22,21 +25,33 @@ func TestCheckPort(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	status := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]string{"user": current.Username})
-	}))
-	defer status.Close()
-	ownStatus := strings.TrimPrefix(status.URL, "http://")
+	statusServer := func(reply map[string]any) string {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_ = json.NewEncoder(w).Encode(reply)
+		}))
+		t.Cleanup(server.Close)
+		return strings.TrimPrefix(server.URL, "http://")
+	}
+	ownStatus := statusServer(map[string]any{"user": current.Username, "uptime_s": 60})
 	addr := held.Addr().String()
+	appliedBefore := setup.PortOwner{StatusAddr: ownStatus, Since: time.Now().Add(-time.Hour)}
 
-	if err := checkPort(addr, ""); err == nil || !strings.Contains(err.Error(), "in use by another process") {
-		t.Errorf("held port without a status address: %v", err)
+	if err := checkPort(addr, setup.PortOwner{}); err == nil || !strings.Contains(err.Error(), "in use by another process") {
+		t.Errorf("held port without an owner: %v", err)
 	}
-	if err := checkPort(addr, ownStatus); err != nil {
-		t.Errorf("held port with this user's Ember answering: %v", err)
+	if err := checkPort(addr, appliedBefore); err != nil {
+		t.Errorf("held port, this user's Ember started after setup applied it: %v", err)
 	}
-	if err := checkPort("256.0.0.1:1", ownStatus); err == nil || !strings.Contains(err.Error(), "cannot listen") {
+	appliedLater := setup.PortOwner{StatusAddr: ownStatus, Since: time.Now().Add(-time.Second)}
+	if err := checkPort(addr, appliedLater); err == nil || !strings.Contains(err.Error(), "started before setup applied this address") {
+		t.Errorf("held port, this user's Ember started before setup applied it: %v", err)
+	}
+	if err := checkPort("256.0.0.1:1", appliedBefore); err == nil || !strings.Contains(err.Error(), "cannot listen") {
 		t.Errorf("an invalid address passed because this user's Ember answers: %v", err)
+	}
+	noUptime := setup.PortOwner{StatusAddr: statusServer(map[string]any{"user": current.Username}), Since: appliedBefore.Since}
+	if err := checkPort(addr, noUptime); err == nil || !strings.Contains(err.Error(), "in use by another process") {
+		t.Errorf("held port, a status reply without uptime_s: %v", err)
 	}
 }
 

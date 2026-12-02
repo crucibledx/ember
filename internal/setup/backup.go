@@ -127,18 +127,31 @@ func eachManifest(files Files, emberHome string, visit func(dir string, manifest
 	return nil
 }
 
-// lastListen returns the listen.http address the latest setup not undone pointed harnesses at, or "" when no backup
-// records one. Values setup wrote for that address are Ember's own, even after config.yaml's listen.http was edited.
-func lastListen(files Files, emberHome string) (string, error) {
-	listen := ""
+// applied is what earlier setups not undone recorded about listen.http. Values setup wrote for any of listens are
+// Ember's own, even after config.yaml's listen.http was edited or a later setup skipped that harness or file.
+type applied struct {
+	// listens are the addresses earlier setups pointed harnesses at, newest first, each once.
+	listens []string
+	// since is when the newest address was first applied: the oldest manifest of the latest run of manifests that
+	// recorded it. An Ember started before then cannot be listening there.
+	since time.Time
+}
+
+func readApplied(files Files, emberHome string) (applied, error) {
+	var a applied
 	err := eachManifest(files, emberHome, func(_ string, manifest Manifest) bool {
-		listen = manifest.ListenHTTP
-		return !manifest.Undone
+		if manifest.Undone || manifest.ListenHTTP == "" {
+			return false
+		}
+		if !slices.Contains(a.listens, manifest.ListenHTTP) {
+			a.listens = append(a.listens, manifest.ListenHTTP)
+		}
+		if len(a.listens) == 1 {
+			a.since = manifest.CreatedAt
+		}
+		return false
 	})
-	if err != nil {
-		return "", err
-	}
-	return listen, nil
+	return a, err
 }
 
 // Undo restores the files of the latest setup not yet undone. A file edited since that setup is refused unless force

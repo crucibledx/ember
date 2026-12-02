@@ -63,9 +63,9 @@ func (b *builder) fishProfiles() ([]string, error) {
 	return paths, nil
 }
 
-// profileValue finds the first shell profile that exports key and the value it sets: POSIX profiles' KEY=value, fish's
+// profileValues finds each shell profile that exports key and the value it sets: POSIX profiles' KEY=value, fish's
 // set -x KEY value and PowerShell's $env:KEY = value.
-func (b *builder) profileValue(key string) (string, string, error) {
+func (b *builder) profileValues(key string) ([]found, error) {
 	type profile struct {
 		path  string
 		value func([]byte, string) (string, bool)
@@ -76,7 +76,7 @@ func (b *builder) profileValue(key string) (string, string, error) {
 	}
 	fish, err := b.fishProfiles()
 	if err != nil {
-		return "", "", err
+		return nil, err
 	}
 	for _, path := range fish {
 		profiles = append(profiles, profile{path, fishValue})
@@ -84,16 +84,17 @@ func (b *builder) profileValue(key string) (string, string, error) {
 	for _, path := range psProfiles(b.req.Env) {
 		profiles = append(profiles, profile{path, psValue})
 	}
+	var values []found
 	for _, p := range profiles {
 		data, err := b.content(p.path)
 		if err != nil {
-			return "", "", err
+			return nil, err
 		}
-		if value, ok := p.value(data, key); ok {
-			return value, p.path, nil
+		if value, ok := p.value(data, key); ok && value != "" {
+			values = append(values, found{value, p.path})
 		}
 	}
-	return "", "", nil
+	return values, nil
 }
 
 // fishValue returns the last value fish's set exports for key, as in set -gx KEY value.

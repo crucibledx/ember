@@ -67,7 +67,7 @@ func (b *builder) adopt(change harness.Change, endpoint, where string, cfg *conf
 func (b *builder) adoption(change harness.Change, endpoint, where string) (adoption, error) {
 	next := adoption{endpoint: endpoint, protocol: config.ProtocolHTTP, where: where}
 	if change.ProtocolKey != "" {
-		value, _, err := b.current(change, change.ProtocolKey)
+		value, err := b.companion(change, change.ProtocolKey, where)
 		if err != nil {
 			return adoption{}, err
 		}
@@ -78,7 +78,7 @@ func (b *builder) adoption(change harness.Change, endpoint, where string) (adopt
 	if change.HeadersKey == "" {
 		return next, nil
 	}
-	raw, _, err := b.current(change, change.HeadersKey)
+	raw, err := b.companion(change, change.HeadersKey, where)
 	if err != nil {
 		return adoption{}, err
 	}

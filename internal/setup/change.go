@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/url"
 	"path/filepath"
+	"strings"
 
 	"github.com/crucibledx/ember/internal/config"
 	"github.com/crucibledx/ember/internal/harness"
@@ -62,7 +63,7 @@ func hasDestination(e config.Export) bool {
 
 func (b *builder) apply(change harness.Change, cfg *config.Config, earlier []harness.Change) error {
 	if change.Exclusive {
-		current, where, err := b.current(change, change.Key)
+		existing, err := b.existing(change, change.Key)
 		if err != nil {
 			return err
 		}
@@ -70,20 +71,32 @@ func (b *builder) apply(change harness.Change, cfg *config.Config, earlier []har
 		if err != nil {
 			return err
 		}
-		if current != "" && current != change.Value && !ours && !wroteEarlier(earlier, change, current) {
+		conflicted := false
+		for _, e := range existing {
+			if e.value == change.Value || ours || wroteEarlier(earlier, change, e.value) {
+				continue
+			}
 			switch {
 			case b.req.AdoptExisting:
-				if err := b.adopt(change, current, where, cfg); err != nil {
+				if err := b.adopt(change, e.value, e.where, cfg); err != nil {
 					return fmt.Errorf("%s: %w", change.Key, err)
 				}
-			case exportsTo(*cfg, current):
+			case exportsTo(*cfg, e.value):
 			case !b.req.Force:
-				b.conflicts = append(b.conflicts, Conflict{File: where, Key: change.Key, Current: current, Wanted: change.Value, Fix: exclusiveFix})
-				return nil
+				b.conflicts = append(b.conflicts, Conflict{File: e.where, Key: change.Key, Current: e.value, Wanted: change.Value, Fix: exclusiveFix})
+				conflicted = true
 			}
+		}
+		if conflicted {
+			return nil
 		}
 	}
 	return b.write(change)
+}
+
+// found is a key's existing value and where it was found.
+type found struct {
+	value, where string
 }
 
 // wroteEarlier reports whether value is what setup wrote for this change under the previous config, so a changed
@@ -121,33 +134,57 @@ func exportsTo(cfg config.Config, endpoint string) bool {
 	return endpoint == e.Endpoint || endpoint == e.Traces.Endpoint || endpoint == e.Metrics.Endpoint || endpoint == e.Logs.Endpoint
 }
 
-// current finds a key's existing value for a change's target and where it was found.
-func (b *builder) current(change harness.Change, key string) (string, string, error) {
+// companion reads a key that goes with a value found at where, such as an endpoint's protocol and headers: from the
+// same file or profile, or from the environment when the value came from there.
+func (b *builder) companion(change harness.Change, key, where string) (string, error) {
+	values, err := b.existing(change, key)
+	if err != nil {
+		return "", err
+	}
+	const environment = "environment variable "
+	for _, v := range values {
+		if v.where == where || strings.HasPrefix(v.where, environment) && strings.HasPrefix(where, environment) {
+			return v.value, nil
+		}
+	}
+	return "", nil
+}
+
+// existing finds every non-empty value a key has for a change's target. A shell variable is checked in the caller's
+// environment and in each shell profile, since a harness may start from any of those shells.
+func (b *builder) existing(change harness.Change, key string) ([]found, error) {
+	var value string
 	switch change.Target {
 	case harness.EnvShell:
-		if value := b.req.Env.Getenv(key); value != "" {
-			return value, "environment variable " + key, nil
+		profiles, err := b.profileValues(key)
+		if err != nil {
+			return nil, err
 		}
-		return b.profileValue(key)
+		if value := b.req.Env.Getenv(key); value != "" {
+			return append([]found{{value, "environment variable " + key}}, profiles...), nil
+		}
+		return profiles, nil
 	case harness.EnvFile:
 		data, err := b.content(change.Path)
 		if err != nil {
-			return "", "", err
+			return nil, err
 		}
-		value, _ := envValue(data, key)
-		return value, change.Path, nil
+		value, _ = envValue(data, key)
 	case harness.JSONKey:
 		data, err := b.content(change.Path)
 		if err != nil {
-			return "", "", err
+			return nil, err
 		}
-		value, err := jsonValue(data, key)
-		if err != nil {
-			return "", "", fmt.Errorf("%s: %w", change.Path, err)
+		if value, err = jsonValue(data, key); err != nil {
+			return nil, fmt.Errorf("%s: %w", change.Path, err)
 		}
-		return value, change.Path, nil
+	default:
+		return nil, fmt.Errorf("unknown change target %q", change.Target)
 	}
-	return "", "", fmt.Errorf("unknown change target %q", change.Target)
+	if value == "" {
+		return nil, nil
+	}
+	return []found{{value, change.Path}}, nil
 }
 
 func (b *builder) write(change harness.Change) error {
