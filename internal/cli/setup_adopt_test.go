@@ -75,6 +75,12 @@ func TestSetupConflictsWhenOnlySomeSignalsReachTheEndpoint(t *testing.T) {
 	if after := snapshot(t, home); !maps.Equal(after, before) {
 		t.Errorf("a conflict changed the home directory")
 	}
+	if r := ts.run("--adopt-existing"); r.code != 0 {
+		t.Fatalf("--adopt-existing: exit %d\n%s", r.code, r.stderr)
+	}
+	if e := decodeConfig(t, filepath.Join(home, ".ember", "config.yaml")).Export; e.Endpoint != "https://a.example.com" || e.Traces.Endpoint != "" {
+		t.Errorf("export = %+v, want every signal sent to a", e)
+	}
 }
 
 func TestSetupAdoptReconcilesTheCurrentDestination(t *testing.T) {
