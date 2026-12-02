@@ -4,9 +4,11 @@ package commands_test
 
 import (
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -64,6 +66,15 @@ func TestUpStatusDown(t *testing.T) {
 	if res := ember.RunEnv(t, home, env, "setup", "--endpoint", "http://127.0.0.1:9"); res.ExitCode != 0 {
 		t.Fatalf("setup: exit %d\n%s", res.ExitCode, res.Stderr)
 	}
+	// A relative ca_file resolves from the directory up runs in, as it does for ember run; the exporter reads it at start.
+	ca := httptest.NewTLSServer(http.NotFoundHandler())
+	ca.Close()
+	if err := os.MkdirAll(filepath.Join(home, "certs"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(home, "certs", "ca.pem"), string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.Certificate().Raw})))
+	writeTestFile(t, filepath.Join(home, ".ember", "config.yaml"), "listen: {grpc: 127.0.0.1:0, http: "+httpAddr+", status: "+statusAddr+
+		"}\nexport: {endpoint: http://127.0.0.1:9, tls: {ca_file: certs/ca.pem}}\n")
 	pidFile := filepath.Join(home, ".ember", "run", "ember.pid")
 	t.Cleanup(func() {
 		// Only if down failed: the pid file in this test's home names the Ember this test started.

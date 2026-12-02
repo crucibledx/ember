@@ -58,8 +58,9 @@ func runUp(ctx context.Context, out, errOut io.Writer, sys System, rescan time.D
 			"start your backend yourself, or rerun ember setup with --endpoint URL")
 	}
 	paths := daemon.PathsIn(emberHome)
-	// The child runs in emberHome, so a relative EMBER_HOME would resolve somewhere else there.
-	start := daemon.Start{Path: exe, Args: args, Dir: emberHome, Env: []string{"EMBER_HOME=" + emberHome}, StatusAddr: statusAddr, Wait: sys.DaemonTimeout}
+	// The child keeps this working directory, so relative paths in config.yaml, such as export.tls.ca_file, resolve as
+	// they do for ember run.
+	start := daemon.Start{Path: exe, Args: args, Env: []string{"EMBER_HOME=" + emberHome}, StatusAddr: statusAddr, Wait: sys.DaemonTimeout}
 	started, err := daemon.Up(ctx, paths, start)
 	if err != nil {
 		return err
