@@ -41,7 +41,7 @@ func (c *core) emitMetrics(ctx context.Context, forest *tree.Forest, keys map[st
 		return settledAt(c.runCache(id).metrics, keys[id]) &&
 			!emit.MetricDue(state.Run, now, c.config.Idle, c.lookback(), c.startup, state.FinalMetrics)
 	}
-	out := c.metricState.Metrics(pending(forest, settled), emit.Config{}, now)
+	out := c.metricState.Metrics(pending(forest, settled), c.emitConfig(), now)
 	signatures, err := c.checkFinalMetrics(ctx, out, now)
 	if err != nil {
 		return err

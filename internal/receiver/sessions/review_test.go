@@ -401,7 +401,7 @@ func TestTelemetryLoggerUsed(t *testing.T) {
 	home := t.TempDir()
 	cfg := createDefaultConfig().(*Config)
 	cfg.Home = home
-	r := newSessionReceiver(cfg, zap.New(observed))
+	r := newSessionReceiver(cfg, zap.New(observed), "")
 	r.core.adapters = []harness.Adapter{&errorAdapter{}}
 	r.core.registry = registry.New()
 	r.core.userHome = home

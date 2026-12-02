@@ -73,7 +73,7 @@ func segmentEmitted(state *runState, number int) bool {
 }
 func (c *core) emitTraces(ctx context.Context, forest *tree.Forest, keys map[string]nodeKey, now time.Time) error {
 	settled := func(id string) bool { return settledAt(c.runCache(id).traces, keys[id]) }
-	out := emit.Traces(pending(forest, settled), emit.Config{})
+	out := emit.Traces(pending(forest, settled), c.emitConfig())
 	var reserved []reservation
 	for _, resource := range out.ResourceSpans().All() {
 		if err := ctx.Err(); err != nil {

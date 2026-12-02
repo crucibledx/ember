@@ -82,7 +82,7 @@ func newSyntheticReceiver(t *testing.T, runs, turns int, traces consumer.Traces)
 	cfg := createDefaultConfig().(*Config)
 	cfg.Home = t.TempDir()
 	cfg.Poll = time.Hour
-	r := newSessionReceiver(cfg, zap.NewNop())
+	r := newSessionReceiver(cfg, zap.NewNop(), "")
 	r.core.now = func() time.Time { return syntheticStart.Add(24 * time.Hour) }
 	r.core.adapters = []harness.Adapter{writeSyntheticRuns(t, home, runs, turns)}
 	r.traces, r.logs, r.metrics = traces, consumertest.NewNop(), consumertest.NewNop()

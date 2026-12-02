@@ -38,6 +38,7 @@ func newRecordedCore(t *testing.T) *recordedCore {
 		logs: &consumertest.LogsSink{}, metrics: &consumertest.MetricsSink{}}
 	c.traces, c.logs, c.metrics = r.traces, r.logs, r.metrics
 	c.now = func() time.Time { return r.now }
+	c.resource = newResource("test", "test-host")
 	for _, id := range []string{"run-0000", "run-0001"} {
 		run := adapter.runs[id]
 		run.Status, run.EndedAt = harness.StatusRunning, time.Time{}

@@ -95,7 +95,7 @@ func logCheckpoint(identity string, occurrence int) string {
 }
 func (c *core) emitLogs(ctx context.Context, forest *tree.Forest, keys map[string]nodeKey, now time.Time) error {
 	settled := func(id string) bool { return settledAt(c.runCache(id).logs, keys[id]) }
-	out := emit.Logs(pending(forest, settled), emit.Config{})
+	out := emit.Logs(pending(forest, settled), c.emitConfig())
 	if err := ctx.Err(); err != nil {
 		return err
 	}
