@@ -63,8 +63,9 @@ func newRunCommand(collector otelcol.CollectorSettings, sys System) *cobra.Comma
 			return errors.New("--mode and --rescan apply only to the config rendered from config.yaml, not to --collector-config or --config")
 		case f.mode != "" && f.mode != config.ModeAgent && f.mode != config.ModeGateway:
 			return fmt.Errorf("--mode: %q is not one of agent, gateway", f.mode)
-		case f.rescan < 0:
-			return errors.New("--rescan: must not be negative, e.g. 24h")
+		}
+		if err := checkRescan(f.rescan); err != nil {
+			return err
 		}
 		if f.collectorConfig != "" {
 			if err := c.Flags().Set("config", "file:"+f.collectorConfig); err != nil {
@@ -77,6 +78,13 @@ func newRunCommand(collector otelcol.CollectorSettings, sys System) *cobra.Comma
 		return loadExportEnv(sys)
 	}
 	return cmd
+}
+
+func checkRescan(d time.Duration) error {
+	if d < 0 {
+		return errors.New("--rescan: must not be negative, e.g. 24h")
+	}
+	return nil
 }
 
 // loadExportEnv adds EMBER_HOME/export.env's variables that the environment does not set, so the collector expands
@@ -129,25 +137,38 @@ func renderCollectorConfig(sys System, f runFlags) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	cfg, err := loadConfig(sys, f.mode)
+	if err != nil {
+		return nil, err
+	}
+	return config.Render(cfg, config.RenderOptions{EmberHome: emberHome, Rescan: f.rescan, Lookup: sys.LookupEnv}), nil
+}
+
+// loadConfig reads and validates EMBER_HOME/config.yaml; a non-empty mode overrides its mode.
+func loadConfig(sys System, mode string) (config.Config, error) {
+	_, emberHome, err := sys.homes()
+	if err != nil {
+		return config.Config{}, err
+	}
 	path := filepath.Join(emberHome, "config.yaml")
 	data, err := sys.Files.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("%s does not exist; run ember setup, or pass --collector-config FILE", path)
+		return config.Config{}, fmt.Errorf("%s does not exist; run ember setup, or pass --collector-config FILE", path)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", path, err)
+		return config.Config{}, fmt.Errorf("read %s: %w", path, err)
 	}
 	cfg, err := config.Decode(bytes.NewReader(data))
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+		return config.Config{}, fmt.Errorf("%s: %w", path, err)
 	}
-	if f.mode != "" {
-		cfg.Mode = f.mode
+	if mode != "" {
+		cfg.Mode = mode
 	}
 	if err := config.Validate(cfg, sys.LookupEnv); err != nil {
-		return nil, fmt.Errorf("%s is not valid:\n%w", path, err)
+		return config.Config{}, fmt.Errorf("%s is not valid:\n%w", path, err)
 	}
-	return config.Render(cfg, config.RenderOptions{EmberHome: emberHome, Rescan: f.rescan, Lookup: sys.LookupEnv}), nil
+	return cfg, nil
 }
 
 // internalMetricsOff turns the collector's own metrics off when the config does not set service.telemetry.metrics

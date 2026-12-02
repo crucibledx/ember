@@ -3,21 +3,19 @@ package cli
 import (
 	"context"
 	"crypto/rand"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"net"
-	"net/http"
 	"os"
 	"os/exec"
-	"os/user"
 	"path/filepath"
 	"runtime"
 	"syscall"
 	"time"
 
+	"github.com/crucibledx/ember/internal/daemon"
 	"github.com/crucibledx/ember/internal/harness"
 	"github.com/crucibledx/ember/internal/setup"
 )
@@ -41,6 +39,10 @@ type System struct {
 	// describes.
 	CheckPort func(addr string, owner setup.PortOwner) error
 	Files     setup.Files
+	// Executable is the ember binary that up starts as `ember run`.
+	Executable func() (string, error)
+	// DaemonTimeout is how long up waits for the status endpoint and down for the exit; zero means 10 s.
+	DaemonTimeout time.Duration
 }
 
 // NewSystem returns the real operating system.
@@ -49,7 +51,7 @@ func NewSystem() System {
 		OS: runtime.GOOS, UserHomeDir: os.UserHomeDir, Getenv: os.Getenv, LookupEnv: os.LookupEnv, Setenv: os.Setenv,
 		LookPath: exec.LookPath,
 		Command:  runCommand, Now: time.Now, Rand: rand.Reader, Adapters: harness.Adapters,
-		CheckPort: checkPort, Files: osFiles{},
+		CheckPort: checkPort, Files: osFiles{}, Executable: os.Executable,
 	}
 }
 
@@ -112,29 +114,11 @@ func checkPort(addr string, owner setup.PortOwner) error {
 // ownEmberStart reports whether the Ember answering at statusAddr runs as the current user and, if so, when it
 // started. Uptime is in whole seconds, so the start may be up to a second late, never early.
 func ownEmberStart(statusAddr string) (time.Time, bool) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+statusAddr+"/status", nil)
-	if err != nil {
+	st, err := daemon.FetchStatus(context.Background(), statusAddr)
+	if err != nil || !st.Mine() || st.Uptime == nil {
 		return time.Time{}, false
 	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return time.Time{}, false
-	}
-	defer func() { _ = resp.Body.Close() }()
-	var status struct {
-		User   string `json:"user"`
-		Uptime *int64 `json:"uptime_s"`
-	}
-	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&status) != nil {
-		return time.Time{}, false
-	}
-	current, err := user.Current()
-	if err != nil || status.User == "" || status.User != current.Username || status.Uptime == nil {
-		return time.Time{}, false
-	}
-	return time.Now().Add(-time.Duration(*status.Uptime) * time.Second), true
+	return time.Now().Add(-time.Duration(*st.Uptime) * time.Second), true
 }
 
 // osFiles is setup.Files on the real filesystem. Writes go through a temp file and a rename, so a harness never reads
