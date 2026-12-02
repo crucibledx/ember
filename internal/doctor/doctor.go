@@ -58,12 +58,16 @@ type Dropped struct {
 type Network interface {
 	// Status asks the Ember status endpoint at addr (host:port).
 	Status(ctx context.Context, addr string) (Agent, error)
-	// CheckPort returns nil when Ember could listen on addr.
-	CheckPort(addr string) error
+	// CheckPort returns nil when Ember could listen on addr or, for a non-zero owner, when the Ember owner describes
+	// holds it. An error for an address another process listens on matches setup.ErrPortInUse.
+	CheckPort(addr string, owner setup.PortOwner) error
 	// Reach connects to the host and port of an http or https URL and, for https, completes a TLS handshake that
 	// trusts only the certificates in caFile when it is set.
 	Reach(ctx context.Context, endpoint, caFile string) error
 }
+
+// ErrNotEmber is the Status error for an answer that does not come from Ember.
+var ErrNotEmber = errors.New("the answer names no user")
 
 // Request is one doctor run.
 type Request struct {
@@ -72,20 +76,28 @@ type Request struct {
 	Adapters  []harness.Adapter
 	// LookupEnv reads the process environment. Variables it lacks come from EMBER_HOME/export.env, as for ember run.
 	LookupEnv config.Lookup
+	Now       time.Time
 }
 
 type doctor struct {
-	req     Request
-	files   setup.Files
-	network Network
-	lookup  config.Lookup
+	req       Request
+	files     setup.Files
+	network   Network
+	lookup    config.Lookup
+	setups    setup.Setups
+	setupsErr error
 }
 
 // Run runs every check, in the order `ember doctor` prints them.
 func Run(ctx context.Context, req Request, files setup.Files, network Network) []Check {
 	d := &doctor{req: req, files: files, network: network}
-	d.lookup = d.exportEnvLookup()
+	var envErr error
+	d.lookup, envErr = d.exportEnvLookup()
+	d.setups, d.setupsErr = setup.ReadSetups(files, req.EmberHome)
 	cfg, check := d.config()
+	if envErr != nil {
+		check = Check{ID: "config", Status: Fail, Message: envErr.Error(), Fix: "make it readable by this user"}
+	}
 	checks := []Check{check}
 	if check.Status == Fail {
 		return append(checks, d.harnesses(nil, nil)...)
@@ -93,20 +105,24 @@ func Run(ctx context.Context, req Request, files setup.Files, network Network) [
 	statusAddr, _ := config.StatusAddr(cfg, d.lookup) // Validate passed, so it expands
 	agent, err := network.Status(ctx, statusAddr)
 	checks = append(checks, agentCheck(statusAddr, agent, err))
-	var running *Agent
+	// running is whichever Ember answers; only mine, this user's, speaks for the config doctor reads.
+	var running, mine *Agent
 	if err == nil {
 		running = &agent
+		if agent.Mine {
+			mine = &agent
+		}
 	}
-	checks = append(checks, d.listen(cfg, running)...)
-	checks = append(checks, d.harnesses(&cfg, running)...)
+	checks = append(checks, d.listen(cfg, statusAddr, running)...)
+	checks = append(checks, d.harnesses(&cfg, mine)...)
 	checks = append(checks, d.export(ctx, cfg), contentCheck(cfg), d.attribution(cfg))
 	checks = append(checks, d.stack(ctx, cfg)...)
-	checks = append(checks, d.hashKey(cfg, running))
+	checks = append(checks, d.hashKey(cfg, mine))
 	if cfg.Mode == config.ModeGateway {
-		checks = append(checks, gateway(cfg, running)...)
+		checks = append(checks, gateway(cfg, mine)...)
 	}
-	if running != nil {
-		checks = append(checks, droppedCheck(*running))
+	if mine != nil {
+		checks = append(checks, droppedCheck(*mine))
 	}
 	return checks
 }
@@ -122,8 +138,17 @@ func Failed(checks []Check) int {
 	return n
 }
 
-func (d *doctor) exportEnvLookup() config.Lookup {
-	data, _ := d.files.ReadFile(filepath.Join(d.req.EmberHome, "export.env")) // missing or unreadable: no variables
+// exportEnvLookup reads variables as ember run does: from the environment, then EMBER_HOME/export.env. A missing file
+// has no variables; an unreadable one is an error, since ember run fails on it.
+func (d *doctor) exportEnvLookup() (config.Lookup, error) {
+	path := filepath.Join(d.req.EmberHome, "export.env")
+	data, err := d.files.ReadFile(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		err = nil
+	case err != nil:
+		err = fmt.Errorf("cannot read %s: %w", path, err)
+	}
 	vars := setup.ParseEnv(data)
 	return func(name string) (string, bool) {
 		if value, ok := d.req.LookupEnv(name); ok {
@@ -131,7 +156,7 @@ func (d *doctor) exportEnvLookup() config.Lookup {
 		}
 		value, ok := vars[name]
 		return value, ok
-	}
+	}, err
 }
 
 // oneLine joins the trimmed non-empty lines of s with sep, since doctor prints one line per check.

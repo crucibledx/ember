@@ -1,16 +1,21 @@
 package doctor
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/crucibledx/ember/internal/config"
 	"github.com/crucibledx/ember/internal/privacy"
+	"github.com/crucibledx/ember/internal/setup"
 )
 
 func agentCheck(addr string, agent Agent, err error) Check {
 	url := "http://" + addr + "/status"
 	switch {
+	case errors.Is(err, ErrNotEmber):
+		return Check{ID: "agent", Status: Fail, Message: fmt.Sprintf("something answers on %s, but it is not Ember (%v)", url, err),
+			Fix: "stop the program answering there, or set another listen.status in config.yaml"}
 	case err != nil:
 		return Check{ID: "agent", Status: Fail, Message: fmt.Sprintf("nothing answers on %s (%v)", url, err), Fix: "start Ember: ember up"}
 	case !agent.Mine:
@@ -21,49 +26,58 @@ func agentCheck(addr string, agent Agent, err error) Check {
 	return Check{ID: "agent", Status: OK, Message: fmt.Sprintf("Ember %s answers on %s (pid %d, mode %s)", agent.Version, url, agent.PID, agent.Mode)}
 }
 
-// listen checks that each listen address is free or held by this user's Ember, which is taken to be the Ember
-// answering on listen.status.
-func (d *doctor) listen(cfg config.Config, running *Agent) []Check {
+// listen checks that each listen address is free or held by this user's Ember.
+func (d *doctor) listen(cfg config.Config, statusAddr string, running *Agent) []Check {
 	var checks []Check
 	for _, l := range []struct{ key, raw string }{
 		{"grpc", cfg.Listen.GRPC}, {"http", cfg.Listen.HTTP}, {"status", cfg.Listen.Status},
 	} {
-		id := "listen." + l.key
 		addr, _ := config.Expand(l.raw, d.lookup) // Validate passed, so it expands
-		err := d.network.CheckPort(addr)
-		switch {
-		case err == nil:
-			checks = append(checks, Check{ID: id, Status: OK, Message: addr + " is free"})
-		case running != nil && running.Mine:
-			checks = append(checks, Check{ID: id, Status: OK, Message: fmt.Sprintf("%s is held by your Ember (pid %d)", addr, running.PID)})
-		case running != nil:
-			checks = append(checks, Check{ID: id, Status: Fail,
-				Message: fmt.Sprintf("%s is held by the Ember of user %q (pid %d)", addr, running.User, running.PID),
-				Fix:     fmt.Sprintf("ask that user to stop it, or set listen.%s in config.yaml to a free address", l.key)})
-		default:
-			checks = append(checks, Check{ID: id, Status: Fail, Message: err.Error(),
-				Fix: fmt.Sprintf("stop the process holding it, or set listen.%s in config.yaml to a free address", l.key)})
-		}
+		checks = append(checks, d.listenCheck(l.key, addr, statusAddr, running))
 	}
 	return checks
 }
 
+// listenCheck blames an Ember only for an address in use, and calls it yours only as setup does: your Ember answers
+// on listen.status and started after setup last applied the config.
+func (d *doctor) listenCheck(key, addr, statusAddr string, running *Agent) Check {
+	id := "listen." + key
+	elsewhere := fmt.Sprintf("set listen.%s in config.yaml to a free address", key)
+	err := d.network.CheckPort(addr, setup.PortOwner{})
+	switch {
+	case err == nil:
+		return Check{ID: id, Status: OK, Message: addr + " is free"}
+	case !errors.Is(err, setup.ErrPortInUse):
+		return Check{ID: id, Status: Fail, Message: err.Error(), Fix: elsewhere}
+	case running == nil:
+		return Check{ID: id, Status: Fail, Message: err.Error(), Fix: "stop the process holding it, or " + elsewhere}
+	case !running.Mine:
+		return Check{ID: id, Status: Fail, Message: fmt.Sprintf("%s is held by the Ember of user %q (pid %d)", addr, running.User, running.PID),
+			Fix: "ask that user to stop it, or " + elsewhere}
+	}
+	if err := d.network.CheckPort(addr, setup.PortOwner{StatusAddr: statusAddr, Since: d.setups.Latest}); err != nil {
+		return Check{ID: id, Status: Fail, Message: err.Error(), Fix: "stop the process holding it, or " + elsewhere}
+	}
+	return Check{ID: id, Status: OK, Message: fmt.Sprintf("%s is held by your Ember (pid %d)", addr, running.PID)}
+}
+
 // hashKey shows the id of the key human ids are hashed with, never the key.
-func (d *doctor) hashKey(cfg config.Config, running *Agent) Check {
+func (d *doctor) hashKey(cfg config.Config, mine *Agent) Check {
 	key, _ := d.lookup(config.HashKeyVar)
 	if key = strings.TrimSpace(key); key == "" {
 		return Check{ID: "hash_key", Status: OK, Message: fmt.Sprintf("no hash key (privacy.human_identity: %s)", cfg.Privacy.HumanIdentity)}
 	}
 	id := privacy.KeyID(key)
-	if running != nil && running.Mine && running.HashKeyID != "" && running.HashKeyID != id {
+	if mine != nil && mine.HashKeyID != "" && mine.HashKeyID != id {
 		return Check{ID: "hash_key", Status: Warn,
-			Message: fmt.Sprintf("hash key id %s, but the running Ember hashes with key id %s", id, running.HashKeyID),
+			Message: fmt.Sprintf("hash key id %s, but the running Ember hashes with key id %s", id, mine.HashKeyID),
 			Fix:     "restart Ember so it reads the current key: ember down, then ember up"}
 	}
 	return Check{ID: "hash_key", Status: OK, Message: "hash key id " + id}
 }
 
-func gateway(cfg config.Config, running *Agent) []Check {
+// gateway checks gateway mode; the mismatch count comes from this user's Ember, mine, when it answers.
+func gateway(cfg config.Config, mine *Agent) []Check {
 	insecure := Check{ID: "gateway.insecure", Status: OK, Message: "gateway.insecure is false"}
 	if cfg.Gateway.Insecure {
 		insecure = Check{ID: "gateway.insecure", Status: Warn,
@@ -72,15 +86,15 @@ func gateway(cfg config.Config, running *Agent) []Check {
 	}
 	checks := []Check{insecure}
 	switch {
-	case running == nil:
-	case running.HashKeyMismatch > 0:
+	case mine == nil:
+	case mine.HashKeyMismatch > 0:
 		checks = append(checks, Check{ID: "gateway.hash_key", Status: Fail,
 			Message: fmt.Sprintf("%d batches arrived with a hash key id other than this gateway's %s, so one human gets "+
-				"different ids", running.HashKeyMismatch, running.HashKeyID),
+				"different ids", mine.HashKeyMismatch, mine.HashKeyID),
 			Fix: "copy EMBER_HASH_KEY from this gateway's EMBER_HOME/export.env to every agent's export.env, then restart those agents"})
 	default:
 		checks = append(checks, Check{ID: "gateway.hash_key", Status: OK,
-			Message: fmt.Sprintf("every batch carried this gateway's hash key id %s", running.HashKeyID)})
+			Message: fmt.Sprintf("every batch carried this gateway's hash key id %s", mine.HashKeyID)})
 	}
 	return checks
 }

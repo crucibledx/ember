@@ -5,7 +5,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -38,7 +37,7 @@ func runDoctor(ctx context.Context, out io.Writer, sys System, asJSON bool) erro
 	if err != nil {
 		return err
 	}
-	req := doctor.Request{EmberHome: emberHome, Env: sys.harnessEnv(home), Adapters: sys.Adapters(), LookupEnv: sys.LookupEnv}
+	req := doctor.Request{EmberHome: emberHome, Env: sys.harnessEnv(home), Adapters: sys.Adapters(), LookupEnv: sys.LookupEnv, Now: sys.Now()}
 	checks := doctor.Run(ctx, req, sys.Files, doctorNetwork{sys: sys})
 	if asJSON {
 		err = json.NewEncoder(out).Encode(struct {
@@ -75,7 +74,7 @@ func (n doctorNetwork) Status(ctx context.Context, addr string) (doctor.Agent, e
 		return doctor.Agent{}, err
 	}
 	if st.User == "" {
-		return doctor.Agent{}, errors.New("the answer names no user, so it is not Ember")
+		return doctor.Agent{}, doctor.ErrNotEmber
 	}
 	agent := doctor.Agent{
 		Version: st.Version, Mode: st.Mode, User: st.User, PID: st.PID, Mine: st.Mine(),
@@ -92,8 +91,8 @@ func (n doctorNetwork) Status(ctx context.Context, addr string) (doctor.Agent, e
 	return agent, nil
 }
 
-func (n doctorNetwork) CheckPort(addr string) error {
-	return n.sys.CheckPort(addr, setup.PortOwner{})
+func (n doctorNetwork) CheckPort(addr string, owner setup.PortOwner) error {
+	return n.sys.CheckPort(addr, owner)
 }
 
 func (n doctorNetwork) Reach(ctx context.Context, endpoint, caFile string) error {

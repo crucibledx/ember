@@ -31,7 +31,7 @@ func TestDoctorJSONWithEmberAnswering(t *testing.T) {
 	// This user's Ember, as the status endpoint reports it.
 	status := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"version": "test", "mode": "agent", "pid": 1, "user": me.Username,
-			"harnesses": []any{}, "dropped": []any{}})
+			"uptime_s": 5, "harnesses": []any{}, "dropped": []any{}})
 	}))
 	t.Cleanup(status.Close)
 	export := httptest.NewServer(http.NotFoundHandler())

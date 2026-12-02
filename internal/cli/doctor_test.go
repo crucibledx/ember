@@ -18,8 +18,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/crucibledx/ember/internal/doctor"
+	"github.com/crucibledx/ember/internal/setup"
 )
 
 // doctorEnv is a temp home where setup was applied (at setupNow) for the fake adapter, with free listen addresses, an
@@ -29,8 +31,10 @@ type doctorEnv struct {
 	home, emberHome               string
 	grpc, http, statusAddr, endpt string
 	caFile                        string
-	mu                            sync.Mutex
-	status                        map[string]any
+	// now is the clock doctor runs at; setup ran at setupNow.
+	now    time.Time
+	mu     sync.Mutex
+	status map[string]any
 }
 
 func newDoctorEnv(t *testing.T) *doctorEnv {
@@ -58,6 +62,7 @@ func newDoctorEnv(t *testing.T) *doctorEnv {
 		"harnesses": []any{map[string]any{"name": "fake", "native_last_seen": "2026-12-01T13:00:00Z"}},
 	})
 	de.grpc, de.http, de.statusAddr, de.endpt = freeAddr(t), freeAddr(t), strings.TrimPrefix(status.URL, "http://"), export.URL
+	de.now = setupNow.Add(time.Hour)
 	de.config(t, "")
 	de.session(t, 100, 1)
 	if res := de.run("--endpoint", de.endpt); res.code != 0 {
@@ -95,7 +100,9 @@ func (de *doctorEnv) session(t *testing.T, records, skipped int) {
 }
 
 func (de *doctorEnv) doctor(args ...string) result {
-	return runEmber(de.System, append([]string{"doctor"}, args...)...)
+	sys := de.System
+	sys.Now = func() time.Time { return de.now }
+	return runEmber(sys, append([]string{"doctor"}, args...)...)
 }
 
 // wantLine checks that out has the line of check id with status and every part.
@@ -171,6 +178,11 @@ func TestDoctor(t *testing.T) {
 		wantCode(t, res, 1)
 		wantLine(t, res.stdout, doctor.Fail, "agent", "nothing answers on http://"+de.statusAddr+"/status", "Fix: start Ember: ember up")
 		wantLine(t, res.stdout, doctor.Warn, "native.fake", "1 sessions started since setup", "Fix: start Ember: ember up")
+
+		de = newDoctorEnv(t)
+		de.setStatus(map[string]any{"user": ""})
+		wantLine(t, de.doctor().stdout, doctor.Fail, "agent", "something answers on http://"+de.statusAddr+"/status, but it is not Ember",
+			"Fix: stop the program answering there")
 	})
 
 	t.Run("ports held by another user's Ember fail", func(t *testing.T) {
@@ -184,12 +196,32 @@ func TestDoctor(t *testing.T) {
 			wantLine(t, res.stdout, doctor.Fail, "listen."+key, `held by the Ember of user "someone-else" (pid 4242)`,
 				"Fix: ask that user to stop it, or set listen."+key)
 		}
+		if strings.Contains(res.stdout, " dropped: ") {
+			t.Errorf("another user's Ember's dropped keys shown:\n%s", res.stdout)
+		}
 	})
 
-	t.Run("ports held by this user's Ember are ok, by another process fail", func(t *testing.T) {
+	t.Run("ports held by this user's Ember are ok; by another process, or unusable, fail", func(t *testing.T) {
 		de := newDoctorEnv(t)
-		de.taken = true
+		var owners []setup.PortOwner
+		de.CheckPort = func(addr string, owner setup.PortOwner) error {
+			owners = append(owners, owner)
+			if owner.StatusAddr == "" {
+				return portInUse(addr + " is in use by another process")
+			}
+			return nil
+		}
 		wantLine(t, de.doctor().stdout, doctor.OK, "listen.http", de.http+" is held by your Ember (pid 4242)")
+		if o := owners[len(owners)-1]; o.StatusAddr != de.statusAddr || !o.Since.Equal(setupNow) {
+			t.Errorf("owner %+v, want status %s since %s", o, de.statusAddr, setupNow)
+		}
+		de.CheckPort = func(addr string, _ setup.PortOwner) error { return portInUse(addr + " is in use by another process") }
+		wantLine(t, de.doctor().stdout, doctor.Fail, "listen.grpc", de.grpc+" is in use by another process", "Fix: stop the process holding it")
+		de.CheckPort = func(addr string, _ setup.PortOwner) error {
+			return errors.New("cannot listen on " + addr + ": can't assign requested address")
+		}
+		wantLine(t, de.doctor().stdout, doctor.Fail, "listen.grpc", "can't assign requested address", "Fix: set listen.grpc in config.yaml")
+		de.CheckPort = func(addr string, _ setup.PortOwner) error { return portInUse(addr + " is in use by another process") }
 		de.statusAddr = freeAddr(t)
 		de.config(t, "")
 		wantLine(t, de.doctor().stdout, doctor.Fail, "listen.grpc", de.grpc+" is in use by another process", "Fix: stop the process holding it")
@@ -209,9 +241,34 @@ func TestDoctor(t *testing.T) {
 		if err := os.Remove(filepath.Join(de.emberHome, "env.sh")); err != nil {
 			t.Fatal(err)
 		}
+		// A value another tool wrote still fails: rerunning setup without --force stops at it.
+		wantLine(t, de.doctor().stdout, doctor.Fail, "setup.fake", "FAKE_OTEL_ENDPOINT is not set in", "Fix: rerun ember setup (with --force")
 		writeFile(t, daemonEnv, "")
-		wantLine(t, de.doctor().stdout, doctor.Warn, "setup.fake", "setup is not applied: none of its 2 settings is in place",
+		res = de.doctor()
+		wantLine(t, res.stdout, doctor.Warn, "setup.fake", "setup is not applied: none of its 2 settings is in place",
 			"Fix: run ember setup --harness fake")
+		wantLine(t, res.stdout, doctor.OK, "native.fake", "setup is not applied to it")
+
+		manifests, err := filepath.Glob(filepath.Join(de.emberHome, "backups", "*", "manifest.json"))
+		if err != nil || len(manifests) == 0 {
+			t.Fatalf("no backup manifest: %v", err)
+		}
+		writeFile(t, manifests[0], "{}")
+		wantLine(t, de.doctor().stdout, doctor.Fail, "setup.fake", "not a version", "Fix: fix or remove the backup named above")
+	})
+
+	t.Run("an unreadable export.env fails the config check", func(t *testing.T) {
+		de := newDoctorEnv(t)
+		exportEnv := filepath.Join(de.emberHome, "export.env")
+		if err := os.Remove(exportEnv); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(exportEnv, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		res := de.doctor()
+		wantCode(t, res, 1)
+		wantLine(t, res.stdout, doctor.Fail, "config", "cannot read "+exportEnv, "Fix: make it readable by this user")
 	})
 
 	t.Run("unreadable session files fail", func(t *testing.T) {
@@ -275,6 +332,15 @@ func TestDoctor(t *testing.T) {
 		}
 	})
 
+	t.Run("a session younger than sessions.native_grace is not counted yet", func(t *testing.T) {
+		de := newDoctorEnv(t)
+		de.setStatus(map[string]any{"harnesses": []any{}})
+		de.now = time.Date(2026, 12, 1, 12, 31, 0, 0, time.UTC)
+		wantLine(t, de.doctor().stdout, doctor.OK, "native.fake", "other than in the last 2m0s (sessions.native_grace)")
+		de.now = de.now.Add(2 * time.Minute)
+		wantLine(t, de.doctor().stdout, doctor.Warn, "native.fake", "no native telemetry since the session started at 2026-12-01T12:30:00Z")
+	})
+
 	t.Run("content capture on warns", func(t *testing.T) {
 		de := newDoctorEnv(t)
 		de.config(t, "privacy: {content: true}\n")
@@ -283,6 +349,15 @@ func TestDoctor(t *testing.T) {
 		wantCode(t, res, 0)
 		wantLine(t, res.stdout, doctor.Warn, "content.ember", "privacy.content is true", "Fix: set privacy.content: false")
 		wantLine(t, res.stdout, doctor.Warn, "content.fake", `content capture may be on: telemetry.content in`, `is "true" (want "false")`)
+
+		settings := filepath.Join(de.home, ".fake", "settings.json")
+		if err := os.Remove(settings); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(settings, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		wantLine(t, de.doctor().stdout, doctor.Fail, "content.fake", "cannot read its settings", "Fix: make the file readable")
 	})
 
 	t.Run("an unreachable export endpoint fails; https checks the certificate", func(t *testing.T) {
@@ -304,6 +379,30 @@ func TestDoctor(t *testing.T) {
 		writeFile(t, de.caFile, string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: tlsServer.Certificate().Raw})))
 		de.config(t, "")
 		wantLine(t, de.doctor().stdout, doctor.OK, "export", "reachable: "+tlsServer.URL)
+	})
+
+	t.Run("export endpoints are shown without credentials or expanded values", func(t *testing.T) {
+		de := newDoctorEnv(t)
+		host, closed := strings.TrimPrefix(de.endpt, "http://"), freeAddr(t)
+		de.env["EMBER_TEST_ENDPOINT"] = "http://" + host + "/v1/s3cret-path"
+		for _, c := range []struct {
+			endpoint, shown string
+			status          doctor.Status
+		}{
+			{"http://user:s3cret@" + closed + "/?token=tok3n", "cannot reach http://" + closed + "/ (", doctor.Fail},
+			{"http://user:s3cret@" + host + "/?token=tok3n", "reachable: http://" + host + "/", doctor.OK},
+			{"${env:EMBER_TEST_ENDPOINT}", `reachable: "${env:EMBER_TEST_ENDPOINT}" (expanded)`, doctor.OK},
+		} {
+			de.endpt = c.endpoint
+			de.config(t, "")
+			res, asJSON := de.doctor(), de.doctor("--json")
+			wantLine(t, res.stdout, c.status, "export", c.shown)
+			for _, secret := range []string{"s3cret", "tok3n"} {
+				if strings.Contains(res.stdout+res.stderr+asJSON.stdout, secret) {
+					t.Errorf("%s: doctor printed %q:\n%s\n%s", c.endpoint, secret, res.stdout, asJSON.stdout)
+				}
+			}
+		}
 	})
 
 	t.Run("unreadable attribution files fail", func(t *testing.T) {

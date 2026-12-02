@@ -21,7 +21,11 @@ type harnessDoctor struct {
 	adapter   harness.Adapter
 	name      string
 	detection harness.Detection
-	setups    setup.Setups
+	// grace is sessions.native_grace: how long a new session may run before its native telemetry is expected.
+	grace time.Duration
+	// mismatches are the base settings not in place, read when the harness is detected.
+	mismatches  []setup.Mismatch
+	mismatchErr error
 	// base are the settings setup writes for the current config, content ones excepted; content are those that keep
 	// content capture off; app are the ones only --factory-app writes. Settings of files only --factory-app writes are
 	// in base and content only when a setup wrote that file.
@@ -29,23 +33,26 @@ type harnessDoctor struct {
 }
 
 // harnesses checks every registered adapter, detected or not. Without a config only the session files are checked.
-func (d *doctor) harnesses(cfg *config.Config, running *Agent) []Check {
-	setups, setupsErr := setup.ReadSetups(d.files, d.req.EmberHome)
+func (d *doctor) harnesses(cfg *config.Config, mine *Agent) []Check {
 	var checks []Check
 	for _, adapter := range d.req.Adapters {
-		h := &harnessDoctor{doctor: d, adapter: adapter, name: adapter.Name(), detection: adapter.Detect(d.req.Env), setups: setups}
+		h := &harnessDoctor{doctor: d, adapter: adapter, name: adapter.Name(), detection: adapter.Detect(d.req.Env)}
 		runs, sessions, parser := h.sessions()
 		if cfg == nil {
 			checks = append(checks, sessions, parser)
 			continue
 		}
 		h.plan(*cfg)
-		checks = append(checks, h.setupCheck(setupsErr), sessions, parser, h.native(runs, running), h.contentCheck())
+		if h.detection.Installed {
+			h.mismatches, h.mismatchErr = setup.Check(h.req.EmberHome, h.req.Env, h.files, h.base)
+		}
+		checks = append(checks, h.setupCheck(), sessions, parser, h.native(runs, mine), h.contentCheck())
 	}
 	return checks
 }
 
 func (h *harnessDoctor) plan(cfg config.Config) {
+	h.grace = cfg.Sessions.NativeGrace
 	setupFor := func(app, content bool) []harness.Change {
 		opts := harness.SetupOptions{ListenHTTP: cfg.Listen.HTTP, FactoryApp: app, Content: content}
 		return slices.DeleteFunc(h.adapter.Setup(h.req.Env, opts), func(c harness.Change) bool {
@@ -66,25 +73,29 @@ func (h *harnessDoctor) check(id string, status Status, msg, fix string) Check {
 	return Check{ID: id + "." + h.name, Status: status, Message: msg, Fix: fix}
 }
 
-func (h *harnessDoctor) setupCheck(setupsErr error) Check {
-	if !h.detection.Installed {
-		return h.check("setup", OK, "not detected, so setup leaves it alone", "")
-	}
-	if setupsErr != nil {
-		return h.check("setup", Fail, setupsErr.Error(), "fix or remove the backup named above")
-	}
-	mismatches, err := setup.Check(h.req.EmberHome, h.req.Env, h.files, h.base)
+// setupCheck warns only when none of the settings is set at all; a value another tool wrote fails, since rerunning
+// setup without --force stops at it.
+func (h *harnessDoctor) setupCheck() Check {
 	switch {
-	case err != nil:
-		return h.check("setup", Fail, "cannot read its settings: "+err.Error(), "make the file readable by this user")
-	case len(mismatches) == 0:
+	case !h.detection.Installed:
+		return h.check("setup", OK, "not detected, so setup leaves it alone", "")
+	case h.setupsErr != nil:
+		return h.check("setup", Fail, h.setupsErr.Error(), "fix or remove the backup named above")
+	case h.mismatchErr != nil:
+		return h.check("setup", Fail, "cannot read its settings: "+h.mismatchErr.Error(), "make the file readable by this user")
+	case len(h.mismatches) == 0:
 		return h.check("setup", OK, fmt.Sprintf("setup is applied (%d settings match)", len(h.base)), "")
-	case len(mismatches) == len(h.base):
+	case !slices.ContainsFunc(h.mismatches, func(m setup.Mismatch) bool { return m.Current != "" }) && len(h.mismatches) == len(h.base):
 		return h.check("setup", Warn, fmt.Sprintf("setup is not applied: none of its %d settings is in place", len(h.base)),
 			"run ember setup --harness "+h.name)
 	}
-	return h.check("setup", Fail, "settings differ from setup: "+describe(mismatches),
+	return h.check("setup", Fail, "settings differ from setup: "+describe(h.mismatches),
 		"rerun ember setup (with --force to replace a value another tool wrote)")
+}
+
+// setUp reports whether setup wrote this harness's settings: some of them are in place.
+func (h *harnessDoctor) setUp() bool {
+	return h.detection.Installed && h.mismatchErr == nil && len(h.mismatches) < len(h.base)
 }
 
 // sessions parses every session and returns the runs with the sessions and parser checks.
@@ -146,16 +157,17 @@ func (h *harnessDoctor) parserCheck(records, skipped int) Check {
 }
 
 // native warns, not fails, when no native telemetry arrived since a session started after the latest setup: the tree
-// built from the session files still works.
-func (h *harnessDoctor) native(runs []harness.Run, running *Agent) Check {
+// built from the session files still works. Sessions younger than sessions.native_grace are not counted yet.
+func (h *harnessDoctor) native(runs []harness.Run, mine *Agent) Check {
 	applied := h.setups.Latest
-	if applied.IsZero() {
-		return h.check("native", OK, "setup has not been applied, so no native telemetry is expected", "")
+	if applied.IsZero() || !h.setUp() {
+		return h.check("native", OK, "setup is not applied to it, so no native telemetry is expected", "")
 	}
+	settled := h.req.Now.Add(-h.grace)
 	var newest time.Time
 	count := 0
 	for _, run := range runs {
-		if run.StartedAt.After(applied) {
+		if run.StartedAt.After(applied) && !run.StartedAt.After(settled) {
 			count++
 			newest = later(newest, run.StartedAt)
 		}
@@ -163,12 +175,13 @@ func (h *harnessDoctor) native(runs []harness.Run, running *Agent) Check {
 	at := func(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 	switch {
 	case count == 0:
-		return h.check("native", OK, "no session started since setup was applied at "+at(applied), "")
-	case running == nil || !running.Mine:
+		return h.check("native", OK, fmt.Sprintf("no session started since setup was applied at %s, other than in the last %s "+
+			"(sessions.native_grace)", at(applied), h.grace), "")
+	case mine == nil:
 		return h.check("native", Warn, fmt.Sprintf("%d sessions started since setup was applied at %s, but your Ember is not "+
 			"answering, so whether native telemetry arrives is unknown", count, at(applied)), "start Ember: ember up")
 	}
-	if seen := running.NativeLastSeen[h.name]; !seen.IsZero() && !seen.Before(newest) {
+	if seen := mine.NativeLastSeen[h.name]; !seen.IsZero() && !seen.Before(newest) {
 		return h.check("native", OK, "native telemetry last seen at "+at(seen), "")
 	}
 	return h.check("native", Warn, fmt.Sprintf("no native telemetry since the session started at %s (setup was applied at %s); "+
@@ -227,6 +240,11 @@ func (h *harnessDoctor) contentCheck() Check {
 		return h.check("content", OK, "has no content capture setting", "")
 	}
 	mismatches, err := setup.Check(h.req.EmberHome, h.req.Env, h.files, h.content)
+	if err == nil {
+		var overrides []setup.Mismatch
+		overrides, err = setup.Overrides(h.req.Env, h.files, h.content)
+		mismatches = append(mismatches, overrides...)
+	}
 	if err != nil {
 		return h.check("content", Fail, "cannot read its settings: "+err.Error(), "make the file readable by this user")
 	}

@@ -5,6 +5,7 @@ package setup
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -63,6 +64,10 @@ type Request struct {
 	// by the Ember owner describes.
 	CheckPort func(addr string, owner PortOwner) error
 }
+
+// ErrPortInUse matches a CheckPort error for an address another process listens on, as opposed to one this machine
+// cannot listen on at all.
+var ErrPortInUse = errors.New("address in use")
 
 // PortOwner describes the Ember that may hold the listen address setup last applied: this user's Ember answering at
 // StatusAddr and started at or after Since, when setup applied that address. An Ember started earlier still runs an

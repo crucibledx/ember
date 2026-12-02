@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"io/fs"
 	"maps"
 	"os"
@@ -54,7 +53,7 @@ func newTestSystem(t *testing.T, home string) *testSystem {
 		CheckPort: func(addr string, owner setup.PortOwner) error {
 			ts.probes = append(ts.probes, owner)
 			if ts.taken {
-				return fmt.Errorf("%s is in use by another process", addr)
+				return portInUse(addr + " is in use by another process")
 			}
 			return nil
 		},

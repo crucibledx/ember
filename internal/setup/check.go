@@ -54,6 +54,28 @@ func (b *builder) setting(change harness.Change) (string, string, error) {
 	return values[0].value, values[0].where, nil
 }
 
+// Overrides lists the shell variables among changes that the environment or a shell profile sets to another value. A
+// shell that sets one after sourcing env.sh gives the harness that value instead of Ember's.
+func Overrides(env harness.Env, files Files, changes []harness.Change) ([]Mismatch, error) {
+	b := &builder{req: Request{Env: env}, files: files, edits: map[string]*Edit{}}
+	var out []Mismatch
+	for _, change := range changes {
+		if change.Target != harness.EnvShell || len(change.OS) > 0 && !slices.Contains(change.OS, env.OS) {
+			continue
+		}
+		values, err := b.existing(change, change.Key)
+		if err != nil {
+			return nil, err
+		}
+		for _, v := range values {
+			if v.value != change.Value && (!change.MergeList || !slices.Contains(strings.Split(v.value, ","), change.Value)) {
+				out = append(out, Mismatch{Change: change, Where: v.where, Current: v.value})
+			}
+		}
+	}
+	return out, nil
+}
+
 // holds reports whether current carries change's value. A merged list only needs to contain it; env.sh writes one
 // as a shell expression ending in the quoted value.
 func holds(current string, change harness.Change) bool {

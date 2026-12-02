@@ -101,17 +101,24 @@ func checkPort(addr string, owner setup.PortOwner) error {
 		return fmt.Errorf("cannot listen on %s: %w", addr, err)
 	}
 	if owner.StatusAddr == "" {
-		return fmt.Errorf("%s is in use by another process", addr)
+		return portInUse(addr + " is in use by another process")
 	}
 	started, own := ownEmberStart(owner.StatusAddr)
 	switch {
 	case !own:
-		return fmt.Errorf("%s is in use by another process", addr)
+		return portInUse(addr + " is in use by another process")
 	case started.Before(owner.Since):
-		return fmt.Errorf("%s is in use, and the Ember answering at %s started before setup applied this address, so another process holds it", addr, owner.StatusAddr)
+		return portInUse(fmt.Sprintf("%s is in use, and the Ember answering at %s started before setup applied this address, so another process holds it", addr, owner.StatusAddr))
 	}
 	return nil
 }
+
+// portInUse is a checkPort error for an address another process listens on.
+type portInUse string
+
+func (e portInUse) Error() string { return string(e) }
+
+func (portInUse) Is(target error) bool { return target == setup.ErrPortInUse }
 
 // ownEmberStart reports whether the Ember answering at statusAddr runs as the current user and, if so, when it
 // started. Uptime is in whole seconds, so the start may be up to a second late, never early.

@@ -29,11 +29,16 @@ func (d *doctor) export(ctx context.Context, cfg config.Config) Check {
 			continue
 		}
 		seen[endpoint] = true
+		shown := shownURL(endpoint)
+		if raw != endpoint {
+			// As config validation does: an expanded value may hold a secret, so name the reference instead.
+			shown = fmt.Sprintf("%q (expanded)", raw)
+		}
 		if err := d.network.Reach(ctx, endpoint, caFile); err != nil {
-			failed = append(failed, fmt.Sprintf("%s (%v)", shownURL(endpoint), err))
+			failed = append(failed, fmt.Sprintf("%s (%v)", shown, err))
 			continue
 		}
-		reached = append(reached, shownURL(endpoint))
+		reached = append(reached, shown)
 	}
 	if len(failed) > 0 {
 		return Check{ID: "export", Status: Fail, Message: "cannot reach " + strings.Join(failed, ", "),
