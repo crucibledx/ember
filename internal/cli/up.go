@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/crucibledx/ember/internal/config"
 	"github.com/crucibledx/ember/internal/daemon"
 )
 
@@ -26,6 +27,9 @@ func newUpCommand(sys System) *cobra.Command {
 }
 
 func runUp(ctx context.Context, out, errOut io.Writer, sys System, rescan time.Duration) error {
+	if err := checkRescan(rescan); err != nil {
+		return err
+	}
 	_, emberHome, err := sys.homes()
 	if err != nil {
 		return err
@@ -34,6 +38,10 @@ func runUp(ctx context.Context, out, errOut io.Writer, sys System, rescan time.D
 		return err
 	}
 	cfg, err := loadConfig(sys, "")
+	if err != nil {
+		return err
+	}
+	statusAddr, err := config.StatusAddr(cfg, sys.LookupEnv)
 	if err != nil {
 		return err
 	}
@@ -50,7 +58,8 @@ func runUp(ctx context.Context, out, errOut io.Writer, sys System, rescan time.D
 			"start your backend yourself, or rerun ember setup with --endpoint URL")
 	}
 	paths := daemon.PathsIn(emberHome)
-	started, err := daemon.Up(ctx, paths, daemon.Start{Path: exe, Args: args, StatusAddr: cfg.Listen.Status, Wait: sys.DaemonTimeout})
+	start := daemon.Start{Path: exe, Args: args, Dir: emberHome, StatusAddr: statusAddr, Wait: sys.DaemonTimeout}
+	started, err := daemon.Up(ctx, paths, start)
 	if err != nil {
 		return err
 	}
@@ -58,7 +67,7 @@ func runUp(ctx context.Context, out, errOut io.Writer, sys System, rescan time.D
 		_, err = fmt.Fprintf(out, "Ember is already running (pid %d).\n", started.PID)
 		return err
 	}
-	_, err = fmt.Fprintf(out, "Ember is running (pid %d). Status: http://%s/status. Log: %s\n", started.PID, cfg.Listen.Status, paths.Log)
+	_, err = fmt.Fprintf(out, "Ember is running (pid %d). Status: http://%s/status. Log: %s\n", started.PID, statusAddr, paths.Log)
 	return err
 }
 
@@ -78,11 +87,7 @@ func runDown(ctx context.Context, out io.Writer, sys System) error {
 	if err != nil {
 		return err
 	}
-	grace := sys.DaemonTimeout
-	if grace <= 0 {
-		grace = daemon.DefaultTimeout
-	}
-	stopped, err := daemon.Down(ctx, daemon.PathsIn(emberHome), grace)
+	stopped, err := daemon.Down(ctx, daemon.PathsIn(emberHome), sys.DaemonTimeout)
 	if err != nil {
 		return err
 	}
@@ -90,10 +95,13 @@ func runDown(ctx context.Context, out io.Writer, sys System) error {
 	switch {
 	case stopped.PID == 0:
 		msg = "Ember is not running."
+	case stopped.Refused:
+		msg = fmt.Sprintf("Ember is not running: nothing answers on http://%s/status, so removed the stale pid file of pid %d.",
+			stopped.StatusAddr, stopped.PID)
 	case stopped.Stale:
 		msg = fmt.Sprintf("Ember is not running; removed the pid file of pid %d, which had exited.", stopped.PID)
 	case stopped.Killed:
-		msg = fmt.Sprintf("Ember (pid %d) did not stop within %s; killed it.", stopped.PID, grace)
+		msg = fmt.Sprintf("Ember (pid %d) did not stop within %s; killed it.", stopped.PID, stopped.Grace)
 	default:
 		msg = fmt.Sprintf("Stopped Ember (pid %d).", stopped.PID)
 	}

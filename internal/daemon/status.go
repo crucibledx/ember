@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os/user"
 	"time"
@@ -45,4 +46,18 @@ func FetchStatus(ctx context.Context, addr string) (Status, error) {
 		return Status{}, fmt.Errorf("GET http://%s/status: %w", addr, err)
 	}
 	return st, nil
+}
+
+// probe is FetchStatus after a plain connect with a longer timeout, so a refused connection shows as refused: Windows
+// retries a connection to a closed loopback port for about a second per address before refusing it, as long as
+// FetchStatus waits for the whole answer.
+func probe(ctx context.Context, addr string) (Status, error) {
+	dialCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	conn, err := (&net.Dialer{}).DialContext(dialCtx, "tcp", addr)
+	if err != nil {
+		return Status{}, err
+	}
+	_ = conn.Close() // only probing
+	return FetchStatus(ctx, addr)
 }

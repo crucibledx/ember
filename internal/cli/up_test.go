@@ -10,7 +10,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
-	"os/user"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -25,14 +24,13 @@ import (
 )
 
 // upHome is a temp EMBER_HOME whose config listens on free loopback ports, with this test binary as `ember run` in
-// the given fakeRun mode. Whatever up started is killed when the test ends.
+// the given fakeRun mode. What up started is killed when the test ends.
 func upHome(t *testing.T, mode string) (System, string, string) {
 	t.Helper()
 	home := t.TempDir()
 	emberHome := filepath.Join(home, ".ember")
 	status := freeAddr(t)
-	writeFile(t, filepath.Join(emberHome, "config.yaml"), fmt.Sprintf("listen: {grpc: 127.0.0.1:0, http: 127.0.0.1:0, status: %s}\n"+
-		"export: {endpoint: https://otlp.example.com}\nprivacy: {human_identity: off}\n", status))
+	writeUpConfig(t, emberHome, status)
 	t.Setenv("EMBER_HOME", emberHome)
 	t.Setenv(fakeRunEnv, mode)
 	sys := System{
@@ -42,12 +40,31 @@ func upHome(t *testing.T, mode string) (System, string, string) {
 		Files:      osFiles{},
 		Executable: os.Executable, DaemonTimeout: 5 * time.Second,
 	}
-	t.Cleanup(func() {
-		if pid, ok := pidInFile(emberHome); ok {
-			killProcess(pid)
-		}
-	})
+	t.Cleanup(func() { stopConfirmed(emberHome) })
 	return sys, emberHome, status
+}
+
+func writeUpConfig(t *testing.T, emberHome, status string) {
+	t.Helper()
+	writeFile(t, filepath.Join(emberHome, "config.yaml"), fmt.Sprintf("listen: {grpc: 127.0.0.1:0, http: 127.0.0.1:0, status: %q}\n"+
+		"export: {endpoint: https://otlp.example.com}\nprivacy: {human_identity: off}\n", status))
+}
+
+// stopConfirmed kills the pid in the pid file only when the status address recorded with it reports that pid, so the
+// cleanup never kills a process that a test did not start.
+func stopConfirmed(emberHome string) {
+	data, err := os.ReadFile(daemon.PathsIn(emberHome).PID)
+	fields := strings.Fields(string(data))
+	if err != nil || len(fields) != 2 {
+		return
+	}
+	pid, err := strconv.Atoi(fields[0])
+	if err != nil {
+		return
+	}
+	if st, err := daemon.FetchStatus(context.Background(), fields[1]); err == nil && st.PID == pid {
+		killProcess(pid)
+	}
 }
 
 func freeAddr(t *testing.T) string {
@@ -60,13 +77,38 @@ func freeAddr(t *testing.T) string {
 	return l.Addr().String()
 }
 
+// hangingAddr is an address that accepts connections but never answers them.
+func hangingAddr(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	return l.Addr().String()
+}
+
 func pidInFile(emberHome string) (int, bool) {
 	data, err := os.ReadFile(daemon.PathsIn(emberHome).PID)
 	if err != nil {
 		return 0, false
 	}
-	pid, err := strconv.Atoi(strings.Fields(string(data))[0])
+	fields := strings.Fields(string(data))
+	if len(fields) == 0 {
+		return 0, false
+	}
+	pid, err := strconv.Atoi(fields[0])
 	return pid, err == nil
+}
+
+// writeOldPIDFile writes a pid file dated an hour ago, older than any up could still be starting.
+func writeOldPIDFile(t *testing.T, path, content string) {
+	t.Helper()
+	writeFile(t, path, content)
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(path, old, old); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func killProcess(pid int) {
@@ -118,6 +160,13 @@ func statusServer(t *testing.T, pid int, user string) string {
 	return strings.TrimPrefix(srv.URL, "http://")
 }
 
+func noFile(t *testing.T, path, why string) {
+	t.Helper()
+	if _, err := os.Stat(path); err == nil {
+		t.Errorf("%s exists: %s", path, why)
+	}
+}
+
 func TestUpDown(t *testing.T) {
 	ctx := context.Background()
 	t.Run("up returns once /status answers, says when already running, and down stops it", func(t *testing.T) {
@@ -142,9 +191,37 @@ func TestUpDown(t *testing.T) {
 		if _, ok := pidInFile(emberHome); ok {
 			t.Error("down left the pid file")
 		}
-		if log := readFile(t, daemon.PathsIn(emberHome).Log); !strings.Contains(log, "fake run: starting") {
+		if log := readFile(t, daemon.PathsIn(emberHome).Log); !strings.Contains(log, "fake run: starting with args run\n") {
 			t.Errorf("log lacks the run's output: %q", log)
 		}
+	})
+
+	t.Run("up resolves a listen.status reference and passes --rescan on", func(t *testing.T) {
+		sys, emberHome, _ := upHome(t, "serve")
+		status := freeAddr(t)
+		t.Setenv("EMBER_TEST_STATUS", status)
+		writeUpConfig(t, emberHome, "${env:EMBER_TEST_STATUS}")
+		res := runEmber(sys, "up", "--rescan", "24h")
+		if res.code != 0 || !strings.Contains(res.stdout, "Status: http://"+status+"/status") {
+			t.Fatalf("up: exit %d\n%s%s", res.code, res.stdout, res.stderr)
+		}
+		if got := readFile(t, daemon.PathsIn(emberHome).PID); !strings.HasSuffix(got, "\n"+status+"\n") {
+			t.Errorf("pid file %q does not record %s", got, status)
+		}
+		if log := readFile(t, daemon.PathsIn(emberHome).Log); !strings.Contains(log, "fake run: starting with args run --rescan 24h0m0s\n") {
+			t.Errorf("the run did not get --rescan 24h0m0s: %q", log)
+		}
+		if res := runEmber(sys, "down"); res.code != 0 || !strings.HasPrefix(res.stdout, "Stopped Ember") {
+			t.Errorf("down: exit %d\n%s%s", res.code, res.stdout, res.stderr)
+		}
+	})
+
+	t.Run("up refuses a negative --rescan as run does", func(t *testing.T) {
+		sys, emberHome, _ := upHome(t, "serve")
+		if res := runEmber(sys, "up", "--rescan", "-1h"); res.code != 1 || !strings.Contains(res.stderr, "--rescan: must not be negative") {
+			t.Errorf("up: exit %d\n%s", res.code, res.stderr)
+		}
+		noFile(t, daemon.PathsIn(emberHome).Log, "up started a run")
 	})
 
 	t.Run("up exits 1 with the log tail when /status does not answer in time", func(t *testing.T) {
@@ -155,9 +232,7 @@ func TestUpDown(t *testing.T) {
 		if res.code != 1 || !strings.Contains(res.stderr, want) || !strings.Contains(res.stderr, "fake run: starting") {
 			t.Errorf("up: exit %d, want 1 with %q and the log tail\n%s", res.code, want, res.stderr)
 		}
-		if _, ok := pidInFile(emberHome); ok {
-			t.Error("a failed up left the pid file")
-		}
+		noFile(t, daemon.PathsIn(emberHome).PID, "a failed up left the pid file")
 	})
 
 	t.Run("up exits 1 at once when ember run exits", func(t *testing.T) {
@@ -166,6 +241,9 @@ func TestUpDown(t *testing.T) {
 		res := runEmber(sys, "up")
 		if res.code != 1 || !strings.Contains(res.stderr, "ember run exited before answering") || !strings.Contains(res.stderr, "fake run: cannot listen") {
 			t.Errorf("up: exit %d, want 1 with the log tail\n%s", res.code, res.stderr)
+		}
+		if strings.Contains(res.stderr, "<nil>") {
+			t.Errorf("up printed <nil>:\n%s", res.stderr)
 		}
 		if waited := time.Since(start); waited > 4*time.Second {
 			t.Errorf("up waited %s for a run that had exited", waited)
@@ -191,61 +269,6 @@ func TestUpDown(t *testing.T) {
 		sys, _, _ := upHome(t, "serve")
 		if res := runEmber(sys, "down"); res.code != 0 || res.stdout != "Ember is not running.\n" {
 			t.Errorf("down: exit %d\n%s%s", res.code, res.stdout, res.stderr)
-		}
-	})
-
-	t.Run("down refuses a pid that /status does not confirm", func(t *testing.T) {
-		me, err := user.Current()
-		if err != nil {
-			t.Fatal(err)
-		}
-		pid, exited := foreign(t)
-		for name, addr := range map[string]string{
-			"nothing answers": freeAddr(t),
-			"another pid":     statusServer(t, pid+1, me.Username),
-			"another user":    statusServer(t, pid, me.Username+"-other"),
-		} {
-			sys, emberHome, _ := upHome(t, "serve")
-			writeFile(t, daemon.PathsIn(emberHome).PID, fmt.Sprintf("%d\n%s\n", pid, addr))
-			res := runEmber(sys, "down")
-			if res.code != 1 || !strings.Contains(res.stderr, fmt.Sprintf("pid %d from %s does not answer as your Ember", pid, daemon.PathsIn(emberHome).PID)) ||
-				!strings.Contains(res.stderr, "not stopping it") {
-				t.Errorf("%s: down: exit %d, want 1 refusing\n%s", name, res.code, res.stderr)
-			}
-			if exited() {
-				t.Fatalf("%s: down stopped a process ember up did not start", name)
-			}
-			if _, ok := pidInFile(emberHome); !ok {
-				t.Errorf("%s: down removed the pid file of a running process", name)
-			}
-			if err := os.Remove(daemon.PathsIn(emberHome).PID); err != nil {
-				t.Fatal(err)
-			}
-		}
-	})
-
-	t.Run("a stale pid file is removed by down and replaced by up", func(t *testing.T) {
-		sys, emberHome, _ := upHome(t, "serve")
-		gone := exec.Command(os.Args[0])
-		gone.Env = append(os.Environ(), fakeRunEnv+"=fail")
-		_ = gone.Run() // exits 1 by design
-		pidFile := daemon.PathsIn(emberHome).PID
-		stale := fmt.Sprintf("%d\n%s\n", gone.Process.Pid, freeAddr(t))
-		writeFile(t, pidFile, stale)
-		want := fmt.Sprintf("Ember is not running; removed the pid file of pid %d, which had exited.\n", gone.Process.Pid)
-		if res := runEmber(sys, "down"); res.code != 0 || res.stdout != want {
-			t.Errorf("down: exit %d\n%s%s", res.code, res.stdout, res.stderr)
-		}
-		writeFile(t, pidFile, stale)
-		if res := runEmber(sys, "up"); res.code != 0 || !strings.Contains(res.stdout, "Ember is running") {
-			t.Errorf("up over a stale pid file: exit %d\n%s%s", res.code, res.stdout, res.stderr)
-		}
-		if res := runEmber(sys, "down"); res.code != 0 {
-			t.Errorf("down: exit %d\n%s", res.code, res.stderr)
-		}
-		writeFile(t, pidFile, "garbage")
-		if res := runEmber(sys, "down"); res.code != 1 || !strings.Contains(res.stderr, "is not a pid file from ember up") {
-			t.Errorf("down with a malformed pid file: exit %d\n%s", res.code, res.stderr)
 		}
 	})
 

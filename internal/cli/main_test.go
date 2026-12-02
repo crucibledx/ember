@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"os/user"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -34,7 +35,7 @@ func fakeRun(mode string) int {
 		time.Sleep(2 * time.Minute)
 		os.Exit(3)
 	}()
-	_, _ = fmt.Fprintln(os.Stderr, "fake run: starting")
+	_, _ = fmt.Fprintln(os.Stderr, "fake run: starting with args", strings.Join(os.Args[1:], " "))
 	switch mode {
 	case "fail":
 		_, _ = fmt.Fprintln(os.Stderr, "fake run: cannot listen")
@@ -55,7 +56,12 @@ func fakeRun(mode string) int {
 		_, _ = fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	listener, err := net.Listen("tcp", cfg.Listen.Status)
+	addr, err := config.StatusAddr(cfg, os.LookupEnv)
+	if err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	listener, err := net.Listen("tcp", addr)
 	if err != nil {
 		_, _ = fmt.Fprintln(os.Stderr, err)
 		return 1

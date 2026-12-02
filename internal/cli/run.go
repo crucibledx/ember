@@ -58,8 +58,9 @@ func newRunCommand(collector otelcol.CollectorSettings, sys System) *cobra.Comma
 			return errors.New("--mode and --rescan apply only to the config rendered from config.yaml, not to --collector-config or --config")
 		case f.mode != "" && f.mode != config.ModeAgent && f.mode != config.ModeGateway:
 			return fmt.Errorf("--mode: %q is not one of agent, gateway", f.mode)
-		case f.rescan < 0:
-			return errors.New("--rescan: must not be negative, e.g. 24h")
+		}
+		if err := checkRescan(f.rescan); err != nil {
+			return err
 		}
 		if f.collectorConfig != "" {
 			if err := c.Flags().Set("config", "file:"+f.collectorConfig); err != nil {
@@ -72,6 +73,13 @@ func newRunCommand(collector otelcol.CollectorSettings, sys System) *cobra.Comma
 		return loadExportEnv(sys)
 	}
 	return cmd
+}
+
+func checkRescan(d time.Duration) error {
+	if d < 0 {
+		return errors.New("--rescan: must not be negative, e.g. 24h")
+	}
+	return nil
 }
 
 // loadExportEnv adds EMBER_HOME/export.env's variables that the environment does not set, so the collector expands

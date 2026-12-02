@@ -4,12 +4,15 @@ package daemon
 
 import (
 	"errors"
+	"os/exec"
 	"syscall"
 )
 
-// detached starts the child in its own session, so closing the terminal that ran `ember up` does not stop it.
-func detached() *syscall.SysProcAttr {
-	return &syscall.SysProcAttr{Setsid: true}
+// startDetached starts the child in its own session, so closing the terminal that ran `ember up` does not stop it.
+func startDetached(newCmd func() *exec.Cmd) (*exec.Cmd, error) {
+	cmd := newCmd()
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	return cmd, cmd.Start()
 }
 
 func alive(pid int) bool {
@@ -23,4 +26,9 @@ func terminate(pid int) error {
 
 func kill(pid int) error {
 	return syscall.Kill(pid, syscall.SIGKILL)
+}
+
+// refused reports whether err is a connection that nothing listened for.
+func refused(err error) bool {
+	return errors.Is(err, syscall.ECONNREFUSED)
 }
