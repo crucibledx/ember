@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -118,6 +119,8 @@ func (h *harnessDoctor) sessions() ([]harness.Run, Check, Check) {
 		var pathErr *fs.PathError
 		switch {
 		case errors.Is(err, harness.ErrNoRecords):
+			// Nothing to start a run from yet, but what was skipped on the way still counts.
+			records, skipped = records+run.Records, skipped+run.Skipped
 		case errors.As(err, &pathErr):
 			unreadable++
 			firstErr = cmp.Or(firstErr, err)
@@ -199,19 +202,15 @@ func later(a, b time.Time) time.Time {
 // environment never loaded, the --factory-app settings missing, or, when none of those shows, a harness not restarted.
 func (h *harnessDoctor) missingStep() string {
 	var steps []string
-	unsourced := false
-	for _, c := range h.base {
-		if c.Target != harness.EnvShell || c.MergeList {
-			continue
-		}
-		switch value := h.req.Env.Getenv(c.Key); {
-		case value == "":
-			unsourced = true
-		case value != c.Value:
-			steps = append(steps, fmt.Sprintf("remove the setting that gives %s another value (in your environment, a profile "+
-				"or an org-managed policy); it overrides Ember's", c.Key))
+	if overrides, err := setup.Overrides(h.req.Env, h.files, h.base); err == nil {
+		for _, o := range overrides {
+			steps = append(steps, fmt.Sprintf("remove the setting that gives %s another value (%s); it overrides Ember's",
+				o.Change.Key, o.Where))
 		}
 	}
+	unsourced := slices.ContainsFunc(h.base, func(c harness.Change) bool {
+		return c.Target == harness.EnvShell && h.req.Env.Getenv(c.Key) == ""
+	})
 	if unsourced {
 		script := filepath.Join(h.req.EmberHome, "env.sh")
 		if h.req.Env.OS == "windows" {
@@ -266,9 +265,17 @@ func describe(mismatches []setup.Mismatch) string {
 			parts = append(parts, fmt.Sprintf("%s is not set in %s (want %q)", m.Change.Key, m.Where, m.Change.Value))
 			continue
 		}
-		parts = append(parts, fmt.Sprintf("%s in %s is %q (want %q)", m.Change.Key, m.Where, m.Current, m.Change.Value))
+		parts = append(parts, fmt.Sprintf("%s in %s is %q (want %q)", m.Change.Key, m.Where, shownValue(m.Current), m.Change.Value))
 	}
 	return strings.Join(parts, "; ")
+}
+
+// shownValue drops the credentials of a setting that holds a URL, as shownURL does for export endpoints.
+func shownValue(v string) string {
+	if u, err := url.Parse(v); err == nil && u.Host != "" && (u.User != nil || u.RawQuery != "") {
+		return shownURL(v)
+	}
+	return v
 }
 
 func sameChange(a, b harness.Change) bool {

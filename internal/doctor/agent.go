@@ -28,19 +28,23 @@ func agentCheck(addr string, agent Agent, err error) Check {
 
 // listen checks that each listen address is free or held by this user's Ember.
 func (d *doctor) listen(cfg config.Config, statusAddr string, running *Agent) []Check {
+	owner := setup.PortOwner{StatusAddr: statusAddr}
+	if d.setups.Listen == cfg.Listen.HTTP {
+		owner.Since = d.setups.ListenSince
+	}
 	var checks []Check
 	for _, l := range []struct{ key, raw string }{
 		{"grpc", cfg.Listen.GRPC}, {"http", cfg.Listen.HTTP}, {"status", cfg.Listen.Status},
 	} {
 		addr, _ := config.Expand(l.raw, d.lookup) // Validate passed, so it expands
-		checks = append(checks, d.listenCheck(l.key, addr, statusAddr, running))
+		checks = append(checks, d.listenCheck(l.key, addr, owner, running))
 	}
 	return checks
 }
 
 // listenCheck blames an Ember only for an address in use, and calls it yours only as setup does: your Ember answers
-// on listen.status and started after setup last applied the config.
-func (d *doctor) listenCheck(key, addr, statusAddr string, running *Agent) Check {
+// on listen.status and, when setup applied this listen.http, started after it first did.
+func (d *doctor) listenCheck(key, addr string, owner setup.PortOwner, running *Agent) Check {
 	id := "listen." + key
 	elsewhere := fmt.Sprintf("set listen.%s in config.yaml to a free address", key)
 	err := d.network.CheckPort(addr, setup.PortOwner{})
@@ -55,7 +59,7 @@ func (d *doctor) listenCheck(key, addr, statusAddr string, running *Agent) Check
 		return Check{ID: id, Status: Fail, Message: fmt.Sprintf("%s is held by the Ember of user %q (pid %d)", addr, running.User, running.PID),
 			Fix: "ask that user to stop it, or " + elsewhere}
 	}
-	if err := d.network.CheckPort(addr, setup.PortOwner{StatusAddr: statusAddr, Since: d.setups.Latest}); err != nil {
+	if err := d.network.CheckPort(addr, owner); err != nil {
 		return Check{ID: id, Status: Fail, Message: err.Error(), Fix: "stop the process holding it, or " + elsewhere}
 	}
 	return Check{ID: id, Status: OK, Message: fmt.Sprintf("%s is held by your Ember (pid %d)", addr, running.PID)}

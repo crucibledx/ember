@@ -37,3 +37,59 @@ func TestOverrides(t *testing.T) {
 		t.Errorf("Overrides() = %+v, want %+v", got, want)
 	}
 }
+
+// rendered is what renderShells writes for changes, as files a later Check reads.
+func rendered(t *testing.T, emberHome string, env harness.Env, changes []harness.Change) memFiles {
+	t.Helper()
+	b := &builder{req: Request{EmberHome: emberHome, Env: env}, files: memFiles{data: map[string][]byte{}}, edits: map[string]*Edit{}}
+	b.shell = changes
+	if _, err := b.renderShells(); err != nil {
+		t.Fatal(err)
+	}
+	files := memFiles{data: map[string][]byte{}}
+	for path, edit := range b.edits {
+		files.data[path] = edit.After
+	}
+	return files
+}
+
+func TestCheckReadsEachEnvScriptOfTheOS(t *testing.T) {
+	emberHome := filepath.Join(string(filepath.Separator), "home", ".ember")
+	endpoint := harness.Change{Target: harness.EnvShell, Key: "FAKE_ENDPOINT", Value: "http://127.0.0.1:4318"}
+	list := harness.Change{Target: harness.EnvShell, Key: "FAKE_ATTRIBUTES", Value: "ember=1", MergeList: true}
+	changes := []harness.Change{endpoint, list}
+	unix := harness.Env{OS: "linux", Getenv: func(string) string { return "" }}
+	windows := harness.Env{OS: "windows", Getenv: func(string) string { return "" }}
+	fish := filepath.Join(emberHome, "env.fish")
+	for _, c := range []struct {
+		name  string
+		env   harness.Env
+		edit  func(memFiles)
+		wants []Mismatch
+	}{
+		{name: "every script as setup wrote it", env: unix, edit: func(memFiles) {}},
+		{name: "env.fish with another value", env: unix,
+			edit: func(f memFiles) {
+				f.data[fish] = []byte("set -gx FAKE_ENDPOINT 'http://elsewhere'\nset -gx FAKE_ATTRIBUTES 'other=1'\n")
+			},
+			wants: []Mismatch{{Change: endpoint, Where: fish, Current: "http://elsewhere"}, {Change: list, Where: fish, Current: "other=1"}}},
+		{name: "env.ps1 alone on Windows", env: windows, edit: func(f memFiles) {
+			delete(f.data, filepath.Join(emberHome, "env.sh"))
+			delete(f.data, fish)
+		}},
+		{name: "no env.ps1 on Windows", env: windows, edit: func(f memFiles) { delete(f.data, filepath.Join(emberHome, "env.ps1")) },
+			wants: []Mismatch{{Change: endpoint, Where: filepath.Join(emberHome, "env.ps1")}, {Change: list, Where: filepath.Join(emberHome, "env.ps1")}}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			files := rendered(t, emberHome, c.env, changes)
+			c.edit(files)
+			got, err := Check(emberHome, c.env, files, changes)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got, c.wants) {
+				t.Errorf("Check() = %+v, want %+v", got, c.wants)
+			}
+		})
+	}
+}

@@ -215,6 +215,15 @@ func TestDoctor(t *testing.T) {
 		if o := owners[len(owners)-1]; o.StatusAddr != de.statusAddr || !o.Since.Equal(setupNow) {
 			t.Errorf("owner %+v, want status %s since %s", o, de.statusAddr, setupNow)
 		}
+		// A later setup that kept listen.http leaves the Ember started after the first one as the owner.
+		de.Now = func() time.Time { return setupNow.Add(30 * time.Minute) }
+		if res := de.run("--profile"); res.code != 0 {
+			t.Fatalf("setup --profile: exit %d\n%s", res.code, res.stderr)
+		}
+		wantLine(t, de.doctor().stdout, doctor.OK, "listen.http", de.http+" is held by your Ember (pid 4242)")
+		if o := owners[len(owners)-1]; !o.Since.Equal(setupNow) {
+			t.Errorf("owner after a later setup %+v, want since %s", o, setupNow)
+		}
 		de.CheckPort = func(addr string, _ setup.PortOwner) error { return portInUse(addr + " is in use by another process") }
 		wantLine(t, de.doctor().stdout, doctor.Fail, "listen.grpc", de.grpc+" is in use by another process", "Fix: stop the process holding it")
 		de.CheckPort = func(addr string, _ setup.PortOwner) error {
@@ -238,6 +247,12 @@ func TestDoctor(t *testing.T) {
 		wantCode(t, res, 1)
 		wantLine(t, res.stdout, doctor.Fail, "setup.fake", fmt.Sprintf(`FAKE_OTEL_ENDPOINT in %s is "http://elsewhere" (want "http://%s")`, daemonEnv, de.http),
 			"Fix: rerun ember setup")
+		writeFile(t, daemonEnv, "FAKE_OTEL_ENDPOINT=http://user:s3cret@elsewhere/?token=tok3n\n")
+		res = de.doctor()
+		wantLine(t, res.stdout, doctor.Fail, "setup.fake", fmt.Sprintf(`FAKE_OTEL_ENDPOINT in %s is "http://elsewhere/"`, daemonEnv))
+		if strings.Contains(res.stdout, "s3cret") || strings.Contains(res.stdout, "tok3n") {
+			t.Errorf("doctor printed the credentials of a setting:\n%s", res.stdout)
+		}
 		if err := os.Remove(filepath.Join(de.emberHome, "env.sh")); err != nil {
 			t.Fatal(err)
 		}
@@ -297,7 +312,7 @@ func TestDoctor(t *testing.T) {
 	})
 
 	t.Run("a session after setup without native telemetry warns, naming the missing step", func(t *testing.T) {
-		envSh := filepath.Join("HOME", ".ember", "env.sh")
+		envSh := "HOME/.ember/env.sh"
 		for _, c := range []struct {
 			name, env  string
 			factoryApp bool
@@ -358,6 +373,38 @@ func TestDoctor(t *testing.T) {
 			t.Fatal(err)
 		}
 		wantLine(t, de.doctor().stdout, doctor.Fail, "content.fake", "cannot read its settings", "Fix: make the file readable")
+	})
+
+	t.Run("a session with only unreadable records counts toward the parser share", func(t *testing.T) {
+		de := newDoctorEnv(t)
+		writeFile(t, filepath.Join(de.home, ".factory", "sessions", "project", "s.jsonl"), "not json\nnot json either\n")
+		wantLine(t, de.doctor().stdout, doctor.Warn, "parser.droid", "skipped 2 of 2 records (100.0%)")
+	})
+
+	t.Run("an override in a shell profile is named where it is set, without its value", func(t *testing.T) {
+		de := newDoctorEnv(t)
+		de.env["FAKE_OTEL_ENDPOINT"] = "http://" + de.http
+		zshrc := filepath.Join(de.home, ".zshrc")
+		writeFile(t, zshrc, "export FAKE_OTEL_ENDPOINT=http://managed.example\n")
+		de.setStatus(map[string]any{"harnesses": []any{}})
+		res := de.doctor()
+		wantLine(t, res.stdout, doctor.Warn, "native.fake", "Fix: remove the setting that gives FAKE_OTEL_ENDPOINT another value ("+zshrc+")")
+		if strings.Contains(res.stdout, "managed.example") {
+			t.Errorf("doctor printed the overriding value:\n%s", res.stdout)
+		}
+	})
+
+	t.Run("export dials each signal's endpoint, not a shared one every signal overrides", func(t *testing.T) {
+		de := newDoctorEnv(t)
+		closed := "http://" + freeAddr(t)
+		writeFile(t, filepath.Join(de.emberHome, "config.yaml"), fmt.Sprintf("listen: {grpc: %s, http: %s, status: %s}\n"+
+			"export: {endpoint: %q, traces: {endpoint: %[5]q}, metrics: {endpoint: %[5]q}, logs: {endpoint: %[5]q}}\n",
+			de.grpc, de.http, de.statusAddr, closed, de.endpt))
+		res := de.doctor()
+		wantLine(t, res.stdout, doctor.OK, "export", "reachable: "+de.endpt)
+		if strings.Contains(res.stdout, closed) {
+			t.Errorf("doctor dialed the overridden shared endpoint:\n%s", res.stdout)
+		}
 	})
 
 	t.Run("an unreachable export endpoint fails; https checks the certificate", func(t *testing.T) {

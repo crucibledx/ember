@@ -17,13 +17,14 @@ var stackParts = []struct{ name, addr string }{
 	{"tempo", "127.0.0.1:13200"}, {"tempo", "127.0.0.1:14317"},
 }
 
-// export connects to every distinct export endpoint, the shared one and each signal's own.
+// export connects to every distinct endpoint a signal is exported to: its own, else the shared one.
 func (d *doctor) export(ctx context.Context, cfg config.Config) Check {
 	e := cfg.Export
 	caFile, _ := config.Expand(e.TLS.CAFile, d.lookup)
 	var reached, failed []string
 	seen := map[string]bool{}
-	for _, raw := range []string{e.Endpoint, e.Traces.Endpoint, e.Metrics.Endpoint, e.Logs.Endpoint} {
+	for _, signal := range []string{"traces", "metrics", "logs"} {
+		raw := e.For(signal).Endpoint
 		endpoint, _ := config.Expand(raw, d.lookup) // Validate passed, so it expands
 		if endpoint == "" || seen[endpoint] {
 			continue

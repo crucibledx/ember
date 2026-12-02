@@ -185,7 +185,7 @@ func (droidAdapter) Parse(fsys fs.FS, ref SessionRef) (Run, error) {
 
 	records, skipped := droidScanRecords(data, &start, &startedAt, &endedAt, &model, &turnTimes, calls)
 	if startedAt.IsZero() {
-		return Run{}, fmt.Errorf("parse droid session %q: %w", ref.RunID, ErrNoRecords)
+		return Run{Records: records, Skipped: skipped}, fmt.Errorf("parse droid session %q: %w", ref.RunID, ErrNoRecords)
 	}
 
 	kind, workstreamID := droidKindAndWorkstream(settings, ref.RunID, hasInvocation)

@@ -17,8 +17,9 @@ type Mismatch struct {
 	Where, Current string
 }
 
-// Check lists the changes that are not in place. Shell variables are read from EMBER_HOME/env.sh, which setup writes
-// for every shell; whether a running harness has them in its environment is not something files can tell.
+// Check lists the changes that are not in place, at most one mismatch per change. Shell variables are read from the
+// scripts setup writes for the shells of this OS (env.sh and env.fish, or env.ps1 on Windows), naming the first that
+// lacks the value; whether a running harness has them in its environment is not something files can tell.
 func Check(emberHome string, env harness.Env, files Files, changes []harness.Change) ([]Mismatch, error) {
 	b := &builder{req: Request{EmberHome: emberHome, Env: env}, files: files, edits: map[string]*Edit{}}
 	var out []Mismatch
@@ -26,32 +27,51 @@ func Check(emberHome string, env harness.Env, files Files, changes []harness.Cha
 		if len(change.OS) > 0 && !slices.Contains(change.OS, env.OS) {
 			continue
 		}
-		current, where, err := b.setting(change)
+		m, differs, err := b.mismatch(change)
 		if err != nil {
 			return nil, err
 		}
-		if !holds(current, change) {
-			out = append(out, Mismatch{Change: change, Where: where, Current: current})
+		if differs {
+			out = append(out, m)
 		}
 	}
 	return out, nil
 }
 
-func (b *builder) setting(change harness.Change) (string, string, error) {
-	if change.Target == harness.EnvShell {
-		path := filepath.Join(b.req.EmberHome, "env.sh")
+// shellScript is an env script setup writes: how a variable is read from it and how it quotes a value.
+type shellScript struct {
+	name  string
+	value func([]byte, string) (string, bool)
+	quote func(string) string
+}
+
+func (b *builder) mismatch(change harness.Change) (Mismatch, bool, error) {
+	if change.Target != harness.EnvShell {
+		values, err := b.existing(change, change.Key)
+		if err != nil {
+			return Mismatch{}, false, err
+		}
+		m := Mismatch{Change: change, Where: change.Path}
+		if len(values) > 0 {
+			m.Current, m.Where = values[0].value, values[0].where
+		}
+		return m, !holds(m.Current, change, nil), nil
+	}
+	scripts := []shellScript{{"env.sh", envValue, shQuote}, {"env.fish", fishValue, fishQuote}}
+	if b.req.Env.OS == "windows" {
+		scripts = []shellScript{{"env.ps1", psValue, psQuote}}
+	}
+	for _, s := range scripts {
+		path := filepath.Join(b.req.EmberHome, s.name)
 		data, err := b.content(path)
 		if err != nil {
-			return "", "", err
+			return Mismatch{}, false, err
 		}
-		value, _ := envValue(data, change.Key)
-		return value, path, nil
+		if value, _ := s.value(data, change.Key); !holds(value, change, s.quote) {
+			return Mismatch{Change: change, Where: path, Current: value}, true, nil
+		}
 	}
-	values, err := b.existing(change, change.Key)
-	if err != nil || len(values) == 0 {
-		return "", change.Path, err
-	}
-	return values[0].value, values[0].where, nil
+	return Mismatch{}, false, nil
 }
 
 // Overrides lists the shell variables among changes that the environment or a shell profile sets to another value. A
@@ -76,14 +96,14 @@ func Overrides(env harness.Env, files Files, changes []harness.Change) ([]Mismat
 	return out, nil
 }
 
-// holds reports whether current carries change's value. A merged list only needs to contain it; env.sh writes one
-// as a shell expression ending in the quoted value.
-func holds(current string, change harness.Change) bool {
+// holds reports whether current carries change's value. A merged list only needs to contain it; an env script writes
+// one as an expression holding the value quoted for its shell, quote.
+func holds(current string, change harness.Change, quote func(string) string) bool {
 	switch {
 	case !change.MergeList:
 		return current == change.Value
-	case change.Target == harness.EnvShell:
-		return strings.HasSuffix(current, shQuote(change.Value))
+	case quote != nil:
+		return strings.Contains(current, quote(change.Value))
 	}
 	return slices.Contains(strings.Split(current, ","), change.Value)
 }
@@ -93,6 +113,10 @@ func holds(current string, change harness.Change) bool {
 type Setups struct {
 	Latest time.Time
 	Files  []string
+	// Listen is the listen.http the latest setup applied, and ListenSince when it was first applied; an Ember started
+	// before then cannot be listening there.
+	Listen      string
+	ListenSince time.Time
 }
 
 // ReadSetups reads the backup manifests under EMBER_HOME/backups.
@@ -115,5 +139,10 @@ func ReadSetups(files Files, emberHome string) (Setups, error) {
 	if err != nil {
 		return Setups{}, fmt.Errorf("read the setup backups: %w", err)
 	}
+	a, err := readApplied(files, emberHome)
+	if err != nil {
+		return Setups{}, fmt.Errorf("read the setup backups: %w", err)
+	}
+	s.Listen, s.ListenSince = a.listen, a.since
 	return s, nil
 }
