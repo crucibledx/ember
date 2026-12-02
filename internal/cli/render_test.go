@@ -95,6 +95,7 @@ func TestRenderConfig(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			got = bytes.ReplaceAll(got, []byte(filepath.Join(home, ".ember")), []byte("EMBER_HOME"))
 			got = bytes.ReplaceAll(got, []byte(home), []byte("HOME"))
 			for _, secret := range []string{"Bearer secret", "acme", "gateway-secret", testHashKey} {
 				if bytes.Contains(got, []byte(secret)) {

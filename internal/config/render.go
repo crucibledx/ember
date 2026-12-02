@@ -21,8 +21,9 @@ var signals = []string{"traces", "metrics", "logs"}
 
 // RenderOptions are the run-time inputs of the rendered collector config.
 type RenderOptions struct {
-	// Home is the user's home directory, where harnesses keep their session files.
-	Home string
+	// EmberHome is the resolved EMBER_HOME, under which the sessions receiver keeps its state. Harness sessions are
+	// found under the user's home, which the receiver finds itself.
+	EmberHome string
 	// Rescan re-emits sessions active within this duration (ember run --rescan); zero keeps the saved state.
 	Rescan time.Duration
 	// Lookup reads the environment the collector will expand `${env:…}` references from.
@@ -100,7 +101,7 @@ func otlpReceiver(cfg Config, auth bool) map[string]any {
 
 func sessionsReceiver(s Sessions, opts RenderOptions) map[string]any {
 	receiver := map[string]any{
-		"home": opts.Home, "poll": s.Poll.String(), "lookback": s.Lookback.String(), "idle": s.Idle.String(),
+		"home": opts.EmberHome, "poll": s.Poll.String(), "lookback": s.Lookback.String(), "idle": s.Idle.String(),
 		"native_grace": s.NativeGrace.String(), "registry": registryID,
 	}
 	if opts.Rescan > 0 {

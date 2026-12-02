@@ -83,6 +83,39 @@ func TestRunRenderedConfigTurnsInternalMetricsOff(t *testing.T) {
 	}
 }
 
+func TestRunKeepsSessionStateInEmberHome(t *testing.T) {
+	// Port 9 (discard) on loopback: nothing leaves the machine.
+	config := "listen: {grpc: 127.0.0.1:0, http: 127.0.0.1:0, status: 127.0.0.1:0}\n" +
+		"export: {endpoint: http://127.0.0.1:9}\nprivacy: {human_identity: off}\n"
+	for name, custom := range map[string]bool{"default": false, "EMBER_HOME": true} {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			emberHome, env := filepath.Join(home, ".ember"), []string(nil)
+			if custom {
+				emberHome = filepath.Join(home, "custom")
+				env = []string{"EMBER_HOME=" + emberHome}
+			}
+			if err := os.MkdirAll(emberHome, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			writeTestFile(t, filepath.Join(emberHome, "config.yaml"), config)
+			run := ember.StartEnv(t, home, env, "run")
+			run.WaitFor(t, "Everything is ready", 30*time.Second)
+			state := filepath.Join(emberHome, "state", "sessions.json")
+			for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+				if _, err := os.Stat(state); err == nil {
+					break
+				} else if time.Now().After(deadline) {
+					t.Fatalf("%s: %v\nstderr: %s", state, err, run.Stderr())
+				}
+			}
+			if _, err := os.Stat(filepath.Join(home, "state")); err == nil {
+				t.Errorf("ember run wrote session state under the user's home, not EMBER_HOME")
+			}
+		})
+	}
+}
+
 func TestRunRefusesAnOpenGatewayWithoutTokenAndTLS(t *testing.T) {
 	home, env := setupHome(t, "127.0.0.1:0")
 	config := "mode: gateway\nlisten: {grpc: 0.0.0.0:0, http: 127.0.0.1:0, status: 127.0.0.1:0}\n" +
