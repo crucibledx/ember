@@ -37,7 +37,9 @@ type Start struct {
 	Path string
 	Args []string
 	// Dir is the child's working directory, so it does not hold on to the directory up ran in.
-	Dir        string
+	Dir string
+	// Env is added to this process's environment for the child.
+	Env        []string
 	StatusAddr string
 	// Wait is how long to wait for the status endpoint; zero means DefaultTimeout.
 	Wait time.Duration
@@ -168,6 +170,9 @@ func launch(logPath string, s Start) (*exec.Cmd, int64, error) {
 	cmd, err := startDetached(func() *exec.Cmd {
 		cmd := exec.Command(s.Path, s.Args...) //nolint:gosec // the path is this binary, from os.Executable
 		cmd.Dir, cmd.Stdout, cmd.Stderr = s.Dir, log, log
+		if len(s.Env) > 0 {
+			cmd.Env = append(os.Environ(), s.Env...)
+		}
 		return cmd
 	})
 	if err != nil {
