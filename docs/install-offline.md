@@ -82,3 +82,17 @@ kill after 10 seconds (on Windows, a kill). It stops only the process `up` recor
 only while that process answers on its status endpoint as your Ember; otherwise it names the pid and leaves it
 running. A pid file whose status address refuses connections, as after a reboot, is stale: `up` and `down` remove it
 without signalling its pid. Nothing restarts Ember after a reboot; run `ember run` from launchd or systemd for that.
+
+## Check the installation
+
+`ember doctor` prints one line per check, `ok`, `warn` or `fail`, with a fix for each problem, and exits 1 when any
+check fails (`--json` prints `{"checks":[{"id","status","message","fix"}]}` instead). It checks that `config.yaml` is
+valid, that your Ember answers on its status endpoint, that each `listen` address is free or held by your Ember (one
+held by another user's Ember fails), and that the export endpoint accepts a connection (with a TLS handshake for
+`https`). For every harness Ember knows, detected or not, it checks that setup's values are in place, that the session
+files are readable, that the parser skips at most 5% of their records (a warning names the harness version), and that
+native telemetry arrived for sessions started after the last setup; when none did, the warning names the missing step,
+such as sourcing `env.sh` or rerunning `ember setup --factory-app`. It warns when content capture is on, fails on
+unreadable attribution files and, with `stack: true`, on a missing or stopped local stack, and shows the hash key id
+(never the key) and the attribute keys the privacy filter dropped, with counts. On a gateway it warns about
+`gateway.insecure: true` and fails when agents send a different hash key id.

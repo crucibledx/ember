@@ -1,0 +1,109 @@
+package doctor
+
+import (
+	"context"
+	"fmt"
+	"net/url"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/crucibledx/ember/internal/config"
+)
+
+// stackParts are the local stack's programs and the fixed loopback addresses they answer on (spec 0001 §14).
+var stackParts = []struct{ name, addr string }{
+	{"grafana", "127.0.0.1:13000"}, {"prometheus", "127.0.0.1:19090"}, {"loki", "127.0.0.1:13100"},
+	{"tempo", "127.0.0.1:13200"}, {"tempo", "127.0.0.1:14317"},
+}
+
+// export connects to every distinct export endpoint, the shared one and each signal's own.
+func (d *doctor) export(ctx context.Context, cfg config.Config) Check {
+	e := cfg.Export
+	caFile, _ := config.Expand(e.TLS.CAFile, d.lookup)
+	var reached, failed []string
+	seen := map[string]bool{}
+	for _, raw := range []string{e.Endpoint, e.Traces.Endpoint, e.Metrics.Endpoint, e.Logs.Endpoint} {
+		endpoint, _ := config.Expand(raw, d.lookup) // Validate passed, so it expands
+		if endpoint == "" || seen[endpoint] {
+			continue
+		}
+		seen[endpoint] = true
+		if err := d.network.Reach(ctx, endpoint, caFile); err != nil {
+			failed = append(failed, fmt.Sprintf("%s (%v)", shownURL(endpoint), err))
+			continue
+		}
+		reached = append(reached, shownURL(endpoint))
+	}
+	if len(failed) > 0 {
+		return Check{ID: "export", Status: Fail, Message: "cannot reach " + strings.Join(failed, ", "),
+			Fix: "check export.endpoint in config.yaml, the network and any proxy; for a certificate error set export.tls.ca_file"}
+	}
+	return Check{ID: "export", Status: OK, Message: "reachable: " + strings.Join(reached, ", ")}
+}
+
+// shownURL drops the parts of a URL that may carry credentials.
+func shownURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "(an endpoint that is not a URL)"
+	}
+	u.User, u.RawQuery, u.Fragment = nil, "", ""
+	return u.String()
+}
+
+func contentCheck(cfg config.Config) Check {
+	if cfg.Privacy.Content {
+		return Check{ID: "content.ember", Status: Warn,
+			Message: "privacy.content is true in config.yaml: prompts, tool inputs and results leave the machine",
+			Fix:     "set privacy.content: false in config.yaml, rerun ember setup and restart Ember"}
+	}
+	return Check{ID: "content.ember", Status: OK, Message: "content capture is off in config.yaml"}
+}
+
+func (d *doctor) attribution(cfg config.Config) Check {
+	files := cfg.Attribution.Files
+	if len(files) == 0 {
+		return Check{ID: "attribution", Status: OK, Message: "no attribution files configured"}
+	}
+	var failed []string
+	for _, f := range files {
+		path, _ := config.Expand(f.Path, d.lookup)
+		if _, err := d.files.ReadFile(path); err != nil {
+			failed = append(failed, err.Error())
+		}
+	}
+	if len(failed) > 0 {
+		return Check{ID: "attribution", Status: Fail, Message: "cannot read " + strings.Join(failed, "; "),
+			Fix: "fix the path in attribution.files of config.yaml, or make the file readable by this user"}
+	}
+	return Check{ID: "attribution", Status: OK, Message: fmt.Sprintf("%d attribution files readable", len(files))}
+}
+
+func (d *doctor) stack(ctx context.Context, cfg config.Config) []Check {
+	if !cfg.Stack {
+		return []Check{{ID: "stack", Status: OK, Message: "not configured (stack: false)"}}
+	}
+	const later = "or rerun ember setup --endpoint URL to export elsewhere"
+	dir := filepath.Join(d.req.EmberHome, "stack")
+	var missing, down []string
+	for _, p := range stackParts {
+		if _, err := d.files.Perm(filepath.Join(dir, p.name)); err != nil && !slices.Contains(missing, p.name) {
+			missing = append(missing, p.name)
+		}
+		if err := d.network.Reach(ctx, "http://"+p.addr, ""); err != nil {
+			down = append(down, p.name+" on "+p.addr)
+		}
+	}
+	binaries := Check{ID: "stack.binaries", Status: OK, Message: "the stack's programs are in " + dir}
+	if len(missing) > 0 {
+		binaries = Check{ID: "stack.binaries", Status: Fail, Message: fmt.Sprintf("%s lacks %s", dir, strings.Join(missing, ", ")),
+			Fix: "install the local stack there (this build does not download it), " + later}
+	}
+	running := Check{ID: "stack.running", Status: OK, Message: "the local stack answers on 127.0.0.1"}
+	if len(down) > 0 {
+		running = Check{ID: "stack.running", Status: Fail, Message: "the local stack is not running: nothing answers for " + strings.Join(down, ", "),
+			Fix: "start the local stack (this build's ember up does not start it), " + later}
+	}
+	return []Check{binaries, running}
+}

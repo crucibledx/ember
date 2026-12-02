@@ -38,7 +38,9 @@ type System struct {
 	// CheckPort says why Ember cannot listen on addr, or returns nil when addr is free or held by the Ember owner
 	// describes.
 	CheckPort func(addr string, owner setup.PortOwner) error
-	Files     setup.Files
+	// Dial opens a network connection; doctor uses it to reach the export endpoint and the local stack.
+	Dial  func(ctx context.Context, network, address string) (net.Conn, error)
+	Files setup.Files
 	// Executable is the ember binary that up starts as `ember run`.
 	Executable func() (string, error)
 	// DaemonTimeout is how long up waits for the status endpoint and down for the exit; zero means 10 s.
@@ -51,7 +53,7 @@ func NewSystem() System {
 		OS: runtime.GOOS, UserHomeDir: os.UserHomeDir, Getenv: os.Getenv, LookupEnv: os.LookupEnv, Setenv: os.Setenv,
 		LookPath: exec.LookPath,
 		Command:  runCommand, Now: time.Now, Rand: rand.Reader, Adapters: harness.Adapters,
-		CheckPort: checkPort, Files: osFiles{}, Executable: os.Executable,
+		CheckPort: checkPort, Dial: (&net.Dialer{}).DialContext, Files: osFiles{}, Executable: os.Executable,
 	}
 }
 

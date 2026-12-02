@@ -18,6 +18,11 @@ var onlyRef = regexp.MustCompile(`^\$\{env:([A-Za-z_][A-Za-z0-9_]*)\}$`)
 // bareRef matches the collector's short `${NAME}` form, which Ember asks to write as `${env:NAME}`.
 var bareRef = regexp.MustCompile(`^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$`)
 
+// Expand is expand for callers outside this package, such as doctor reading the addresses it probes.
+func Expand(value string, lookup Lookup) (string, error) {
+	return expand(value, lookup)
+}
+
 // expand replaces each `${env:…}` reference in value the way the collector does, so validation sees what the
 // collector will run with. It names the first referenced variable that is unset and has no default.
 func expand(value string, lookup Lookup) (string, error) {

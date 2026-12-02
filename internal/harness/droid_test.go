@@ -123,6 +123,10 @@ func TestDroidParse(t *testing.T) {
 		if run.Cwd != "/workspace/agent" || run.Owner != "owner-1" || run.HostID != "host-1" {
 			t.Errorf("unexpected session metadata: %+v", run)
 		}
+		// The malformed line and the record with a bad timestamp are the two skipped.
+		if run.Records != 7 || run.Skipped != 2 {
+			t.Errorf("records %d, skipped %d; want 7 and 2", run.Records, run.Skipped)
+		}
 	})
 
 	t.Run("Task subagent uses first invocation", func(t *testing.T) {
