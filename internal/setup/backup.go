@@ -80,7 +80,7 @@ func Apply(plan Plan, files Files, emberHome string, now time.Time) (string, err
 		return "", nil
 	}
 	dir := filepath.Join(emberHome, "backups", now.UTC().Format(backupLayout))
-	manifest := Manifest{Version: manifestVersion, CreatedAt: now.UTC(), ListenHTTP: plan.Config.Listen.HTTP, Changes: plan.Applied}
+	manifest := Manifest{Version: manifestVersion, CreatedAt: now.UTC(), ListenHTTP: plan.Config.Listen.HTTP}
 	for i, edit := range plan.Edits {
 		entry := ManifestFile{Path: edit.Path, Existed: edit.Existed, After: digest(edit.After), Perm: uint32(edit.Perm)}
 		if edit.Existed {
@@ -95,12 +95,31 @@ func Apply(plan Plan, files Files, emberHome string, now time.Time) (string, err
 	if err := writeManifest(files, dir, manifest); err != nil {
 		return "", err
 	}
-	for _, edit := range plan.Edits {
+	// Values are recorded as Ember's only once their file is written: a later setup overwrites recorded values.
+	for i, edit := range plan.Edits {
 		if err := files.WriteFile(edit.Path, edit.After, edit.Perm); err != nil {
+			manifest.Changes = written(plan, plan.Edits[i:])
+			_ = writeManifest(files, dir, manifest)
 			return dir, fmt.Errorf("write %s: %w; run ember setup --undo to restore the files already written", edit.Path, err)
 		}
 	}
-	return dir, nil
+	manifest.Changes = plan.Applied
+	return dir, writeManifest(files, dir, manifest)
+}
+
+// written returns the plan's applied values whose file is not among unwritten. Shell values live in the env script.
+func written(plan Plan, unwritten []Edit) []AppliedChange {
+	var changes []AppliedChange
+	for _, change := range plan.Applied {
+		path := change.Path
+		if change.Target == harness.EnvShell {
+			path = plan.EnvScript
+		}
+		if !slices.ContainsFunc(unwritten, func(e Edit) bool { return e.Path == path }) {
+			changes = append(changes, change)
+		}
+	}
+	return changes
 }
 
 // eachManifest calls visit with each backup directory under EMBER_HOME/backups and its manifest, newest first, until
@@ -174,24 +193,17 @@ func readApplied(files Files, emberHome string) (applied, error) {
 // Undo restores the files of the latest setup not yet undone. A file edited since that setup is refused unless force
 // is set; the backup stays undoable until nothing is refused.
 func Undo(files Files, emberHome string, force bool) (UndoResult, error) {
-	var result UndoResult
-	var restoreErr error
-	found := false
-	err := eachManifest(files, emberHome, func(dir string, manifest Manifest) bool {
+	result, err := UndoResult{}, ErrNothingToUndo
+	if walkErr := eachManifest(files, emberHome, func(dir string, manifest Manifest) bool {
 		if manifest.Undone {
 			return false
 		}
-		found = true
-		result, restoreErr = restore(files, dir, manifest, force)
+		result, err = restore(files, dir, manifest, force)
 		return true
-	})
-	if err != nil {
-		return UndoResult{}, err
+	}); walkErr != nil {
+		return UndoResult{}, walkErr
 	}
-	if !found {
-		return UndoResult{}, ErrNothingToUndo
-	}
-	return result, restoreErr
+	return result, err
 }
 
 func restore(files Files, dir string, manifest Manifest, force bool) (UndoResult, error) {
