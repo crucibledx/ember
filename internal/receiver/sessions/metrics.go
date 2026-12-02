@@ -35,7 +35,7 @@ func metricResourceKey(resource pmetric.ResourceMetrics) string {
 	return ""
 }
 func (c *core) emitMetrics(ctx context.Context, forest *tree.Forest, now time.Time) error {
-	out := c.metricState.Metrics(forest, c.emitConfig, now)
+	out := c.metricState.Metrics(forest, c.emitConfig(), now)
 	signatures := map[string]string{}
 	for _, resource := range out.ResourceMetrics().All() {
 		id := metricResourceKey(resource)

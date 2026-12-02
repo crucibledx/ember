@@ -51,6 +51,9 @@ func TestReceiverEmitsResourceAndMCPSplit(t *testing.T) {
 	for _, batch := range sinks.logs.AllLogs() {
 		for _, resource := range batch.ResourceLogs().All() {
 			resources = append(resources, resource.Resource().Attributes())
+			for _, scope := range resource.ScopeLogs().All() {
+				scopeVersions = append(scopeVersions, scope.Scope().Version())
+			}
 		}
 	}
 	for _, batch := range sinks.metrics.AllMetrics() {
@@ -61,8 +64,8 @@ func TestReceiverEmitsResourceAndMCPSplit(t *testing.T) {
 			}
 		}
 	}
-	if len(resources) < 3 {
-		t.Fatalf("got %d resources, want one per signal", len(resources))
+	if sinks.traces.SpanCount() == 0 || sinks.logs.LogRecordCount() == 0 || sinks.metrics.DataPointCount() == 0 {
+		t.Fatalf("spans=%d logs=%d points=%d, want every signal emitted", sinks.traces.SpanCount(), sinks.logs.LogRecordCount(), sinks.metrics.DataPointCount())
 	}
 	for _, attrs := range resources {
 		for key, value := range want {

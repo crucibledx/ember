@@ -34,7 +34,7 @@ func newSessionReceiver(config *Config, logger *zap.Logger, version string) *ses
 	if err != nil && logger != nil {
 		logger.Warn("host name unavailable, runs without a host id get no host.name", zap.Error(err))
 	}
-	core.emitConfig = newEmitConfig(version, hostName, core.adapters)
+	core.resource = newResource(version, hostName)
 	return &sessionReceiver{config: config, core: core}
 }
 func (r *sessionReceiver) Start(ctx context.Context, host component.Host) error {
