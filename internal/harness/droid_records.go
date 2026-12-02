@@ -12,23 +12,32 @@ type droidSessionStart struct {
 	Cwd, Owner, HostID string
 }
 
-func droidScanRecords(data []byte, start *droidSessionStart, startedAt, endedAt *time.Time, model *string, turnTimes *[]time.Time, calls map[string]ToolCall) {
+// droidScanRecords reads the session's records and counts the non-blank lines it read and those it could not use.
+func droidScanRecords(data []byte, start *droidSessionStart, startedAt, endedAt *time.Time, model *string, turnTimes *[]time.Time, calls map[string]ToolCall) (records, skipped int) {
 	for _, line := range strings.Split(string(data), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		records++
 		var envelope struct {
 			Type      string `json:"type"`
 			Timestamp string `json:"timestamp"`
 		}
 		if json.Unmarshal([]byte(line), &envelope) != nil || envelope.Type == "" {
+			skipped++
 			continue
 		}
 		if envelope.Type == "session_start" {
 			if parsed, ok := droidParseSessionStart([]byte(line)); ok {
 				*start = parsed
+			} else {
+				skipped++
 			}
 			continue
 		}
 		at, err := time.Parse(time.RFC3339Nano, envelope.Timestamp)
 		if err != nil {
+			skipped++
 			continue
 		}
 		if startedAt.IsZero() || at.Before(*startedAt) {
@@ -37,10 +46,11 @@ func droidScanRecords(data []byte, start *droidSessionStart, startedAt, endedAt 
 		if endedAt.IsZero() || at.After(*endedAt) {
 			*endedAt = at
 		}
-		if envelope.Type == "message" {
-			droidApplyMessage([]byte(line), at, model, turnTimes, calls)
+		if envelope.Type == "message" && !droidApplyMessage([]byte(line), at, model, turnTimes, calls) {
+			skipped++
 		}
 	}
+	return records, skipped
 }
 
 func droidParseSessionStart(data []byte) (droidSessionStart, bool) {
@@ -61,7 +71,8 @@ func droidParseSessionStart(data []byte) (droidSessionStart, bool) {
 	return start, true
 }
 
-func droidApplyMessage(data []byte, at time.Time, model *string, turnTimes *[]time.Time, calls map[string]ToolCall) {
+// droidApplyMessage reports false for a message whose content is not a list of blocks, which a format change shows as.
+func droidApplyMessage(data []byte, at time.Time, model *string, turnTimes *[]time.Time, calls map[string]ToolCall) bool {
 	var record struct {
 		Message struct {
 			Role    string          `json:"role"`
@@ -70,11 +81,11 @@ func droidApplyMessage(data []byte, at time.Time, model *string, turnTimes *[]ti
 		} `json:"message"`
 	}
 	if json.Unmarshal(data, &record) != nil {
-		return
+		return false
 	}
 	var content *[]json.RawMessage
 	if json.Unmarshal(record.Message.Content, &content) != nil || content == nil {
-		return
+		return false
 	}
 	role := record.Message.Role
 	if role == "assistant" {
@@ -97,6 +108,7 @@ func droidApplyMessage(data []byte, at time.Time, model *string, turnTimes *[]ti
 			droidApplyToolResult(raw, role, at, calls)
 		}
 	}
+	return true
 }
 
 func droidApplyToolUse(raw json.RawMessage, role string, at time.Time, calls map[string]ToolCall) {

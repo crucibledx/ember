@@ -72,4 +72,8 @@ type Run struct {
 	Branch string
 	Owner  string
 	HostID string
+
+	// Records counts the records the parser read from the session files and Skipped those it could not use; doctor
+	// warns when more than 5% are skipped, which usually means the harness changed its format.
+	Records, Skipped int
 }

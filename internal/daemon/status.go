@@ -11,14 +11,24 @@ import (
 	"time"
 )
 
-// Status is the part of the `ember` extension's GET /status answer that up, down and setup read.
+// Status is the part of the `ember` extension's GET /status answer that up, down, setup and doctor read.
 type Status struct {
 	Version string `json:"version"`
 	Mode    string `json:"mode"`
 	PID     int    `json:"pid"`
 	User    string `json:"user"`
 	// Uptime is nil when the answer has no uptime_s.
-	Uptime *int64 `json:"uptime_s"`
+	Uptime          *int64 `json:"uptime_s"`
+	HashKeyID       string `json:"hash_key_id"`
+	HashKeyMismatch uint64 `json:"hash_key_mismatch"`
+	Harnesses       []struct {
+		Name           string     `json:"name"`
+		NativeLastSeen *time.Time `json:"native_last_seen"`
+	} `json:"harnesses"`
+	Dropped []struct {
+		Key   string `json:"key"`
+		Count uint64 `json:"count"`
+	} `json:"dropped"`
 }
 
 // Mine reports whether the Ember that answered runs as the current user.

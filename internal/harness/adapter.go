@@ -18,7 +18,8 @@ type Adapter interface {
 	Detect(env Env) Detection
 	Setup(env Env, opts SetupOptions) []Change
 	Sessions(env Env) ([]SessionRef, error)
-	// Parse wraps ErrNoRecords when the session has no records yet, so the core does not report it as a failure.
+	// Parse wraps ErrNoRecords when the session has no records yet, so the core does not report it as a failure; the
+	// Run it returns then holds only Records and Skipped.
 	Parse(fsys fs.FS, ref SessionRef) (Run, error)
 	Mapping() Mapping
 }

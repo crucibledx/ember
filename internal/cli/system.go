@@ -38,7 +38,9 @@ type System struct {
 	// CheckPort says why Ember cannot listen on addr, or returns nil when addr is free or held by the Ember owner
 	// describes.
 	CheckPort func(addr string, owner setup.PortOwner) error
-	Files     setup.Files
+	// Dial opens a network connection; doctor uses it to reach the export endpoint and the local stack.
+	Dial  func(ctx context.Context, network, address string) (net.Conn, error)
+	Files setup.Files
 	// Executable is the ember binary that up starts as `ember run`.
 	Executable func() (string, error)
 	// DaemonTimeout is how long up waits for the status endpoint and down for the exit; zero means 10 s.
@@ -51,7 +53,7 @@ func NewSystem() System {
 		OS: runtime.GOOS, UserHomeDir: os.UserHomeDir, Getenv: os.Getenv, LookupEnv: os.LookupEnv, Setenv: os.Setenv,
 		LookPath: exec.LookPath,
 		Command:  runCommand, Now: time.Now, Rand: rand.Reader, Adapters: harness.Adapters,
-		CheckPort: checkPort, Files: osFiles{}, Executable: os.Executable,
+		CheckPort: checkPort, Dial: (&net.Dialer{}).DialContext, Files: osFiles{}, Executable: os.Executable,
 	}
 }
 
@@ -99,17 +101,24 @@ func checkPort(addr string, owner setup.PortOwner) error {
 		return fmt.Errorf("cannot listen on %s: %w", addr, err)
 	}
 	if owner.StatusAddr == "" {
-		return fmt.Errorf("%s is in use by another process", addr)
+		return portInUse(addr + " is in use by another process")
 	}
 	started, own := ownEmberStart(owner.StatusAddr)
 	switch {
 	case !own:
-		return fmt.Errorf("%s is in use by another process", addr)
+		return portInUse(addr + " is in use by another process")
 	case started.Before(owner.Since):
-		return fmt.Errorf("%s is in use, and the Ember answering at %s started before setup applied this address, so another process holds it", addr, owner.StatusAddr)
+		return portInUse(fmt.Sprintf("%s is in use, and the Ember answering at %s started before setup applied this address, so another process holds it", addr, owner.StatusAddr))
 	}
 	return nil
 }
+
+// portInUse is a checkPort error for an address another process listens on.
+type portInUse string
+
+func (e portInUse) Error() string { return string(e) }
+
+func (portInUse) Is(target error) bool { return target == setup.ErrPortInUse }
 
 // ownEmberStart reports whether the Ember answering at statusAddr runs as the current user and, if so, when it
 // started. Uptime is in whole seconds, so the start may be up to a second late, never early.

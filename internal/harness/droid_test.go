@@ -123,6 +123,10 @@ func TestDroidParse(t *testing.T) {
 		if run.Cwd != "/workspace/agent" || run.Owner != "owner-1" || run.HostID != "host-1" {
 			t.Errorf("unexpected session metadata: %+v", run)
 		}
+		// The malformed line and the record with a bad timestamp are the two skipped.
+		if run.Records != 7 || run.Skipped != 2 {
+			t.Errorf("records %d, skipped %d; want 7 and 2", run.Records, run.Skipped)
+		}
 	})
 
 	t.Run("Task subagent uses first invocation", func(t *testing.T) {
@@ -143,6 +147,17 @@ func TestDroidParse(t *testing.T) {
 `, `{}`)
 		if run.LLMTurns != 0 || len(run.TurnTimes) != 0 || run.Model != "" {
 			t.Errorf("null-content assistant changed turns or model: %+v", run)
+		}
+		if run.Records != 2 || run.Skipped != 1 {
+			t.Errorf("records %d, skipped %d; want 2 and 1", run.Records, run.Skipped)
+		}
+	})
+	t.Run("message content that is not a list of blocks counts as skipped", func(t *testing.T) {
+		run := droidParseSynthetic(t, `{"type":"message","timestamp":"2026-11-11T10:00:00Z","message":{"role":"assistant","content":"text"}}
+{"type":"message","timestamp":"2026-11-11T10:01:00Z","message":{"role":"user","content":[]}}
+`, `{}`)
+		if run.Records != 2 || run.Skipped != 1 {
+			t.Errorf("records %d, skipped %d; want 2 and 1", run.Records, run.Skipped)
 		}
 	})
 
