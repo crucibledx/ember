@@ -469,6 +469,12 @@ func TestSetupLifecycle(t *testing.T) {
 			t.Errorf("export.env mode %v (err %v), want 0600", info.Mode(), err)
 		}
 		mustContain(t, "export.env", readFile(t, exportEnv), "EMBER_HASH_KEY=copied-from-another-machine\n")
+		if r := ts.run("--undo"); r.code != 0 || !strings.Contains(r.stdout, exportEnv) {
+			t.Fatalf("--undo: exit %d\n%s%s", r.code, r.stdout, r.stderr)
+		}
+		if info, err := os.Stat(exportEnv); err != nil || info.Mode().Perm() != 0o644 {
+			t.Errorf("export.env mode after --undo %v (err %v), want 0644", info.Mode(), err)
+		}
 	})
 
 	t.Run("an edited file keeps its mode", func(t *testing.T) {

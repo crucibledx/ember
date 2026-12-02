@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -19,7 +20,7 @@ type setupFlags struct {
 	harnesses                                        []string
 	endpoint, hashKeyFile                            string
 	stack, profile, factoryApp, adopt, dryRun, force bool
-	undo                                             bool
+	undo, lookbackSet                                bool
 	lookback                                         time.Duration
 }
 
@@ -30,6 +31,7 @@ func newSetupCommand(sys System) *cobra.Command {
 		Short: "Detect harnesses and point their telemetry at Ember, with backups",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			f.lookbackSet = cmd.Flags().Changed("lookback")
 			return runSetup(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), sys, f)
 		},
 	}
@@ -69,11 +71,13 @@ func runSetup(ctx context.Context, out, errOut io.Writer, sys System, f setupFla
 		return err
 	}
 	if f.dryRun {
-		printPlan(out, plan)
+		if err := printPlan(out, plan); err != nil {
+			return err
+		}
 	}
 	if len(plan.Conflicts) > 0 {
-		printConflicts(errOut, plan.Conflicts)
-		return &exitError{code: 2, err: errors.New("setup found conflicts; nothing was written")}
+		conflicts := errors.New("setup found conflicts; nothing was written")
+		return &exitError{code: 2, err: errors.Join(conflicts, printConflicts(errOut, plan.Conflicts))}
 	}
 	if f.dryRun {
 		return nil
@@ -82,13 +86,15 @@ func runSetup(ctx context.Context, out, errOut io.Writer, sys System, f setupFla
 	if err != nil {
 		return err
 	}
-	printNextSteps(out, plan, backup, emberHome, f.profile)
-	return nil
+	return printNextSteps(out, plan, backup, emberHome, f.profile)
 }
 
 func (f setupFlags) request(ctx context.Context, sys System, home, emberHome string) (setup.Request, error) {
 	if strings.ContainsAny(emberHome, "\r\n") {
 		return setup.Request{}, errors.New("EMBER_HOME must not contain a line break")
+	}
+	if f.lookbackSet && f.lookback <= 0 {
+		return setup.Request{}, fmt.Errorf("--lookback %s: must be greater than zero", f.lookback)
 	}
 	key, source := strings.TrimSpace(sys.Getenv("EMBER_HASH_KEY")), "EMBER_HASH_KEY"
 	if key == "" && f.hashKeyFile != "" {
@@ -108,14 +114,12 @@ func (f setupFlags) request(ctx context.Context, sys System, home, emberHome str
 		EmberHome: emberHome, Env: sys.harnessEnv(home), Adapters: sys.Adapters(), Harnesses: f.harnesses,
 		Endpoint: f.endpoint, Stack: f.stack, Profile: f.profile, FactoryApp: f.factoryApp, AdoptExisting: f.adopt,
 		Force: f.force, HashKey: key, Lookback: f.lookback, Now: sys.Now(), Rand: sys.Rand, CheckPort: sys.CheckPort,
-	}
-	if f.profile {
-		req.PowerShellProfiles = sys.powerShellProfiles(ctx, home)
+		PowerShellProfiles: sys.powerShellProfiles(ctx, home),
 	}
 	return req, nil
 }
 
-func printPlan(out io.Writer, plan setup.Plan) {
+func printPlan(out io.Writer, plan setup.Plan) error {
 	p := printer{w: out}
 	p.line("Ember setup plan (dry run: nothing is written)")
 	p.line("Harnesses:")
@@ -141,9 +145,10 @@ func printPlan(out io.Writer, plan setup.Plan) {
 	p.line("Downloads: none")
 	p.line("Backfill: the first run exports %d sessions active in the last %s.", plan.Backfill, hours(plan.Config.Sessions.Lookback))
 	p.line("Hash key id: %s", plan.HashKeyID)
+	return p.err
 }
 
-func printConflicts(out io.Writer, conflicts []setup.Conflict) {
+func printConflicts(out io.Writer, conflicts []setup.Conflict) error {
 	p := printer{w: out}
 	for _, c := range conflicts {
 		p.line("conflict: %s", c.File)
@@ -152,9 +157,10 @@ func printConflicts(out io.Writer, conflicts []setup.Conflict) {
 		p.line("  ember:   %s", c.Wanted)
 		p.line("  fix:     %s", c.Fix)
 	}
+	return p.err
 }
 
-func printNextSteps(out io.Writer, plan setup.Plan, backup, emberHome string, profile bool) {
+func printNextSteps(out io.Writer, plan setup.Plan, backup, emberHome string, profile bool) error {
 	p := printer{w: out}
 	if backup == "" {
 		p.line("Nothing to change: setup is already applied.")
@@ -167,9 +173,9 @@ func printNextSteps(out io.Writer, plan setup.Plan, backup, emberHome string, pr
 	p.line("Next steps:")
 	var restart []string
 	if plan.EnvScript != "" {
-		step := fmt.Sprintf("open a new shell or run . '%s'", plan.EnvScript)
+		step := "open a new shell or run " + setup.SourceLine(plan.EnvScript)
 		if filepath.Base(plan.EnvScript) == "env.sh" {
-			step += fmt.Sprintf(" (fish: source '%s')", filepath.Join(filepath.Dir(plan.EnvScript), "env.fish"))
+			step += " (fish: " + setup.SourceLine(filepath.Join(filepath.Dir(plan.EnvScript), "env.fish")) + ")"
 		}
 		step += " in each open one"
 		if !profile {
@@ -198,6 +204,7 @@ func printNextSteps(out io.Writer, plan setup.Plan, backup, emberHome string, pr
 		plan.Backfill, hours(plan.Config.Sessions.Lookback))
 	p.line("5. Copy %s to every machine that sends to the same backend (hash key id %s).",
 		filepath.Join(emberHome, "export.env"), plan.HashKeyID)
+	return p.err
 }
 
 func runUndo(out io.Writer, sys System, emberHome string, force bool) error {
@@ -205,7 +212,7 @@ func runUndo(out io.Writer, sys System, emberHome string, force bool) error {
 	p := printer{w: out}
 	if errors.Is(err, setup.ErrNothingToUndo) {
 		p.line("Nothing to undo.")
-		return nil
+		return p.err
 	}
 	if err != nil {
 		return err
@@ -219,7 +226,7 @@ func runUndo(out io.Writer, sys System, emberHome string, force bool) error {
 		}
 	}
 	if len(result.Refused) == 0 {
-		return nil
+		return p.err
 	}
 	p.line("Not restored, edited since setup:")
 	for _, r := range result.Refused {
@@ -229,7 +236,8 @@ func runUndo(out io.Writer, sys System, emberHome string, force bool) error {
 			p.line("  %s (pre-setup copy: %s)", r.Path, r.Backup)
 		}
 	}
-	return &exitError{code: 2, err: errors.New("undo refused files edited since setup; restore them by hand or rerun with --undo --force")}
+	refused := errors.New("undo refused files edited since setup; restore them by hand or rerun with --undo --force")
+	return &exitError{code: 2, err: errors.Join(refused, p.err)}
 }
 
 func describeExport(cfg config.Config) string {
@@ -237,7 +245,20 @@ func describeExport(cfg config.Config) string {
 	if cfg.Stack {
 		return fmt.Sprintf("local stack (traces %s, metrics %s, logs %s)", e.Traces.Endpoint, e.Metrics.Endpoint, e.Logs.Endpoint)
 	}
-	return fmt.Sprintf("%s (%s)", e.Endpoint, e.Protocol)
+	if e.Traces.Endpoint == "" && e.Metrics.Endpoint == "" && e.Logs.Endpoint == "" &&
+		e.Traces.Protocol == "" && e.Metrics.Protocol == "" && e.Logs.Protocol == "" {
+		return fmt.Sprintf("%s (%s)", e.Endpoint, e.Protocol)
+	}
+	// A signal's own endpoint or protocol replaces the shared one.
+	parts := make([]string, 0, 3)
+	for _, s := range []struct {
+		name   string
+		signal config.Signal
+	}{{"traces", e.Traces}, {"metrics", e.Metrics}, {"logs", e.Logs}} {
+		endpoint, protocol := cmp.Or(s.signal.Endpoint, e.Endpoint), cmp.Or(s.signal.Protocol, e.Protocol)
+		parts = append(parts, fmt.Sprintf("%s %s (%s)", s.name, endpoint, protocol))
+	}
+	return strings.Join(parts, ", ")
 }
 
 // hours prints whole-hour durations as "168h" rather than "168h0m0s".

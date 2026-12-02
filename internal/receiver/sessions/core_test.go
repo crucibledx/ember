@@ -22,6 +22,7 @@ import (
 type fakeAdapter struct {
 	run    harness.Run
 	name   string
+	err    error
 	parses atomic.Int64
 }
 
@@ -38,6 +39,9 @@ func (a *fakeAdapter) Sessions(harness.Env) ([]harness.SessionRef, error) {
 }
 func (a *fakeAdapter) Parse(fs.FS, harness.SessionRef) (harness.Run, error) {
 	a.parses.Add(1)
+	if a.err != nil {
+		return harness.Run{}, a.err
+	}
 	return a.run, nil
 }
 func (a *fakeAdapter) Mapping() harness.Mapping { return harness.Mapping{} }

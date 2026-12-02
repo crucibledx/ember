@@ -40,7 +40,7 @@ func chooseExport(cfg *config.Config, req Request, hadConfig bool) error {
 		cfg.Stack = false
 	case req.Stack && req.Env.OS == "windows":
 		return errors.New("--stack: the local stack is not supported on Windows; pass --endpoint URL")
-	case req.Stack, !hadConfig || cfg.Export.Endpoint == "":
+	case req.Stack, !hadConfig || !hasDestination(cfg.Export):
 		if req.Env.OS == "windows" {
 			return errors.New("no export destination: pass --endpoint URL (the local stack is not supported on Windows)")
 		}
@@ -56,9 +56,14 @@ func chooseExport(cfg *config.Config, req Request, hadConfig bool) error {
 	return nil
 }
 
+// hasDestination reports whether every signal has an endpoint: the shared one or its own.
+func hasDestination(e config.Export) bool {
+	return e.Endpoint != "" || e.Traces.Endpoint != "" && e.Metrics.Endpoint != "" && e.Logs.Endpoint != ""
+}
+
 func (b *builder) apply(change harness.Change, cfg *config.Config, earlier []harness.Change) error {
 	if change.Exclusive {
-		current, where, err := b.current(change, change.Key)
+		existing, err := b.existing(change, change.Key)
 		if err != nil {
 			return err
 		}
@@ -66,19 +71,35 @@ func (b *builder) apply(change harness.Change, cfg *config.Config, earlier []har
 		if err != nil {
 			return err
 		}
-		if current != "" && current != change.Value && !ours && !wroteEarlier(earlier, change, current) && !exportsTo(*cfg, current) {
+		conflicted := false
+		for _, e := range existing {
+			if _, ok := b.seen[e.value]; !ok {
+				b.seen[e.value] = e.where
+			}
+			if e.value == change.Value || ours || wroteEarlier(earlier, change, e.value) {
+				continue
+			}
 			switch {
 			case b.req.AdoptExisting:
-				if err := b.adopt(change, current, cfg); err != nil {
-					return err
+				if err := b.adopt(change, e.value, e.where, cfg); err != nil {
+					return fmt.Errorf("%s: %w", change.Key, err)
 				}
+			case exportsTo(*cfg, e.value):
 			case !b.req.Force:
-				b.conflicts = append(b.conflicts, Conflict{File: where, Key: change.Key, Current: current, Wanted: change.Value, Fix: exclusiveFix})
-				return nil
+				b.conflicts = append(b.conflicts, Conflict{File: e.where, Key: change.Key, Current: e.value, Wanted: change.Value, Fix: exclusiveFix})
+				conflicted = true
 			}
+		}
+		if conflicted {
+			return nil
 		}
 	}
 	return b.write(change)
+}
+
+// found is a key's existing value and where it was found.
+type found struct {
+	value, where string
 }
 
 // wroteEarlier reports whether value is what setup wrote for this change under the previous config, so a changed
@@ -109,48 +130,64 @@ func (b *builder) emberShellSets(change harness.Change) (bool, error) {
 }
 
 // exportsTo reports whether Ember already exports to endpoint, as after an earlier --adopt-existing: the harness
-// value adopted then may still be in the caller's environment.
+// value adopted then may still be in the caller's environment. With --adopt-existing the value is adopted again, so its
+// protocol and headers are reconciled too.
 func exportsTo(cfg config.Config, endpoint string) bool {
 	e := cfg.Export
 	return endpoint == e.Endpoint || endpoint == e.Traces.Endpoint || endpoint == e.Metrics.Endpoint || endpoint == e.Logs.Endpoint
 }
 
-// current finds a key's existing value for a change's target and where it was found.
-func (b *builder) current(change harness.Change, key string) (string, string, error) {
+// companion reads a key that goes with a value found at where, such as an endpoint's protocol and headers: from the
+// same file or profile, or from the environment when the value came from there.
+func (b *builder) companion(change harness.Change, key, where string) (string, error) {
+	values, err := b.existing(change, key)
+	if err != nil {
+		return "", err
+	}
+	const environment = "environment variable "
+	for _, v := range values {
+		if v.where == where || strings.HasPrefix(v.where, environment) && strings.HasPrefix(where, environment) {
+			return v.value, nil
+		}
+	}
+	return "", nil
+}
+
+// existing finds every non-empty value a key has for a change's target. A shell variable is checked in the caller's
+// environment and in each shell profile, since a harness may start from any of those shells.
+func (b *builder) existing(change harness.Change, key string) ([]found, error) {
+	var value string
 	switch change.Target {
 	case harness.EnvShell:
+		profiles, err := b.profileValues(key)
+		if err != nil {
+			return nil, err
+		}
 		if value := b.req.Env.Getenv(key); value != "" {
-			return value, "environment variable " + key, nil
+			return append([]found{{value, "environment variable " + key}}, profiles...), nil
 		}
-		for _, path := range shProfiles(b.req.Env) {
-			data, err := b.content(path)
-			if err != nil {
-				return "", "", err
-			}
-			if value, ok := envValue(data, key); ok {
-				return value, path, nil
-			}
-		}
-		return "", "", nil
+		return profiles, nil
 	case harness.EnvFile:
 		data, err := b.content(change.Path)
 		if err != nil {
-			return "", "", err
+			return nil, err
 		}
-		value, _ := envValue(data, key)
-		return value, change.Path, nil
+		value, _ = envValue(data, key)
 	case harness.JSONKey:
 		data, err := b.content(change.Path)
 		if err != nil {
-			return "", "", err
+			return nil, err
 		}
-		value, err := jsonValue(data, key)
-		if err != nil {
-			return "", "", fmt.Errorf("%s: %w", change.Path, err)
+		if value, err = jsonValue(data, key); err != nil {
+			return nil, fmt.Errorf("%s: %w", change.Path, err)
 		}
-		return value, change.Path, nil
+	default:
+		return nil, fmt.Errorf("unknown change target %q", change.Target)
 	}
-	return "", "", fmt.Errorf("unknown change target %q", change.Target)
+	if value == "" {
+		return nil, nil
+	}
+	return []found{{value, change.Path}}, nil
 }
 
 func (b *builder) write(change harness.Change) error {
@@ -183,74 +220,6 @@ func (b *builder) write(change harness.Change) error {
 	}
 	b.restart = append(b.restart, Restart{Path: change.Path, Note: change.Note})
 	return nil
-}
-
-// adopt makes an existing endpoint Ember's export destination. Its headers move into export.env and the config only
-// references them, so no secret is written to config.yaml.
-func (b *builder) adopt(change harness.Change, endpoint string, cfg *config.Config) error {
-	protocol := config.ProtocolHTTP
-	if change.ProtocolKey != "" {
-		value, _, err := b.current(change, change.ProtocolKey)
-		if err != nil {
-			return err
-		}
-		if value != "" {
-			protocol = value
-		}
-	}
-	headers := map[string]string{}
-	if change.HeadersKey != "" {
-		raw, _, err := b.current(change, change.HeadersKey)
-		if err != nil {
-			return err
-		}
-		for _, pair := range strings.Split(raw, ",") {
-			name, value, ok := strings.Cut(pair, "=")
-			name, value = strings.TrimSpace(name), strings.TrimSpace(value)
-			if !ok || name == "" {
-				continue
-			}
-			if decoded, err := url.QueryUnescape(value); err == nil {
-				value = decoded
-			}
-			variable := headerVariable(change.Signal, name)
-			if err := b.setExportEnv(variable, value); err != nil {
-				return err
-			}
-			headers[name] = "${env:" + variable + "}"
-		}
-	}
-	signal := config.Signal{Endpoint: endpoint, Protocol: protocol, Headers: &headers}
-	switch change.Signal {
-	case "":
-		cfg.Stack = false
-		cfg.Export = config.Export{Endpoint: endpoint, Protocol: protocol, Headers: headers, Compression: "gzip"}
-	case "traces":
-		cfg.Export.Traces = signal
-	case "metrics":
-		cfg.Export.Metrics = signal
-	case "logs":
-		cfg.Export.Logs = signal
-	default:
-		return fmt.Errorf("change %s: unknown signal %q", change.Key, change.Signal)
-	}
-	return nil
-}
-
-func headerVariable(signal, header string) string {
-	name := strings.Map(func(r rune) rune {
-		if r >= 'a' && r <= 'z' {
-			return r - 'a' + 'A'
-		}
-		if r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
-			return r
-		}
-		return '_'
-	}, header)
-	if signal != "" {
-		return "EMBER_EXPORT_" + strings.ToUpper(signal) + "_" + name
-	}
-	return "EMBER_EXPORT_" + name
 }
 
 func (b *builder) setExportEnv(name, value string) error {

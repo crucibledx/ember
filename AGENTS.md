@@ -82,7 +82,8 @@ Three layers, as in forge-cli:
   it.
 - **E2E:** `e2e/commands/<command>_test.go` runs the real binary against temp directories: at least one success and
   one failure case (exit code and message) per command. Each e2e package's `TestMain` builds the binary once with
-  `e2e/harness.Build`; tests pass `t.TempDir()` to `Run`, which makes it the binary's `HOME` and working directory and passes
+  `e2e/harness.Build`; tests pass `t.TempDir()` to `Run` (or `Start`, for a command that keeps running, such as `ember run`;
+  the test's cleanup kills it), which makes it the binary's `HOME` and working directory and passes
   on no other environment except `PATH`. Everything under `e2e/` has the `e2e` build tag and
   runs with `make e2e`, which always reruns (the test cache cannot see the binary change); lint and vet include it.
 
