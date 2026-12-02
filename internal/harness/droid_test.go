@@ -284,6 +284,7 @@ func TestDroidSetup(t *testing.T) {
 			wantChange := want[i]
 			wantChange.Target = harness.EnvFile
 			wantChange.Path = daemonPath
+			wantChange.Note = "restart the Factory App daemon so it reads " + daemonPath + " (this file is not in Factory's public docs)"
 			if !reflect.DeepEqual(change, wantChange) {
 				t.Errorf("daemon change %d = %+v, want %+v", i, change, wantChange)
 			}

@@ -57,12 +57,18 @@ func Build() (*Binary, func()) {
 // exit code. Nothing from the caller's environment reaches it except PATH (and SystemRoot on Windows).
 func (b *Binary) Run(t testing.TB, home string, args ...string) Result {
 	t.Helper()
+	return b.RunEnv(t, home, nil, args...)
+}
+
+// RunEnv is Run with extra KEY=VALUE entries, which replace the isolated ones of the same key (PATH, say).
+func (b *Binary) RunEnv(t testing.TB, home string, extra []string, args ...string) Result {
+	t.Helper()
 	if b.err != nil {
 		t.Fatalf("build ember: %v", b.err)
 	}
 	cmd := exec.CommandContext(t.Context(), b.path, args...)
 	cmd.Dir = home
-	cmd.Env = isolatedEnv(home)
+	cmd.Env = append(isolatedEnv(home), extra...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	code := 0

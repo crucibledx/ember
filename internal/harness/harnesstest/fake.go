@@ -50,6 +50,7 @@ func (Fake) Setup(env harness.Env, opts harness.SetupOptions) []harness.Change {
 			Path:   filepath.Join(env.Home, ".fake", "daemon.env"),
 			Key:    "FAKE_OTEL_ENDPOINT",
 			Value:  "http://" + opts.ListenHTTP,
+			Note:   "restart the fake daemon",
 		})
 	}
 	if !opts.Content {

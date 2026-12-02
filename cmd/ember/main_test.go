@@ -100,7 +100,7 @@ service:
 	t.Setenv("EMBER_TEST_ENDPOINT", "127.0.0.1:4318")
 
 	info := buildinfo.New("0.1.0", "", "", nil)
-	root := cli.NewRootCommand(info, collectorSettings(info))
+	root := cli.NewRootCommand(info, collectorSettings(info), cli.NewSystem())
 	var out bytes.Buffer
 	root.SetOut(&out)
 	root.SetErr(&out)

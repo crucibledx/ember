@@ -52,3 +52,15 @@ service:
 
 Always set `readers` with a free port: a `metrics` section without `readers` gets the upstream default reader on
 `localhost:8888` again. The included `collector.yaml` has this section commented out.
+
+## Point your harnesses at Ember
+
+`ember setup --dry-run` lists the harnesses it detected and the files it would change, and writes nothing. `ember setup`
+then writes `~/.ember/config.yaml` (`EMBER_HOME` moves it), the harness environment in `~/.ember/env.sh`, `env.fish`
+and `env.ps1`, and the human id hash key in `~/.ember/export.env` (mode 0600), and prints the next steps. Pass
+`--endpoint URL` to export to your own OTLP backend; without it setup exports to the local stack's loopback ports.
+`--factory-app` also writes the Factory App daemon environment.
+
+Every file setup changes is saved first under `~/.ember/backups/<UTC time>/` with a manifest of content hashes, and a
+rerun with the same flags changes nothing. If a harness already exports OTLP elsewhere, or the `listen.http` port is
+taken, setup writes nothing and exits 2 naming the file, key and values; rerun with `--force` to overwrite.

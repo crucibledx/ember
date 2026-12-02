@@ -27,8 +27,8 @@ var (
 func main() {
 	goBuild, _ := debug.ReadBuildInfo()
 	info := buildinfo.New(version, commit, date, goBuild)
-	if err := cli.NewRootCommand(info, collectorSettings(info)).Execute(); err != nil {
-		os.Exit(1)
+	if err := cli.NewRootCommand(info, collectorSettings(info), cli.NewSystem()).Execute(); err != nil {
+		os.Exit(cli.ExitCode(err))
 	}
 }
 
