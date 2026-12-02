@@ -17,9 +17,10 @@ type Mismatch struct {
 	Where, Current string
 }
 
-// Check lists the changes that are not in place, at most one mismatch per change. Shell variables are read from the
-// scripts setup writes for the shells of this OS (env.sh and env.fish, or env.ps1 on Windows), naming the first that
-// lacks the value; whether a running harness has them in its environment is not something files can tell.
+// Check lists the changes that are not in place, at most one mismatch per change. Shell variables are read from each
+// script setup writes on every OS (env.sh, env.fish and env.ps1, since PowerShell runs on macOS and Linux too), naming
+// the first that lacks the value; whether a running harness has them in its environment is not something files can
+// tell.
 func Check(emberHome string, env harness.Env, files Files, changes []harness.Change) ([]Mismatch, error) {
 	b := &builder{req: Request{EmberHome: emberHome, Env: env}, files: files, edits: map[string]*Edit{}}
 	var out []Mismatch
@@ -57,11 +58,7 @@ func (b *builder) mismatch(change harness.Change) (Mismatch, bool, error) {
 		}
 		return m, !holds(m.Current, change, nil), nil
 	}
-	scripts := []shellScript{{"env.sh", envValue, shQuote}, {"env.fish", fishValue, fishQuote}}
-	if b.req.Env.OS == "windows" {
-		scripts = []shellScript{{"env.ps1", psValue, psQuote}}
-	}
-	for _, s := range scripts {
+	for _, s := range []shellScript{{"env.sh", envValue, shQuote}, {"env.fish", fishValue, fishQuote}, {"env.ps1", psValue, psQuote}} {
 		path := filepath.Join(b.req.EmberHome, s.name)
 		data, err := b.content(path)
 		if err != nil {
@@ -97,13 +94,13 @@ func Overrides(env harness.Env, files Files, changes []harness.Change) ([]Mismat
 }
 
 // holds reports whether current carries change's value. A merged list only needs to contain it; an env script writes
-// one as an expression holding the value quoted for its shell, quote.
+// one as an expression holding the value quoted for its shell, quote, or as a plain list.
 func holds(current string, change harness.Change, quote func(string) string) bool {
 	switch {
 	case !change.MergeList:
 		return current == change.Value
-	case quote != nil:
-		return strings.Contains(current, quote(change.Value))
+	case quote != nil && strings.Contains(current, quote(change.Value)):
+		return true
 	}
 	return slices.Contains(strings.Split(current, ","), change.Value)
 }

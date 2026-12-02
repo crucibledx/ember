@@ -48,13 +48,14 @@ func (d *doctor) export(ctx context.Context, cfg config.Config) Check {
 	return Check{ID: "export", Status: OK, Message: "reachable: " + strings.Join(reached, ", ")}
 }
 
-// shownURL drops the parts of a URL that may carry credentials.
+// shownURL drops the parts of a URL that may carry credentials. A value that does not parse as a URL with a host,
+// such as user:secret@host (an opaque URL of scheme user), is not shown at all.
 func shownURL(raw string) string {
 	u, err := url.Parse(raw)
-	if err != nil {
+	if err != nil || u.Opaque != "" || u.Host == "" {
 		return "(an endpoint that is not a URL)"
 	}
-	u.User, u.RawQuery, u.Fragment = nil, "", ""
+	u.User, u.RawQuery, u.ForceQuery, u.Fragment, u.RawFragment = nil, "", false, "", ""
 	return u.String()
 }
 

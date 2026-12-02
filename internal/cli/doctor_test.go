@@ -247,11 +247,18 @@ func TestDoctor(t *testing.T) {
 		wantCode(t, res, 1)
 		wantLine(t, res.stdout, doctor.Fail, "setup.fake", fmt.Sprintf(`FAKE_OTEL_ENDPOINT in %s is "http://elsewhere" (want "http://%s")`, daemonEnv, de.http),
 			"Fix: rerun ember setup")
-		writeFile(t, daemonEnv, "FAKE_OTEL_ENDPOINT=http://user:s3cret@elsewhere/?token=tok3n\n")
-		res = de.doctor()
-		wantLine(t, res.stdout, doctor.Fail, "setup.fake", fmt.Sprintf(`FAKE_OTEL_ENDPOINT in %s is "http://elsewhere/"`, daemonEnv))
-		if strings.Contains(res.stdout, "s3cret") || strings.Contains(res.stdout, "tok3n") {
-			t.Errorf("doctor printed the credentials of a setting:\n%s", res.stdout)
+		for value, shown := range map[string]string{
+			"http://user:s3cret@elsewhere/?token=tok3n": `"http://elsewhere/"`,
+			"http://elsewhere/#tok3n":                   `"http://elsewhere/"`,
+			"user:s3cret@elsewhere":                     `"(an endpoint that is not a URL)"`,
+			"http://user:s3cret@[elsewhere":             `"(an endpoint that is not a URL)"`,
+		} {
+			writeFile(t, daemonEnv, "FAKE_OTEL_ENDPOINT="+value+"\n")
+			res = de.doctor()
+			wantLine(t, res.stdout, doctor.Fail, "setup.fake", fmt.Sprintf(`FAKE_OTEL_ENDPOINT in %s is %s`, daemonEnv, shown))
+			if strings.Contains(res.stdout, "s3cret") || strings.Contains(res.stdout, "tok3n") {
+				t.Errorf("%s: doctor printed the credentials of a setting:\n%s", value, res.stdout)
+			}
 		}
 		if err := os.Remove(filepath.Join(de.emberHome, "env.sh")); err != nil {
 			t.Fatal(err)

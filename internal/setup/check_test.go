@@ -53,14 +53,14 @@ func rendered(t *testing.T, emberHome string, env harness.Env, changes []harness
 	return files
 }
 
-func TestCheckReadsEachEnvScriptOfTheOS(t *testing.T) {
+func TestCheckReadsEveryEnvScript(t *testing.T) {
 	emberHome := filepath.Join(string(filepath.Separator), "home", ".ember")
 	endpoint := harness.Change{Target: harness.EnvShell, Key: "FAKE_ENDPOINT", Value: "http://127.0.0.1:4318"}
 	list := harness.Change{Target: harness.EnvShell, Key: "FAKE_ATTRIBUTES", Value: "ember=1", MergeList: true}
 	changes := []harness.Change{endpoint, list}
 	unix := harness.Env{OS: "linux", Getenv: func(string) string { return "" }}
 	windows := harness.Env{OS: "windows", Getenv: func(string) string { return "" }}
-	fish := filepath.Join(emberHome, "env.fish")
+	fish, ps1 := filepath.Join(emberHome, "env.fish"), filepath.Join(emberHome, "env.ps1")
 	for _, c := range []struct {
 		name  string
 		env   harness.Env
@@ -73,12 +73,14 @@ func TestCheckReadsEachEnvScriptOfTheOS(t *testing.T) {
 				f.data[fish] = []byte("set -gx FAKE_ENDPOINT 'http://elsewhere'\nset -gx FAKE_ATTRIBUTES 'other=1'\n")
 			},
 			wants: []Mismatch{{Change: endpoint, Where: fish, Current: "http://elsewhere"}, {Change: list, Where: fish, Current: "other=1"}}},
-		{name: "env.ps1 alone on Windows", env: windows, edit: func(f memFiles) {
-			delete(f.data, filepath.Join(emberHome, "env.sh"))
-			delete(f.data, fish)
-		}},
-		{name: "no env.ps1 on Windows", env: windows, edit: func(f memFiles) { delete(f.data, filepath.Join(emberHome, "env.ps1")) },
-			wants: []Mismatch{{Change: endpoint, Where: filepath.Join(emberHome, "env.ps1")}, {Change: list, Where: filepath.Join(emberHome, "env.ps1")}}},
+		{name: "every script as setup wrote it on Windows", env: windows, edit: func(memFiles) {}},
+		{name: "env.ps1 with another value on Linux", env: unix,
+			edit: func(f memFiles) {
+				f.data[ps1] = []byte("$env:FAKE_ENDPOINT = 'http://elsewhere'\n$env:FAKE_ATTRIBUTES = 'ember=1'\n")
+			},
+			wants: []Mismatch{{Change: endpoint, Where: ps1, Current: "http://elsewhere"}}},
+		{name: "no env.ps1 on Windows", env: windows, edit: func(f memFiles) { delete(f.data, ps1) },
+			wants: []Mismatch{{Change: endpoint, Where: ps1}, {Change: list, Where: ps1}}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			files := rendered(t, emberHome, c.env, changes)

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"net/url"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -270,9 +269,10 @@ func describe(mismatches []setup.Mismatch) string {
 	return strings.Join(parts, "; ")
 }
 
-// shownValue drops the credentials of a setting that holds a URL, as shownURL does for export endpoints.
+// shownValue shows a setting's value unless it may carry a credential: anything that looks like a URL or holds user
+// info is shown as shownURL shows an export endpoint, even when it does not parse.
 func shownValue(v string) string {
-	if u, err := url.Parse(v); err == nil && u.Host != "" && (u.User != nil || u.RawQuery != "") {
+	if strings.Contains(v, "://") || strings.Contains(v, "@") {
 		return shownURL(v)
 	}
 	return v
