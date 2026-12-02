@@ -1,0 +1,94 @@
+exporters:
+    otlp_grpc/traces:
+        compression: gzip
+        endpoint: http://127.0.0.1:14317
+        headers:
+            X-Tenant: ${env:EMBER_TENANT}
+        tls:
+            insecure: false
+    otlp_http/logs:
+        compression: gzip
+        endpoint: https://otlp.example.com
+        headers:
+            Authorization: ${env:EMBER_EXPORT_AUTH}
+        tls:
+            insecure: false
+    otlp_http/metrics:
+        compression: gzip
+        metrics_endpoint: https://metrics.example.com/api/v1/otlp/v1/metrics
+        tls:
+            insecure: false
+extensions:
+    bearertokenauth:
+        token: ${env:EMBER_GATEWAY_TOKEN}
+    ember:
+        endpoint: 127.0.0.1:4319
+        hash_key_id: 153abdb0
+        mode: gateway
+processors:
+    batch: {}
+    deltatocumulative: {}
+    ember:
+        privacy:
+            allow: []
+            content: false
+            deny: []
+            hash_key: ${env:EMBER_HASH_KEY}
+            hash_key_id: 153abdb0
+            human_identity: hash
+            restore_tool_names: true
+        registry: ember
+    memory_limiter:
+        check_interval: 1s
+        limit_mib: 512
+        spike_limit_mib: 128
+receivers:
+    otlp:
+        protocols:
+            grpc:
+                auth:
+                    authenticator: bearertokenauth
+                endpoint: 0.0.0.0:4317
+                tls:
+                    cert_file: /etc/ember/cert.pem
+                    key_file: /etc/ember/key.pem
+            http:
+                auth:
+                    authenticator: bearertokenauth
+                endpoint: 0.0.0.0:4318
+                tls:
+                    cert_file: /etc/ember/cert.pem
+                    key_file: /etc/ember/key.pem
+service:
+    extensions:
+        - ember
+        - bearertokenauth
+    pipelines:
+        logs:
+            exporters:
+                - otlp_http/logs
+            processors:
+                - memory_limiter
+                - ember
+                - batch
+            receivers:
+                - otlp
+        metrics:
+            exporters:
+                - otlp_http/metrics
+            processors:
+                - memory_limiter
+                - ember
+                - deltatocumulative
+                - batch
+            receivers:
+                - otlp
+        traces:
+            exporters:
+                - otlp_grpc/traces
+            processors:
+                - memory_limiter
+                - ember
+                - batch
+            receivers:
+                - otlp

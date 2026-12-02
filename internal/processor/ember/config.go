@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"go.opentelemetry.io/collector/component"
+	"go.opentelemetry.io/collector/config/configopaque"
 
 	"github.com/crucibledx/ember/internal/privacy"
 )
@@ -18,7 +19,7 @@ type PrivacyConfig struct {
 	Allow            []string              `mapstructure:"allow"`
 	Deny             []string              `mapstructure:"deny"`
 	HumanIdentity    privacy.HumanIdentity `mapstructure:"human_identity"`
-	HashKey          string                `mapstructure:"hash_key"`
+	HashKey          configopaque.String   `mapstructure:"hash_key"`
 	HashKeyID        string                `mapstructure:"hash_key_id"`
 	RestoreToolNames bool                  `mapstructure:"restore_tool_names"`
 }
@@ -35,7 +36,7 @@ func (c *Config) Validate() error {
 	}
 	_, err := privacy.New(privacy.Config{
 		Content: c.Privacy.Content, Allow: c.Privacy.Allow, Deny: c.Privacy.Deny,
-		HumanIdentity: c.Privacy.HumanIdentity, HashKey: c.Privacy.HashKey,
+		HumanIdentity: c.Privacy.HumanIdentity, HashKey: string(c.Privacy.HashKey),
 	})
 	return err
 }

@@ -94,12 +94,18 @@ type Process struct {
 // otherwise the test's cleanup kills it.
 func (b *Binary) Start(t testing.TB, home string, args ...string) *Process {
 	t.Helper()
+	return b.StartEnv(t, home, nil, args...)
+}
+
+// StartEnv is Start with extra KEY=VALUE entries, as in RunEnv.
+func (b *Binary) StartEnv(t testing.TB, home string, extra []string, args ...string) *Process {
+	t.Helper()
 	if b.err != nil {
 		t.Fatalf("build ember: %v", b.err)
 	}
 	p := &Process{cmd: exec.Command(b.path, args...), exited: make(chan struct{})}
 	p.cmd.Dir = home
-	p.cmd.Env = isolatedEnv(home)
+	p.cmd.Env = append(isolatedEnv(home), extra...)
 	p.cmd.Stdout = io.Discard
 	p.cmd.Stderr = &p.stderr
 	if err := p.cmd.Start(); err != nil {

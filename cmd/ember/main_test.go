@@ -99,6 +99,11 @@ service:
 	}
 	t.Setenv("EMBER_TEST_ENDPOINT", "127.0.0.1:4318")
 
+	home := t.TempDir()
+	for _, name := range []string{"HOME", "USERPROFILE", "EMBER_HOME"} {
+		t.Setenv(name, home)
+	}
+
 	info := buildinfo.New("0.1.0", "", "", nil)
 	root := cli.NewRootCommand(info, collectorSettings(info), cli.NewSystem())
 	var out bytes.Buffer

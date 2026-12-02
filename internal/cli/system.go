@@ -28,7 +28,10 @@ type System struct {
 	OS          string
 	UserHomeDir func() (string, error)
 	Getenv      func(string) string
-	LookPath    func(string) (string, error)
+	LookupEnv   func(string) (string, bool)
+	// Setenv sets a variable in this process's environment, which the collector expands config references from.
+	Setenv   func(key, value string) error
+	LookPath func(string) (string, error)
 	// Command runs a program and returns its standard output; NewSystem's stops it after 5 s.
 	Command  func(ctx context.Context, name string, args ...string) (string, error)
 	Now      func() time.Time
@@ -43,8 +46,9 @@ type System struct {
 // NewSystem returns the real operating system.
 func NewSystem() System {
 	return System{
-		OS: runtime.GOOS, UserHomeDir: os.UserHomeDir, Getenv: os.Getenv, LookPath: exec.LookPath,
-		Command: runCommand, Now: time.Now, Rand: rand.Reader, Adapters: harness.Adapters,
+		OS: runtime.GOOS, UserHomeDir: os.UserHomeDir, Getenv: os.Getenv, LookupEnv: os.LookupEnv, Setenv: os.Setenv,
+		LookPath: exec.LookPath,
+		Command:  runCommand, Now: time.Now, Rand: rand.Reader, Adapters: harness.Adapters,
 		CheckPort: checkPort, Files: osFiles{},
 	}
 }

@@ -66,3 +66,10 @@ rerun with the same flags changes nothing. If a harness already exports OTLP els
 taken, setup writes nothing and exits 2 naming the file, key and values: rerun with `--adopt-existing` to make the
 existing endpoint Ember's export destination, or `--force` to overwrite. `ember setup --undo` restores the last setup's
 files, except files edited since, which it names with their saved copy (`--undo --force` restores them too).
+
+After setup, `ember run` with no config flag renders the collector config from `~/.ember/config.yaml`: it checks every
+key first and exits naming each bad key and how to fix it, and reads `${env:…}` values it needs (export headers, the
+hash key) from `~/.ember/export.env` unless the environment sets them. `ember run validate` checks the same rendered
+config without starting anything. `--mode agent|gateway` overrides `mode`, and `--rescan 24h` re-emits sessions active
+in the last day. `--collector-config FILE` (or the collector's own `--config`) runs a collector config of your own
+instead.

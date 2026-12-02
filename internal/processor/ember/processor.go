@@ -74,7 +74,7 @@ func (p *emberProcessor) hashKeyID() string {
 	}
 	p.hashOnce.Do(func() {
 		if p.config.Privacy.HashKey != "" {
-			p.hashID = privacy.KeyID(p.config.Privacy.HashKey)
+			p.hashID = privacy.KeyID(string(p.config.Privacy.HashKey))
 		}
 	})
 	return p.hashID
