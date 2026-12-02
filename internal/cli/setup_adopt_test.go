@@ -60,6 +60,23 @@ func TestSetupAdoptRefusesToMoveTheCurrentExport(t *testing.T) {
 	}
 }
 
+func TestSetupConflictsWhenOnlySomeSignalsReachTheEndpoint(t *testing.T) {
+	home := droidHome(t)
+	writeFile(t, filepath.Join(home, ".ember", "config.yaml"),
+		"export: {endpoint: \"https://a.example.com\", traces: {endpoint: \"https://b.example.com\"}}\n")
+	ts := newTestSystem(t, home)
+	ts.env["OTEL_TELEMETRY_ENDPOINT"] = "https://a.example.com"
+	before := snapshot(t, home)
+	r := ts.run()
+	if r.code != 2 {
+		t.Fatalf("exit %d, want 2: Ember sends Droid's traces to b, not a\n%s%s", r.code, r.stdout, r.stderr)
+	}
+	mustContain(t, "stderr", r.stderr, "conflict: environment variable OTEL_TELEMETRY_ENDPOINT", "current: https://a.example.com")
+	if after := snapshot(t, home); !maps.Equal(after, before) {
+		t.Errorf("a conflict changed the home directory")
+	}
+}
+
 func TestSetupAdoptReconcilesTheCurrentDestination(t *testing.T) {
 	for _, protocol := range []string{"grpc", ""} {
 		t.Run("protocol "+protocol, func(t *testing.T) {

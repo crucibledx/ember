@@ -86,6 +86,8 @@ type Plan struct {
 	EnvScript string
 	// Restart lists the harness files setup changes; whatever reads them must be restarted.
 	Restart []Restart
+	// Applied are the exclusive harness values the plan writes, recorded in the backup manifest.
+	Applied []AppliedChange
 }
 
 // Restart is a changed harness file and, when its adapter gave one, the note saying what to restart.
@@ -126,6 +128,7 @@ type builder struct {
 	conflicts []Conflict
 	shell     []harness.Change
 	restart   []Restart
+	applied   []AppliedChange
 	// adopted is the destination --adopt-existing took for each signal.
 	adopted map[string]adoption
 	// start is the export before any adoption: the existing config's, or --endpoint's.
@@ -163,7 +166,7 @@ func Build(req Request, files Files) (Plan, error) {
 	}
 	plan := Plan{}
 	b.start = cfg
-	if err := b.applyHarnesses(&plan, &cfg, earlier.listens); err != nil {
+	if err := b.applyHarnesses(&plan, &cfg, earlier.changes); err != nil {
 		return Plan{}, err
 	}
 	b.checkMovedExports()
@@ -187,7 +190,7 @@ func Build(req Request, files Files) (Plan, error) {
 		}
 		b.put(cfgPath, encoded, 0o644)
 	}
-	plan.Config, plan.Conflicts, plan.Edits = cfg, b.conflicts, b.changed()
+	plan.Config, plan.Conflicts, plan.Edits, plan.Applied = cfg, b.conflicts, b.changed(), b.applied
 	for _, r := range b.restart {
 		changed := slices.ContainsFunc(plan.Edits, func(e Edit) bool { return e.Path == r.Path })
 		if changed && !slices.ContainsFunc(plan.Restart, func(p Restart) bool { return p.Path == r.Path }) {
@@ -202,7 +205,7 @@ func (b *builder) checkPort(cfg config.Config, cfgPath string, hadConfig bool, e
 		return
 	}
 	var owner PortOwner
-	if len(earlier.listens) > 0 && earlier.listens[0] == cfg.Listen.HTTP {
+	if earlier.listen != "" && earlier.listen == cfg.Listen.HTTP {
 		owner = PortOwner{StatusAddr: cfg.Listen.Status, Since: earlier.since}
 	}
 	err := b.req.CheckPort(cfg.Listen.HTTP, owner)
@@ -219,9 +222,9 @@ func (b *builder) checkPort(cfg config.Config, cfgPath string, hadConfig bool, e
 	})
 }
 
-// applyHarnesses plans each detected adapter's changes. listens are the addresses earlier setups applied, whose values
-// are Ember's own rather than conflicts.
-func (b *builder) applyHarnesses(plan *Plan, cfg *config.Config, listens []string) error {
+// applyHarnesses plans each detected adapter's changes. earlier are the values earlier setups wrote, which are Ember's
+// own rather than conflicts.
+func (b *builder) applyHarnesses(plan *Plan, cfg *config.Config, earlier []AppliedChange) error {
 	adapters, err := selectAdapters(b.req.Adapters, b.req.Harnesses)
 	if err != nil {
 		return err
@@ -233,12 +236,6 @@ func (b *builder) applyHarnesses(plan *Plan, cfg *config.Config, listens []strin
 			continue
 		}
 		opts := harness.SetupOptions{ListenHTTP: cfg.Listen.HTTP, FactoryApp: b.req.FactoryApp, Content: cfg.Privacy.Content}
-		var earlier []harness.Change
-		for _, listen := range listens {
-			earlierOpts := opts
-			earlierOpts.ListenHTTP = listen
-			earlier = append(earlier, adapter.Setup(b.req.Env, earlierOpts)...)
-		}
 		for _, change := range adapter.Setup(b.req.Env, opts) {
 			if len(change.OS) > 0 && !slices.Contains(change.OS, b.req.Env.OS) {
 				continue
