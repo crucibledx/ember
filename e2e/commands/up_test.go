@@ -76,7 +76,8 @@ func TestUpStatusDown(t *testing.T) {
 		}
 	})
 
-	res := ember.RunEnv(t, home, env, "up")
+	// A relative EMBER_HOME names the same directory from the test's working directory, home.
+	res := ember.RunEnv(t, home, append(env, "EMBER_HOME=.ember"), "up")
 	if res.ExitCode != 0 || !strings.Contains(res.Stdout, "Ember is running (pid ") {
 		t.Fatalf("up: exit %d\n%s%s", res.ExitCode, res.Stdout, res.Stderr)
 	}
