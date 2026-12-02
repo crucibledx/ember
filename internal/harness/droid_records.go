@@ -55,6 +55,8 @@ func (s *droidScan) scan(data []byte) {
 				s.skipped++
 			}
 			continue
+		case "message":
+			s.closedStatus = ""
 		}
 		at, err := time.Parse(time.RFC3339Nano, envelope.Timestamp)
 		if err != nil {
@@ -67,11 +69,8 @@ func (s *droidScan) scan(data []byte) {
 		if s.endedAt.IsZero() || at.After(s.endedAt) {
 			s.endedAt = at
 		}
-		if envelope.Type == "message" {
-			s.closedStatus = ""
-			if !droidApplyMessage([]byte(line), at, &s.model, &s.turnTimes, s.calls) {
-				s.skipped++
-			}
+		if envelope.Type == "message" && !droidApplyMessage([]byte(line), at, &s.model, &s.turnTimes, s.calls) {
+			s.skipped++
 		}
 	}
 }
