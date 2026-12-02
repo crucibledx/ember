@@ -159,6 +159,25 @@ func TestForest(t *testing.T) {
 		eq(t, forest.Nodes["parent"].Children[0].Run.SessionID, "sibling")
 	})
 }
+func TestRunStatus(t *testing.T) {
+	open := testRun("open")
+	open.Status, open.ClosedStatus = harness.StatusRunning, harness.StatusFailed
+	terminal := testRun("terminal")
+	terminal.ClosedStatus = harness.StatusFailed
+	unknown := testRun("unknown")
+	unknown.Status = harness.StatusUnknown
+	o := options()
+	o.Now = start.Add(2 * time.Minute)
+	nodes := tree.BuildForest([]harness.Run{open, terminal, unknown}, o).Nodes
+	eq(t, []harness.RunStatus{nodes["open"].Status, nodes["terminal"].Status, nodes["unknown"].Status},
+		[]harness.RunStatus{harness.StatusRunning, harness.StatusCompleted, harness.StatusUnknown})
+	eq(t, tree.Status(open, o.Now, o.Idle), harness.StatusRunning)
+	o.Now = start.Add(2*time.Minute + time.Nanosecond)
+	nodes = tree.BuildForest([]harness.Run{open, terminal, unknown}, o).Nodes
+	eq(t, []harness.RunStatus{nodes["open"].Status, nodes["terminal"].Status, nodes["unknown"].Status},
+		[]harness.RunStatus{harness.StatusFailed, harness.StatusCompleted, harness.StatusUnknown})
+	eq(t, tree.Status(open, o.Now, o.Idle), harness.StatusFailed)
+}
 func TestSegments(t *testing.T) {
 	run := testRun("segments")
 	run.Model, run.WorkstreamID = "model", "w"

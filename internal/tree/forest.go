@@ -71,7 +71,9 @@ type Node struct {
 	Detached      bool
 	Segments      []Segment
 	Idle          time.Duration
-	parent        *Node
+	// Status is the status exported for the run: Status(Run, Options.Now, Options.Idle).
+	Status harness.RunStatus
+	parent *Node
 }
 type Forest struct {
 	Roots []*Node
@@ -195,6 +197,7 @@ func assignLineage(node *Node, root, rootSession, inheritedWS string, preserveRo
 		node.Segments = Segments(node.Run, options.Idle, options.Now)
 	}
 	node.Idle = options.Idle
+	node.Status = Status(node.Run, options.Now, options.Idle)
 	node.WorkID = ownWorkID(node.Run, options.Work)
 	if node.WorkID == "" && node.parent != nil {
 		node.WorkID = node.parent.WorkID

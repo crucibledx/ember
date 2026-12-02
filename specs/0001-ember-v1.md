@@ -264,7 +264,9 @@ type SessionRef struct{ RunID string; Files []string } // slash paths relative t
 `Usage map[string]Usage` (model → input, output, cache read, cache write tokens and credits). Adapters fill it per model
 where the input records usage per model; usage the input only gives as a total (Droid's `tokenUsage`) always goes under
 the model key `unknown`, from its first emission, so a model switch never moves exported usage between series. A run id
-is the session id, or `<session id>/<subagent id>` when the harness keeps subagents inside a session. Later adapters may
+is the session id, or `<session id>/<subagent id>` when the harness keeps subagents inside a session. A run whose
+`Status` is not terminal takes its `ClosedStatus` (empty keeps `Status`) once it closes because `sessions.idle` passed
+after its last record, and `ember.agent.status` exports that from then on. Later adapters may
 add fields but not remove methods. The core applies `Change`s, never the adapter.
 
 Nothing here assumes a coding agent. A `Run` needs only harness, session id, kind, status and start and end times;
@@ -452,7 +454,11 @@ before the spawn span stays under the orchestrator's session span. The gateway n
 - Parse: the POC's `parse.ts` and `schema.ts`: tool calls from `tool_use`/`tool_result`, `SpawnAgent` results naming
   children, kind from `mission-v2` tags or `subagent`, workstream from `missionId`, parent from `callingSessionId` or
   the Task invocation, tokens and `factoryCredits` from `tokenUsage` (not `inclusiveTokenUsage`, which counts children
-  again), `owner`, `cwd` and `hostId` from `session_start`. The POC fixture moves to `testdata/droid/`.
+  again), `owner`, `cwd` and `hostId` from `session_start`. Status comes from the Task invocation; a run without one
+  is `running`, and its `ClosedStatus` comes from the `reason` of the last `agent_turn_outcome` record (written when a
+  turn ends, without a timestamp): `completed` gives completed, `cancelled` cancelled, `permission_rejected` and
+  `model_usage_exhausted` failed, any other reason unknown, and no outcome after the last message completed. The POC
+  fixture moves to `testdata/droid/`.
 - Mapping: `service.name` `cli`; `session.id`; tool call `gen_ai.tool.call.id`; tool name `gen_ai.tool.name`; tool span
   `execute_tool `; owner `user.id`; MCP `^(.+?)___(.+)$` (Droid's hooks docs name MCP tools `<server>___<tool>`; the
   same form was observed in 197 `genai` executions); `NativeAllow`: `user.id`, `organization.id`, `model.id`,
