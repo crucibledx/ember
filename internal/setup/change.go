@@ -84,7 +84,7 @@ func (b *builder) apply(change harness.Change, cfg *config.Config, earlier []App
 				if err := b.adopt(change, e.value, e.where, cfg); err != nil {
 					return fmt.Errorf("%s: %w", change.Key, err)
 				}
-			case exportsTo(*cfg, e.value):
+			case exportsTo(*cfg, change, e.value):
 			case !b.req.Force:
 				b.conflicts = append(b.conflicts, Conflict{File: e.where, Key: change.Key, Current: e.value, Wanted: change.Value, Fix: exclusiveFix})
 				conflicted = true
@@ -129,12 +129,16 @@ func (b *builder) emberShellSets(change harness.Change) (bool, error) {
 	return ok && value == change.Value, nil
 }
 
-// exportsTo reports whether Ember already exports to endpoint, as after an earlier --adopt-existing: the harness
-// value adopted then may still be in the caller's environment. With --adopt-existing the value is adopted again, so its
-// protocol and headers are reconciled too.
-func exportsTo(cfg config.Config, endpoint string) bool {
-	e := cfg.Export
-	return endpoint == e.Endpoint || endpoint == e.Traces.Endpoint || endpoint == e.Metrics.Endpoint || endpoint == e.Logs.Endpoint
+// exportsTo reports whether Ember already exports every signal of change to endpoint, as after an earlier
+// --adopt-existing: the harness value adopted then may still be in the caller's environment. With --adopt-existing the
+// value is adopted again, so its protocol and headers are reconciled too.
+func exportsTo(cfg config.Config, change harness.Change, endpoint string) bool {
+	for _, signal := range signals(change) {
+		if destination(cfg.Export, signal) != endpoint {
+			return false
+		}
+	}
+	return true
 }
 
 // companion reads a key that goes with a value found at where, such as an endpoint's protocol and headers: from the

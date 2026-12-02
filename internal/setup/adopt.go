@@ -37,11 +37,7 @@ func (b *builder) adopt(change harness.Change, endpoint, where string, cfg *conf
 	if err != nil {
 		return err
 	}
-	signals := []string{change.Signal}
-	if change.Signal == "" {
-		signals = []string{"traces", "metrics", "logs"}
-	}
-	for _, signal := range signals {
+	for _, signal := range signals(change) {
 		if previous, ok := b.adopted[signal]; ok && !previous.same(next) {
 			b.conflicts = append(b.conflicts, Conflict{
 				File: where, Key: change.Key, Current: endpoint,
@@ -50,7 +46,7 @@ func (b *builder) adopt(change harness.Change, endpoint, where string, cfg *conf
 			return nil
 		}
 	}
-	for _, signal := range signals {
+	for _, signal := range signals(change) {
 		b.adopted[signal] = next
 	}
 	refs := map[string]string{}
@@ -71,10 +67,9 @@ func (b *builder) checkMovedExports() {
 	if b.start.Stack {
 		return
 	}
-	e := b.start.Export
-	for _, signal := range []string{"traces", "metrics", "logs"} {
+	for _, signal := range signals(harness.Change{}) {
 		adopted, ok := b.adopted[signal]
-		current := cmp.Or(map[string]string{"traces": e.Traces.Endpoint, "metrics": e.Metrics.Endpoint, "logs": e.Logs.Endpoint}[signal], e.Endpoint)
+		current := destination(b.start.Export, signal)
 		where, named := b.seen[current]
 		if !ok || current == "" || current == adopted.endpoint || !named {
 			continue
@@ -85,6 +80,19 @@ func (b *builder) checkMovedExports() {
 		})
 		return
 	}
+}
+
+// signals are the signals a change's endpoint carries.
+func signals(change harness.Change) []string {
+	if change.Signal != "" {
+		return []string{change.Signal}
+	}
+	return []string{"traces", "metrics", "logs"}
+}
+
+// destination is where Ember exports signal: its own endpoint, or the shared one.
+func destination(e config.Export, signal string) string {
+	return cmp.Or(map[string]string{"traces": e.Traces.Endpoint, "metrics": e.Metrics.Endpoint, "logs": e.Logs.Endpoint}[signal], e.Endpoint)
 }
 
 // adoption reads the protocol and headers that go with an adopted endpoint. Header values are percent-decoded as
