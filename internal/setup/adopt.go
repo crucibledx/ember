@@ -1,0 +1,151 @@
+package setup
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"net/url"
+	"slices"
+	"strings"
+
+	"github.com/crucibledx/ember/internal/config"
+	"github.com/crucibledx/ember/internal/harness"
+)
+
+const adoptFix = "point both at the same backend and rerun, or pass --endpoint URL instead of --adopt-existing"
+
+// adoption is an existing destination --adopt-existing made Ember's export target, and where it was found.
+type adoption struct {
+	endpoint, protocol string
+	headers            []header
+	where              string
+}
+
+type header struct{ name, value string }
+
+func (a adoption) same(other adoption) bool {
+	return a.endpoint == other.endpoint && a.protocol == other.protocol && slices.Equal(a.headers, other.headers)
+}
+
+// adopt makes an existing endpoint Ember's export destination. Its headers move into export.env and the config only
+// references them, so no secret is written to config.yaml. Two different destinations adopted for one signal are a
+// conflict: Ember has one destination per signal, so one of them would silently stop receiving.
+func (b *builder) adopt(change harness.Change, endpoint, where string, cfg *config.Config) error {
+	next, err := b.adoption(change, endpoint, where)
+	if err != nil {
+		return err
+	}
+	signals := []string{change.Signal}
+	if change.Signal == "" {
+		signals = []string{"traces", "metrics", "logs"}
+	}
+	for _, signal := range signals {
+		if previous, ok := b.adopted[signal]; ok && !previous.same(next) {
+			b.conflicts = append(b.conflicts, Conflict{
+				File: where, Key: change.Key, Current: endpoint,
+				Wanted: fmt.Sprintf("%s, adopted from %s", previous.endpoint, previous.where), Fix: adoptFix,
+			})
+			return nil
+		}
+	}
+	for _, signal := range signals {
+		b.adopted[signal] = next
+	}
+	refs := map[string]string{}
+	for _, h := range next.headers {
+		variable := headerVariable(change.Signal, h.name)
+		if err := b.setExportEnv(variable, h.value); err != nil {
+			return err
+		}
+		refs[h.name] = "${env:" + variable + "}"
+	}
+	return adoptInto(cfg, change.Signal, next, refs)
+}
+
+// adoption reads the protocol and headers that go with an adopted endpoint. Header values are percent-decoded as
+// OTLP's W3C Baggage form, where '+' stays a plus.
+func (b *builder) adoption(change harness.Change, endpoint, where string) (adoption, error) {
+	next := adoption{endpoint: endpoint, protocol: config.ProtocolHTTP, where: where}
+	if change.ProtocolKey != "" {
+		value, _, err := b.current(change, change.ProtocolKey)
+		if err != nil {
+			return adoption{}, err
+		}
+		if value != "" {
+			next.protocol = value
+		}
+	}
+	if change.HeadersKey == "" {
+		return next, nil
+	}
+	raw, _, err := b.current(change, change.HeadersKey)
+	if err != nil {
+		return adoption{}, err
+	}
+	for _, pair := range strings.Split(raw, ",") {
+		name, value, ok := strings.Cut(pair, "=")
+		name, value = strings.TrimSpace(name), strings.TrimSpace(value)
+		if !ok || name == "" {
+			continue
+		}
+		if decoded, err := url.PathUnescape(value); err == nil {
+			value = decoded
+		}
+		next.headers = append(next.headers, header{name, value})
+	}
+	return next, nil
+}
+
+func adoptInto(cfg *config.Config, signal string, a adoption, refs map[string]string) error {
+	switch signal {
+	case "":
+		if !cfg.Stack && cfg.Export.Endpoint == a.endpoint {
+			// Already the destination: keep its TLS and compression settings, take the harness's protocol and headers.
+			cfg.Export.Protocol = a.protocol
+			if cfg.Export.Headers == nil {
+				cfg.Export.Headers = map[string]string{}
+			}
+			for name, ref := range refs {
+				cfg.Export.Headers[name] = ref
+			}
+			return nil
+		}
+		cfg.Stack = false
+		cfg.Export = config.Export{Endpoint: a.endpoint, Protocol: a.protocol, Headers: refs, Compression: "gzip"}
+	case "traces":
+		cfg.Export.Traces = config.Signal{Endpoint: a.endpoint, Protocol: a.protocol, Headers: &refs}
+	case "metrics":
+		cfg.Export.Metrics = config.Signal{Endpoint: a.endpoint, Protocol: a.protocol, Headers: &refs}
+	case "logs":
+		cfg.Export.Logs = config.Signal{Endpoint: a.endpoint, Protocol: a.protocol, Headers: &refs}
+	default:
+		return fmt.Errorf("unknown signal %q", signal)
+	}
+	return nil
+}
+
+// headerVariable names the export.env variable of a header: EMBER_EXPORT_[SIGNAL_]NAME, the name upper-cased with '-'
+// as '_'. A name with any other character also gets a hash of the name, so two header names never share a variable.
+func headerVariable(signal, name string) string {
+	readable := true
+	variable := strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z':
+			return r - 'a' + 'A'
+		case r >= 'A' && r <= 'Z' || r >= '0' && r <= '9':
+			return r
+		case r == '-':
+			return '_'
+		}
+		readable = false
+		return '_'
+	}, name)
+	if !readable {
+		sum := sha256.Sum256([]byte(strings.ToLower(name)))
+		variable += "_" + strings.ToUpper(hex.EncodeToString(sum[:4]))
+	}
+	if signal != "" {
+		return "EMBER_EXPORT_" + strings.ToUpper(signal) + "_" + variable
+	}
+	return "EMBER_EXPORT_" + variable
+}

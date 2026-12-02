@@ -116,11 +116,13 @@ type builder struct {
 	conflicts []Conflict
 	shell     []harness.Change
 	restart   []Restart
+	// adopted is the destination --adopt-existing took for each signal.
+	adopted map[string]adoption
 }
 
 // Build plans setup for req without writing anything.
 func Build(req Request, files Files) (Plan, error) {
-	b := &builder{req: req, files: files, edits: map[string]*Edit{}}
+	b := &builder{req: req, files: files, edits: map[string]*Edit{}, adopted: map[string]adoption{}}
 	cfgPath := filepath.Join(req.EmberHome, configFile)
 	raw, err := b.content(cfgPath)
 	if err != nil {

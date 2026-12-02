@@ -197,14 +197,14 @@ func (b *builder) profile() error {
 			return err
 		}
 		envFish := fishQuote(filepath.Join(emberHome, "env.fish"))
-		b.put(path, []byte(fmt.Sprintf("test -f %[1]s; and source %[1]s\n", envFish)), 0o644)
+		b.appendLine(path, fmt.Sprintf("test -f %[1]s; and source %[1]s # ember setup", envFish))
 	}
 	envPs := psQuote(filepath.Join(emberHome, "env.ps1"))
 	for _, ps := range b.req.PowerShellProfiles {
 		if _, err := b.content(ps); err != nil {
 			return err
 		}
-		b.appendLine(ps, fmt.Sprintf("if (Test-Path %[1]s) { . %[1]s } # ember setup", envPs))
+		b.appendLine(ps, fmt.Sprintf("if (Test-Path -LiteralPath %[1]s) { . %[1]s } # ember setup", envPs))
 	}
 	return nil
 }

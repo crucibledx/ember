@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/url"
 	"path/filepath"
-	"strings"
 
 	"github.com/crucibledx/ember/internal/config"
 	"github.com/crucibledx/ember/internal/harness"
@@ -71,12 +70,13 @@ func (b *builder) apply(change harness.Change, cfg *config.Config, earlier []har
 		if err != nil {
 			return err
 		}
-		if current != "" && current != change.Value && !ours && !wroteEarlier(earlier, change, current) && !exportsTo(*cfg, current) {
+		if current != "" && current != change.Value && !ours && !wroteEarlier(earlier, change, current) {
 			switch {
 			case b.req.AdoptExisting:
-				if err := b.adopt(change, current, cfg); err != nil {
-					return err
+				if err := b.adopt(change, current, where, cfg); err != nil {
+					return fmt.Errorf("%s: %w", change.Key, err)
 				}
+			case exportsTo(*cfg, current):
 			case !b.req.Force:
 				b.conflicts = append(b.conflicts, Conflict{File: where, Key: change.Key, Current: current, Wanted: change.Value, Fix: exclusiveFix})
 				return nil
@@ -114,7 +114,8 @@ func (b *builder) emberShellSets(change harness.Change) (bool, error) {
 }
 
 // exportsTo reports whether Ember already exports to endpoint, as after an earlier --adopt-existing: the harness
-// value adopted then may still be in the caller's environment.
+// value adopted then may still be in the caller's environment. With --adopt-existing the value is adopted again, so its
+// protocol and headers are reconciled too.
 func exportsTo(cfg config.Config, endpoint string) bool {
 	e := cfg.Export
 	return endpoint == e.Endpoint || endpoint == e.Traces.Endpoint || endpoint == e.Metrics.Endpoint || endpoint == e.Logs.Endpoint
@@ -179,74 +180,6 @@ func (b *builder) write(change harness.Change) error {
 	}
 	b.restart = append(b.restart, Restart{Path: change.Path, Note: change.Note})
 	return nil
-}
-
-// adopt makes an existing endpoint Ember's export destination. Its headers move into export.env and the config only
-// references them, so no secret is written to config.yaml.
-func (b *builder) adopt(change harness.Change, endpoint string, cfg *config.Config) error {
-	protocol := config.ProtocolHTTP
-	if change.ProtocolKey != "" {
-		value, _, err := b.current(change, change.ProtocolKey)
-		if err != nil {
-			return err
-		}
-		if value != "" {
-			protocol = value
-		}
-	}
-	headers := map[string]string{}
-	if change.HeadersKey != "" {
-		raw, _, err := b.current(change, change.HeadersKey)
-		if err != nil {
-			return err
-		}
-		for _, pair := range strings.Split(raw, ",") {
-			name, value, ok := strings.Cut(pair, "=")
-			name, value = strings.TrimSpace(name), strings.TrimSpace(value)
-			if !ok || name == "" {
-				continue
-			}
-			if decoded, err := url.QueryUnescape(value); err == nil {
-				value = decoded
-			}
-			variable := headerVariable(change.Signal, name)
-			if err := b.setExportEnv(variable, value); err != nil {
-				return err
-			}
-			headers[name] = "${env:" + variable + "}"
-		}
-	}
-	signal := config.Signal{Endpoint: endpoint, Protocol: protocol, Headers: &headers}
-	switch change.Signal {
-	case "":
-		cfg.Stack = false
-		cfg.Export = config.Export{Endpoint: endpoint, Protocol: protocol, Headers: headers, Compression: "gzip"}
-	case "traces":
-		cfg.Export.Traces = signal
-	case "metrics":
-		cfg.Export.Metrics = signal
-	case "logs":
-		cfg.Export.Logs = signal
-	default:
-		return fmt.Errorf("change %s: unknown signal %q", change.Key, change.Signal)
-	}
-	return nil
-}
-
-func headerVariable(signal, header string) string {
-	name := strings.Map(func(r rune) rune {
-		if r >= 'a' && r <= 'z' {
-			return r - 'a' + 'A'
-		}
-		if r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
-			return r
-		}
-		return '_'
-	}, header)
-	if signal != "" {
-		return "EMBER_EXPORT_" + strings.ToUpper(signal) + "_" + name
-	}
-	return "EMBER_EXPORT_" + name
 }
 
 func (b *builder) setExportEnv(name, value string) error {
