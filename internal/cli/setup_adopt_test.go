@@ -1,0 +1,205 @@
+package cli
+
+import (
+	"cmp"
+	"context"
+	"encoding/binary"
+	"errors"
+	"maps"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"unicode/utf16"
+)
+
+func TestSetupAdoptRefusesTwoDestinations(t *testing.T) {
+	home := droidHome(t)
+	daemonEnv := filepath.Join(home, filepath.FromSlash(".config/droid/daemon.env"))
+	writeFile(t, daemonEnv, "OTEL_TELEMETRY_ENDPOINT=https://b.example.com\n")
+	ts := newTestSystem(t, home)
+	ts.env["OTEL_TELEMETRY_ENDPOINT"] = "https://a.example.com"
+	before := snapshot(t, home)
+	r := ts.run("--factory-app", "--adopt-existing")
+	if r.code != 2 {
+		t.Fatalf("exit %d, want 2\n%s%s", r.code, r.stdout, r.stderr)
+	}
+	mustContain(t, "stderr", r.stderr, "conflict: "+daemonEnv, "current: https://b.example.com",
+		"https://a.example.com, adopted from environment variable OTEL_TELEMETRY_ENDPOINT", "same backend")
+	if after := snapshot(t, home); !maps.Equal(after, before) {
+		t.Errorf("a conflict changed the home directory")
+	}
+
+	writeFile(t, daemonEnv, "OTEL_TELEMETRY_ENDPOINT=https://a.example.com\n")
+	if r := ts.run("--factory-app", "--adopt-existing"); r.code != 0 {
+		t.Fatalf("one destination in both places: exit %d\n%s", r.code, r.stderr)
+	}
+	if cfg := decodeConfig(t, filepath.Join(home, ".ember", "config.yaml")); cfg.Export.Endpoint != "https://a.example.com" {
+		t.Errorf("export endpoint %q", cfg.Export.Endpoint)
+	}
+}
+
+func TestSetupAdoptRefusesToMoveTheCurrentExport(t *testing.T) {
+	home := droidHome(t)
+	ts := newTestSystem(t, home)
+	ts.env["OTEL_TELEMETRY_ENDPOINT"] = "https://a.example.com"
+	if r := ts.run("--adopt-existing"); r.code != 0 {
+		t.Fatalf("adopt the shell's endpoint: exit %d\n%s", r.code, r.stderr)
+	}
+	daemonEnv := filepath.Join(home, filepath.FromSlash(".config/droid/daemon.env"))
+	writeFile(t, daemonEnv, "OTEL_TELEMETRY_ENDPOINT=https://b.example.com\n")
+	before := snapshot(t, home)
+	r := ts.run("--factory-app", "--adopt-existing")
+	if r.code != 2 {
+		t.Fatalf("exit %d, want 2\n%s%s", r.code, r.stdout, r.stderr)
+	}
+	mustContain(t, "stderr", r.stderr, "conflict: "+daemonEnv, "current: https://b.example.com", "https://a.example.com, Ember's current")
+	if after := snapshot(t, home); !maps.Equal(after, before) {
+		t.Errorf("a conflict changed the home directory")
+	}
+}
+
+func TestSetupAdoptReconcilesTheCurrentDestination(t *testing.T) {
+	for _, protocol := range []string{"grpc", ""} {
+		t.Run("protocol "+protocol, func(t *testing.T) {
+			home := t.TempDir()
+			configPath := filepath.Join(home, ".ember", "config.yaml")
+			writeFile(t, configPath, "export: {endpoint: \"https://otlp.corp.example\", compression: none}\n")
+			ts := newTestSystem(t, home)
+			ts.env["FAKE_INSTALLED"] = "1"
+			ts.env["FAKE_OTEL_ENDPOINT"] = "https://otlp.corp.example"
+			ts.env["FAKE_OTEL_HEADERS"] = "Authorization=Basic%20ab+c"
+			ts.env["FAKE_OTEL_PROTOCOL"] = protocol
+			if r := ts.run("--harness", "fake", "--adopt-existing"); r.code != 0 {
+				t.Fatalf("exit %d\n%s", r.code, r.stderr)
+			}
+			e := decodeConfig(t, configPath).Export
+			if e.Endpoint != "https://otlp.corp.example" || e.Protocol != cmp.Or(protocol, "http/protobuf") || e.Compression != "none" ||
+				e.Headers["Authorization"] != "${env:EMBER_EXPORT_AUTHORIZATION}" {
+				t.Errorf("export = %+v, want the same endpoint with the harness's protocol and headers and its own compression", e)
+			}
+			mustContain(t, "export.env", readFile(t, filepath.Join(home, ".ember", "export.env")), "EMBER_EXPORT_AUTHORIZATION=Basic ab+c\n")
+		})
+	}
+}
+
+// utf16LE encodes text as Windows PowerShell's Out-File does: UTF-16LE with a byte order mark.
+func utf16LE(text string) []byte {
+	out := []byte{0xff, 0xfe}
+	for _, unit := range utf16.Encode([]rune(text)) {
+		out = binary.LittleEndian.AppendUint16(out, unit)
+	}
+	return out
+}
+
+func TestSetupReadsTheProfilePowerShellNames(t *testing.T) {
+	home := droidHome(t)
+	moved := filepath.Join(home, "OneDrive", "Documents", "WindowsPowerShell", "Microsoft.PowerShell_profile.ps1")
+	writeFile(t, moved, string(utf16LE("# mine\r\n$env:OTEL_TELEMETRY_ENDPOINT = 'https://otlp.corp.example'\r\n")))
+	ts := newTestSystem(t, home)
+	ts.OS = "windows"
+	ts.LookPath = func(name string) (string, error) {
+		if name == "powershell" {
+			return name, nil
+		}
+		return "", errors.New(name + " not found")
+	}
+	ts.Command = func(context.Context, string, ...string) (string, error) { return moved + "\r\n", nil }
+	r := ts.run("--endpoint", "https://otlp.example.com")
+	if r.code != 2 {
+		t.Fatalf("exit %d, want 2\n%s%s", r.code, r.stdout, r.stderr)
+	}
+	mustContain(t, "stderr", r.stderr, "conflict: "+moved, "current: https://otlp.corp.example")
+}
+
+func TestSetupProfileKeepsAUTF16Profile(t *testing.T) {
+	home := droidHome(t)
+	ps := filepath.Join(home, "Documents", "WindowsPowerShell", "Microsoft.PowerShell_profile.ps1")
+	writeFile(t, ps, string(utf16LE("# mine\r\n")))
+	ts := newTestSystem(t, home)
+	ts.OS = "windows"
+	if r := ts.run("--profile", "--endpoint", "https://otlp.example.com"); r.code != 0 {
+		t.Fatalf("exit %d\n%s", r.code, r.stderr)
+	}
+	line := "if (Test-Path -LiteralPath '" + filepath.Join(home, ".ember", "env.ps1") + "') { . '" +
+		filepath.Join(home, ".ember", "env.ps1") + "' } # ember setup"
+	if got, want := readFile(t, ps), string(utf16LE("# mine\r\n"+line+"\r\n")); got != want {
+		t.Errorf("profile = %q, want the line appended in UTF-16LE: %q", got, want)
+	}
+}
+
+func TestSetupUndoKeepsADanglingProfileLink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need privileges on Windows")
+	}
+	home := droidHome(t)
+	target := filepath.Join(home, "dotfiles", "zshrc")
+	zshrc := filepath.Join(home, ".zshrc")
+	if err := os.Symlink(target, zshrc); err != nil {
+		t.Fatal(err)
+	}
+	ts := newTestSystem(t, home)
+	if r := ts.run("--profile", "--endpoint", "https://otlp.example.com"); r.code != 0 {
+		t.Fatalf("setup: exit %d\n%s", r.code, r.stderr)
+	}
+	mustContain(t, "link target", readFile(t, target), "# ember setup")
+	if r := ts.run("--undo"); r.code != 0 {
+		t.Fatalf("undo: exit %d\n%s%s", r.code, r.stdout, r.stderr)
+	}
+	if info, err := os.Lstat(zshrc); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("~/.zshrc is no longer a symlink (err %v)", err)
+	}
+	if _, err := os.Stat(target); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the target setup created is still there (err %v)", err)
+	}
+}
+
+func TestSetupAdoptGivesEachHeaderItsOwnVariable(t *testing.T) {
+	home := t.TempDir()
+	ts := newTestSystem(t, home)
+	ts.env["FAKE_INSTALLED"] = "1"
+	ts.env["FAKE_OTEL_ENDPOINT"] = "https://otlp.corp.example"
+	ts.env["FAKE_OTEL_HEADERS"] = "x-api-key=first,x_api_key=second"
+	if r := ts.run("--harness", "fake", "--adopt-existing"); r.code != 0 {
+		t.Fatalf("exit %d\n%s", r.code, r.stderr)
+	}
+	headers := decodeConfig(t, filepath.Join(home, ".ember", "config.yaml")).Export.Headers
+	exportEnv := readFile(t, filepath.Join(home, ".ember", "export.env"))
+	dash, underscore := headers["x-api-key"], headers["x_api_key"]
+	if dash != "${env:EMBER_EXPORT_X_API_KEY}" || underscore == dash || !strings.HasPrefix(underscore, "${env:EMBER_EXPORT_X_API_KEY_") {
+		t.Fatalf("header references %q and %q", dash, underscore)
+	}
+	variable := strings.TrimSuffix(strings.TrimPrefix(underscore, "${env:"), "}")
+	mustContain(t, "export.env", exportEnv, "EMBER_EXPORT_X_API_KEY=first\n", variable+"=second\n")
+}
+
+func TestSetupProfileKeepsUserContent(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fish profiles are not written on Windows")
+	}
+	home := droidHome(t)
+	emberFish := filepath.Join(home, ".config", "fish", "conf.d", "ember.fish")
+	writeFile(t, emberFish, "set -gx MY_SETTING 1\n")
+	ts := newTestSystem(t, home)
+	ts.env["EMBER_HOME"] = filepath.Join(home, "ember[dev]")
+	if r := ts.run("--profile", "--endpoint", "https://otlp.example.com"); r.code != 0 {
+		t.Fatalf("exit %d\n%s", r.code, r.stderr)
+	}
+	mustContain(t, "ember.fish", readFile(t, emberFish), "set -gx MY_SETTING 1\n", "; and source ")
+	ps := filepath.Join(home, ".config", "powershell", "Microsoft.PowerShell_profile.ps1")
+	if _, err := os.Stat(filepath.Dir(ps)); err == nil {
+		t.Fatalf("unexpected PowerShell directory")
+	}
+	if err := os.MkdirAll(filepath.Dir(ps), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if r := ts.run("--profile", "--endpoint", "https://otlp.example.com"); r.code != 0 {
+		t.Fatalf("rerun: exit %d\n%s", r.code, r.stderr)
+	}
+	mustContain(t, "ember.fish", readFile(t, emberFish), "set -gx MY_SETTING 1\n")
+	if strings.Count(readFile(t, emberFish), "# ember setup") != 1 {
+		t.Errorf("ember.fish has the source line more than once:\n%s", readFile(t, emberFish))
+	}
+	mustContain(t, "PowerShell profile", readFile(t, ps), "Test-Path -LiteralPath '"+filepath.Join(home, "ember[dev]", "env.ps1")+"'")
+}

@@ -22,6 +22,9 @@ import (
 // renderedURI is the default config location of `ember run`: the provider below renders it from EMBER_HOME.
 const renderedURI = "ember:config"
 
+// internalMetricsKey is the collector's standard setting for its own metrics.
+const internalMetricsKey = "service::telemetry::metrics"
+
 type runFlags struct {
 	mode, collectorConfig string
 	rescan                time.Duration
@@ -35,6 +38,8 @@ func newRunCommand(collector otelcol.CollectorSettings, sys System) *cobra.Comma
 	resolver.ProviderFactories = append(slices.Clone(resolver.ProviderFactories),
 		confmap.NewProviderFactory(func(confmap.ProviderSettings) confmap.Provider { return renderedProvider{sys: sys, flags: f} }))
 	resolver.URIs = []string{renderedURI}
+	resolver.ConverterFactories = append(slices.Clone(resolver.ConverterFactories),
+		confmap.NewConverterFactory(func(confmap.ConverterSettings) confmap.Converter { return internalMetricsOff{} }))
 	cmd := otelcol.NewCommand(collector)
 	cmd.Use = "run"
 	cmd.Short = "Run the collector in the foreground"
@@ -143,4 +148,36 @@ func renderCollectorConfig(sys System, f runFlags) (map[string]any, error) {
 		return nil, fmt.Errorf("%s is not valid:\n%w", path, err)
 	}
 	return config.Render(cfg, config.RenderOptions{Home: home, Rescan: f.rescan, Lookup: sys.LookupEnv}), nil
+}
+
+// internalMetricsOff turns the collector's own metrics off when the config does not set service.telemetry.metrics
+// (an empty section counts as not set). A service or telemetry value that is not a section is left for the
+// collector to reject.
+// Upstream they default to a Prometheus endpoint on localhost:8888, so a second collector on the machine, or
+// anything else on that port, would stop Ember from starting.
+type internalMetricsOff struct{}
+
+func (internalMetricsOff) Convert(_ context.Context, conf *confmap.Conf) error {
+	for _, parent := range []string{"service", "service::telemetry"} {
+		if !sectionOrNil(conf.Get(parent)) {
+			return nil
+		}
+	}
+	if metrics := conf.Get(internalMetricsKey); metrics != nil {
+		if section, ok := metrics.(map[string]any); !ok || len(section) > 0 {
+			return nil
+		}
+	}
+	err := conf.Merge(confmap.NewFromStringMap(map[string]any{
+		"service": map[string]any{"telemetry": map[string]any{"metrics": map[string]any{"level": "none"}}},
+	}))
+	if err != nil {
+		return fmt.Errorf("turn internal metrics off: %w", err)
+	}
+	return nil
+}
+
+func sectionOrNil(value any) bool {
+	_, ok := value.(map[string]any)
+	return ok || value == nil
 }

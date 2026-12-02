@@ -47,11 +47,16 @@ func envLineValue(line, key string) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	rest = strings.TrimSpace(rest)
-	if len(rest) >= 2 && (rest[0] == '"' || rest[0] == '\'') && rest[len(rest)-1] == rest[0] {
-		rest = rest[1 : len(rest)-1]
+	return unquote(rest), true
+}
+
+// unquote trims s and removes one pair of matching single or double quotes around it.
+func unquote(s string) string {
+	s = strings.TrimSpace(s)
+	if len(s) >= 2 && (s[0] == '"' || s[0] == '\'') && s[len(s)-1] == s[0] {
+		s = s[1 : len(s)-1]
 	}
-	return rest, true
+	return s
 }
 
 // setEnvLine sets key in KEY=VALUE text, replacing its lines in place or appending one, and keeps every other line.

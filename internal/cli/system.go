@@ -37,9 +37,9 @@ type System struct {
 	Now      func() time.Time
 	Rand     io.Reader
 	Adapters func() []harness.Adapter
-	// CheckPort says why Ember cannot listen on addr, or returns nil when addr is free or held by this user's Ember,
-	// whose status is at statusAddr.
-	CheckPort func(addr, statusAddr string) error
+	// CheckPort says why Ember cannot listen on addr, or returns nil when addr is free or held by the Ember owner
+	// describes.
+	CheckPort func(addr string, owner setup.PortOwner) error
 	Files     setup.Files
 }
 
@@ -86,42 +86,55 @@ func runCommand(ctx context.Context, name string, args ...string) (string, error
 // wsaEADDRINUSE is the Winsock error bind returns on Windows; syscall.EADDRINUSE there is a value Go invented.
 const wsaEADDRINUSE = 10048
 
-func checkPort(addr, statusAddr string) error {
+func checkPort(addr string, owner setup.PortOwner) error {
 	listener, err := net.Listen("tcp", addr)
 	if err == nil {
 		_ = listener.Close() // only probing; nothing was served
 		return nil
 	}
-	if ownEmber(statusAddr) {
-		return nil
+	inUse := errors.Is(err, syscall.EADDRINUSE) || runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(wsaEADDRINUSE))
+	if !inUse {
+		return fmt.Errorf("cannot listen on %s: %w", addr, err)
 	}
-	if errors.Is(err, syscall.EADDRINUSE) || runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(wsaEADDRINUSE)) {
+	if owner.StatusAddr == "" {
 		return fmt.Errorf("%s is in use by another process", addr)
 	}
-	return fmt.Errorf("cannot listen on %s: %w", addr, err)
+	started, own := ownEmberStart(owner.StatusAddr)
+	switch {
+	case !own:
+		return fmt.Errorf("%s is in use by another process", addr)
+	case started.Before(owner.Since):
+		return fmt.Errorf("%s is in use, and the Ember answering at %s started before setup applied this address, so another process holds it", addr, owner.StatusAddr)
+	}
+	return nil
 }
 
-// ownEmber reports whether the Ember answering at statusAddr runs as the current user.
-func ownEmber(statusAddr string) bool {
+// ownEmberStart reports whether the Ember answering at statusAddr runs as the current user and, if so, when it
+// started. Uptime is in whole seconds, so the start may be up to a second late, never early.
+func ownEmberStart(statusAddr string) (time.Time, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+statusAddr+"/status", nil)
 	if err != nil {
-		return false
+		return time.Time{}, false
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return false
+		return time.Time{}, false
 	}
 	defer func() { _ = resp.Body.Close() }()
 	var status struct {
-		User string `json:"user"`
+		User   string `json:"user"`
+		Uptime *int64 `json:"uptime_s"`
 	}
 	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&status) != nil {
-		return false
+		return time.Time{}, false
 	}
 	current, err := user.Current()
-	return err == nil && status.User != "" && status.User == current.Username
+	if err != nil || status.User == "" || status.User != current.Username || status.Uptime == nil {
+		return time.Time{}, false
+	}
+	return time.Now().Add(-time.Duration(*status.Uptime) * time.Second), true
 }
 
 // osFiles is setup.Files on the real filesystem. Writes go through a temp file and a rename, so a harness never reads
@@ -145,6 +158,10 @@ func (osFiles) Perm(name string) (fs.FileMode, error) {
 }
 
 func (osFiles) Remove(name string) error {
+	name, err := linkTarget(name)
+	if err != nil {
+		return err
+	}
 	return os.Remove(name)
 }
 
@@ -161,7 +178,10 @@ func (osFiles) ReadDir(name string) ([]string, error) {
 }
 
 func (osFiles) WriteFile(name string, data []byte, perm fs.FileMode) error {
-	name = linkTarget(name)
+	name, err := linkTarget(name)
+	if err != nil {
+		return err
+	}
 	dir := filepath.Dir(name)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -183,17 +203,25 @@ func (osFiles) WriteFile(name string, data []byte, perm fs.FileMode) error {
 	return nil
 }
 
-// linkTarget follows symlinks, including a dangling one, whose target the write then creates.
-func linkTarget(name string) string {
-	if target, err := filepath.EvalSymlinks(name); err == nil {
-		return target
+// maxLinks bounds how many symlinks linkTarget follows, as the kernel does, so a loop fails instead of spinning.
+const maxLinks = 40
+
+// linkTarget follows a chain of symlinks to the file it ends at, which may not exist yet: the write then creates it,
+// and every link in the chain stays a link.
+func linkTarget(name string) (string, error) {
+	for range maxLinks {
+		info, err := os.Lstat(name)
+		if err != nil || info.Mode()&fs.ModeSymlink == 0 {
+			return name, nil
+		}
+		target, err := os.Readlink(name)
+		if err != nil {
+			return "", fmt.Errorf("read link %s: %w", name, err)
+		}
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(filepath.Dir(name), target)
+		}
+		name = target
 	}
-	target, err := os.Readlink(name)
-	if err != nil {
-		return name
-	}
-	if !filepath.IsAbs(target) {
-		target = filepath.Join(filepath.Dir(name), target)
-	}
-	return target
+	return "", fmt.Errorf("%s: more than %d symlinks", name, maxLinks)
 }

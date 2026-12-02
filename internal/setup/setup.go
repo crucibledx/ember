@@ -5,7 +5,6 @@ package setup
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/crucibledx/ember/internal/config"
 	"github.com/crucibledx/ember/internal/harness"
+	"github.com/crucibledx/ember/internal/tree"
 )
 
 const (
@@ -26,8 +26,9 @@ const (
 )
 
 // Files is the file access setup needs. Paths are absolute. ReadFile, Perm and ReadDir return an error matching
-// fs.ErrNotExist for a missing path; Perm reports only the bits the platform can change. WriteFile creates missing parent
-// directories and gives the file exactly mode perm.
+// fs.ErrNotExist for a missing path; Perm reports only the bits the platform can change; ReadDir returns entry names.
+// WriteFile creates missing parent directories and gives the file exactly mode perm. WriteFile and Remove act on the
+// file a chain of symlinks ends at, so the links stay.
 type Files interface {
 	ReadFile(name string) ([]byte, error)
 	Perm(name string) (fs.FileMode, error)
@@ -51,15 +52,24 @@ type Request struct {
 	Force         bool
 	// HashKey is the key from EMBER_HASH_KEY or --hash-key-file; empty when neither was given.
 	HashKey string
-	// PowerShellProfiles are the PowerShell profile files --profile edits.
+	// PowerShellProfiles are the PowerShell profile files each edition's $PROFILE names. Setup reads them, with the
+	// default paths, for existing exports, and --profile edits them.
 	PowerShellProfiles []string
 	// Lookback replaces sessions.lookback when above zero.
 	Lookback time.Duration
 	Now      time.Time
 	Rand     io.Reader
-	// CheckPort says why Ember cannot listen on addr, or returns nil when addr is free or held by this user's Ember,
-	// whose status endpoint is statusAddr.
-	CheckPort func(addr, statusAddr string) error
+	// CheckPort says why Ember cannot listen on addr, or returns nil when addr is free or, for a non-zero owner, held
+	// by the Ember owner describes.
+	CheckPort func(addr string, owner PortOwner) error
+}
+
+// PortOwner describes the Ember that may hold the listen address setup last applied: this user's Ember answering at
+// StatusAddr and started at or after Since, when setup applied that address. An Ember started earlier still runs an
+// older config, so it does not listen there.
+type PortOwner struct {
+	StatusAddr string
+	Since      time.Time
 }
 
 // Plan is what setup would change. Nothing is written until Apply.
@@ -116,11 +126,17 @@ type builder struct {
 	conflicts []Conflict
 	shell     []harness.Change
 	restart   []Restart
+	// adopted is the destination --adopt-existing took for each signal.
+	adopted map[string]adoption
+	// start is the export before any adoption: the existing config's, or --endpoint's.
+	start config.Config
+	// seen maps each value an exclusive harness key already has to where it was found.
+	seen map[string]string
 }
 
 // Build plans setup for req without writing anything.
 func Build(req Request, files Files) (Plan, error) {
-	b := &builder{req: req, files: files, edits: map[string]*Edit{}}
+	b := &builder{req: req, files: files, edits: map[string]*Edit{}, adopted: map[string]adoption{}, seen: map[string]string{}}
 	cfgPath := filepath.Join(req.EmberHome, configFile)
 	raw, err := b.content(cfgPath)
 	if err != nil {
@@ -141,11 +157,17 @@ func Build(req Request, files Files) (Plan, error) {
 	if req.Lookback > 0 {
 		cfg.Sessions.Lookback = req.Lookback
 	}
-	plan := Plan{}
-	if err := b.applyHarnesses(&plan, &cfg, previous, len(raw) > 0); err != nil {
+	earlier, err := readApplied(files, req.EmberHome)
+	if err != nil {
 		return Plan{}, err
 	}
-	b.checkPort(cfg, cfgPath, len(raw) > 0)
+	plan := Plan{}
+	b.start = cfg
+	if err := b.applyHarnesses(&plan, &cfg, earlier.listens); err != nil {
+		return Plan{}, err
+	}
+	b.checkMovedExports()
+	b.checkPort(cfg, cfgPath, len(raw) > 0, earlier)
 	if plan.HashKeyID, err = b.hashKey(); err != nil {
 		return Plan{}, err
 	}
@@ -175,11 +197,15 @@ func Build(req Request, files Files) (Plan, error) {
 	return plan, nil
 }
 
-func (b *builder) checkPort(cfg config.Config, cfgPath string, hadConfig bool) {
+func (b *builder) checkPort(cfg config.Config, cfgPath string, hadConfig bool, earlier applied) {
 	if b.req.Force {
 		return
 	}
-	err := b.req.CheckPort(cfg.Listen.HTTP, cfg.Listen.Status)
+	var owner PortOwner
+	if len(earlier.listens) > 0 && earlier.listens[0] == cfg.Listen.HTTP {
+		owner = PortOwner{StatusAddr: cfg.Listen.Status, Since: earlier.since}
+	}
+	err := b.req.CheckPort(cfg.Listen.HTTP, owner)
 	if err == nil {
 		return
 	}
@@ -193,7 +219,9 @@ func (b *builder) checkPort(cfg config.Config, cfgPath string, hadConfig bool) {
 	})
 }
 
-func (b *builder) applyHarnesses(plan *Plan, cfg *config.Config, previous config.Config, hadConfig bool) error {
+// applyHarnesses plans each detected adapter's changes. listens are the addresses earlier setups applied, whose values
+// are Ember's own rather than conflicts.
+func (b *builder) applyHarnesses(plan *Plan, cfg *config.Config, listens []string) error {
 	adapters, err := selectAdapters(b.req.Adapters, b.req.Harnesses)
 	if err != nil {
 		return err
@@ -206,10 +234,10 @@ func (b *builder) applyHarnesses(plan *Plan, cfg *config.Config, previous config
 		}
 		opts := harness.SetupOptions{ListenHTTP: cfg.Listen.HTTP, FactoryApp: b.req.FactoryApp, Content: cfg.Privacy.Content}
 		var earlier []harness.Change
-		if hadConfig {
+		for _, listen := range listens {
 			earlierOpts := opts
-			earlierOpts.ListenHTTP = previous.Listen.HTTP
-			earlier = adapter.Setup(b.req.Env, earlierOpts)
+			earlierOpts.ListenHTTP = listen
+			earlier = append(earlier, adapter.Setup(b.req.Env, earlierOpts)...)
 		}
 		for _, change := range adapter.Setup(b.req.Env, opts) {
 			if len(change.OS) > 0 && !slices.Contains(change.OS, b.req.Env.OS) {
@@ -219,7 +247,7 @@ func (b *builder) applyHarnesses(plan *Plan, cfg *config.Config, previous config
 				return fmt.Errorf("%s: %w", adapter.Name(), err)
 			}
 		}
-		count, err := backfill(adapter, b.req.Env, b.req.Now.Add(-cfg.Sessions.Lookback))
+		count, err := backfill(adapter, b.req.Env, b.req.Now, cfg.Sessions.Lookback)
 		if err != nil {
 			return fmt.Errorf("count %s sessions: %w", adapter.Name(), err)
 		}
@@ -247,8 +275,9 @@ func selectAdapters(all []harness.Adapter, names []string) ([]harness.Adapter, e
 	return selected, nil
 }
 
-// backfill counts sessions whose main file changed after since.
-func backfill(adapter harness.Adapter, env harness.Env, since time.Time) (int, error) {
+// backfill counts the runs the receiver's first poll exports: each run once, when its last record is within lookback
+// of now. A session that does not parse is not exported, so it is not counted.
+func backfill(adapter harness.Adapter, env harness.Env, now time.Time, lookback time.Duration) (int, error) {
 	if env.FS == nil {
 		return 0, nil
 	}
@@ -256,19 +285,18 @@ func backfill(adapter harness.Adapter, env harness.Env, since time.Time) (int, e
 	if err != nil {
 		return 0, err
 	}
+	seen := map[string]bool{}
 	count := 0
 	for _, ref := range refs {
-		if len(ref.Files) == 0 {
+		if seen[ref.RunID] {
 			continue
 		}
-		info, err := fs.Stat(env.FS, ref.Files[0])
-		if errors.Is(err, fs.ErrNotExist) {
+		seen[ref.RunID] = true
+		run, err := adapter.Parse(env.FS, ref)
+		if err != nil || run.StartedAt.IsZero() {
 			continue
 		}
-		if err != nil {
-			return 0, err
-		}
-		if info.ModTime().After(since) {
+		if !now.After(tree.LastRecord(run).Add(lookback)) {
 			count++
 		}
 	}

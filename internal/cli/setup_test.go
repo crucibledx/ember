@@ -11,6 +11,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -22,6 +23,7 @@ import (
 	"github.com/crucibledx/ember/internal/config"
 	"github.com/crucibledx/ember/internal/harness"
 	"github.com/crucibledx/ember/internal/harness/harnesstest"
+	"github.com/crucibledx/ember/internal/setup"
 )
 
 var setupNow = time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
@@ -31,6 +33,8 @@ type testSystem struct {
 	System
 	env   map[string]string
 	taken bool
+	// probes records the owner of each CheckPort call.
+	probes []setup.PortOwner
 }
 
 func newTestSystem(t *testing.T, home string) *testSystem {
@@ -47,7 +51,8 @@ func newTestSystem(t *testing.T, home string) *testSystem {
 		Now:      func() time.Time { return setupNow },
 		Rand:     bytes.NewReader(bytes.Repeat([]byte{7}, 64)),
 		Adapters: func() []harness.Adapter { return append(harness.Adapters(), harnesstest.NewFake()) },
-		CheckPort: func(addr, _ string) error {
+		CheckPort: func(addr string, owner setup.PortOwner) error {
+			ts.probes = append(ts.probes, owner)
 			if ts.taken {
 				return fmt.Errorf("%s is in use by another process", addr)
 			}
@@ -117,13 +122,15 @@ func snapshot(t *testing.T, dir string) map[string]string {
 	return files
 }
 
-// droidHome is a home directory where Droid is installed with one session from an hour ago.
+// droidHome is a home directory where Droid is installed with one session active an hour ago, in a file whose
+// modification time is older than the lookback, as a copy that preserved times leaves it: backfill goes by records.
 func droidHome(t *testing.T) string {
 	t.Helper()
 	home := t.TempDir()
 	session := filepath.Join(home, ".factory", "sessions", "project", "00000000-0000-4000-8000-000000000001.jsonl")
-	writeFile(t, session, "{}\n")
-	if err := os.Chtimes(session, setupNow.Add(-time.Hour), setupNow.Add(-time.Hour)); err != nil {
+	writeFile(t, session, `{"type":"message","id":"m1","timestamp":"2026-12-01T11:00:00Z","message":{"role":"user","content":[]}}`+"\n")
+	old := setupNow.Add(-30 * 24 * time.Hour)
+	if err := os.Chtimes(session, old, old); err != nil {
 		t.Fatal(err)
 	}
 	return home
@@ -180,9 +187,18 @@ Next steps:
 	}
 }
 
-// normalize makes output comparable across machines: HOME for the temp home and forward slashes.
+// windowsSeparator is a backslash that separates path elements, rather than one that escapes a quote in a source
+// command.
+var windowsSeparator = regexp.MustCompile(`\\([\w.~-])`)
+
+// normalize makes output comparable across machines: HOME for the temp home and forward slashes. On Windows, fish's
+// quoting doubles each backslash of a path, and a quote escaped for sh or fish keeps its backslash.
 func normalize(out, home string) string {
-	return filepath.ToSlash(strings.ReplaceAll(out, home, "HOME"))
+	if filepath.Separator == '\\' {
+		out = strings.ReplaceAll(out, `\\`, `\`)
+		return windowsSeparator.ReplaceAllString(strings.ReplaceAll(out, home, "HOME"), "/$1")
+	}
+	return strings.ReplaceAll(out, home, "HOME")
 }
 
 func digestOfText(text string) string {
