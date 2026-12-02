@@ -98,9 +98,12 @@ func Apply(plan Plan, files Files, emberHome string, now time.Time) (string, err
 	// Values are recorded as Ember's only once their file is written: a later setup overwrites recorded values.
 	for i, edit := range plan.Edits {
 		if err := files.WriteFile(edit.Path, edit.After, edit.Perm); err != nil {
+			err = fmt.Errorf("write %s: %w; run ember setup --undo to restore the files already written", edit.Path, err)
 			manifest.Changes = written(plan, plan.Edits[i:])
-			_ = writeManifest(files, dir, manifest)
-			return dir, fmt.Errorf("write %s: %w; run ember setup --undo to restore the files already written", edit.Path, err)
+			if recordErr := writeManifest(files, dir, manifest); recordErr != nil {
+				err = errors.Join(err, fmt.Errorf("%w; a rerun may report values this setup wrote as conflicts (rerun with --force)", recordErr))
+			}
+			return dir, err
 		}
 	}
 	manifest.Changes = plan.Applied

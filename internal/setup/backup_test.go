@@ -13,10 +13,10 @@ import (
 	"github.com/crucibledx/ember/internal/harness"
 )
 
-// memFiles is Files in memory; a write to fail returns an error.
+// memFiles is Files in memory; a write to fail, or a second write to failRewrite, returns an error.
 type memFiles struct {
-	data map[string][]byte
-	fail string
+	data              map[string][]byte
+	fail, failRewrite string
 }
 
 func (m memFiles) ReadFile(name string) ([]byte, error) {
@@ -35,7 +35,7 @@ func (m memFiles) Perm(name string) (fs.FileMode, error) {
 }
 
 func (m memFiles) WriteFile(name string, data []byte, _ fs.FileMode) error {
-	if name == m.fail {
+	if _, exists := m.data[name]; name == m.fail || name == m.failRewrite && exists {
 		return errors.New("disk full")
 	}
 	m.data[name] = data
@@ -88,5 +88,10 @@ func TestApplyRecordsOnlyWrittenValues(t *testing.T) {
 		if err != nil || !slices.Equal(got.changes, c.want) {
 			t.Errorf("fail %q: recorded %v (%v), want %v", c.fail, got.changes, err, c.want)
 		}
+	}
+	manifest := filepath.Join(home, "backups", "19700101T000000.000Z", "manifest.json")
+	files := memFiles{data: map[string][]byte{}, fail: daemonEnv, failRewrite: manifest}
+	if _, err := Apply(plan, files, home, time.Unix(0, 0)); err == nil || !strings.Contains(err.Error(), "may report values this setup wrote as conflicts") {
+		t.Errorf("Apply error %v, want the failed manifest rewrite reported", err)
 	}
 }
