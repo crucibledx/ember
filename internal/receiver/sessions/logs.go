@@ -93,7 +93,7 @@ func logCheckpoint(identity string, occurrence int) string {
 	return fmt.Sprintf("%s#%d", identity, occurrence)
 }
 func (c *core) emitLogs(ctx context.Context, forest *tree.Forest, now time.Time) error {
-	out := emit.Logs(forest, emit.Config{})
+	out := emit.Logs(forest, c.emitConfig())
 	original := plog.NewLogs()
 	out.CopyTo(original)
 	for _, resource := range out.ResourceLogs().All() {

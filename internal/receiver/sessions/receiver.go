@@ -27,9 +27,14 @@ type sessionReceiver struct {
 	done    chan struct{}
 }
 
-func newSessionReceiver(config *Config, logger *zap.Logger) *sessionReceiver {
+func newSessionReceiver(config *Config, logger *zap.Logger, version string) *sessionReceiver {
 	core := newCore(config, nil)
 	core.log = logger
+	hostName, err := os.Hostname()
+	if err != nil && logger != nil {
+		logger.Warn("host name unavailable, runs without a host id get no host.name", zap.Error(err))
+	}
+	core.resource = newResource(version, hostName)
 	return &sessionReceiver{config: config, core: core}
 }
 func (r *sessionReceiver) Start(ctx context.Context, host component.Host) error {

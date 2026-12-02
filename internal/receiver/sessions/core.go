@@ -34,6 +34,7 @@ type core struct {
 	userHome    string
 	state       *diskState
 	metricState emit.MetricsState
+	resource    emit.Resource
 	startup     bool
 	// empty holds the file states of sessions whose last parse found no records, so they are parsed again only
 	// after a file changes.

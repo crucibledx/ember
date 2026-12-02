@@ -233,7 +233,7 @@ func TestReceiverRepeatedStartKeepsConsumers(t *testing.T) {
 	cfg := createDefaultConfig().(*Config)
 	cfg.Home = t.TempDir()
 	cfg.Poll = time.Hour
-	r := newSessionReceiver(cfg, nil)
+	r := newSessionReceiver(cfg, nil, "")
 	r.core.adapters = []harness.Adapter{}
 	first, second := &consumertest.TracesSink{}, &consumertest.TracesSink{}
 	r.traces = first
