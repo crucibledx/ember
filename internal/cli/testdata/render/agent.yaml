@@ -42,7 +42,7 @@ processors:
         spike_limit_mib: 128
 receivers:
     ember_sessions:
-        home: HOME
+        home: EMBER_HOME
         idle: 30m0s
         lookback: 168h0m0s
         native_grace: 2m0s

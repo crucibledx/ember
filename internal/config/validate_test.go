@@ -145,7 +145,44 @@ func TestValidate(t *testing.T) {
 		{name: "host names may end in a dot and hold underscores", edit: func(c *Config) {
 			c.Listen.GRPC, c.Listen.HTTP, c.Listen.Status = "otlp_collector:4317", "host.example.com.:4318", "localhost.:4319"
 		}},
-		{name: "a signed port is not a port", edit: func(c *Config) { c.Listen.HTTP = "h:+80" }, errors: []string{`listen.http: "h:+80" is not host:port (bad port "+80")`}},
+		{name: "a signed port is not a port", edit: func(c *Config) { c.Listen.HTTP = "h:+80" }, errors: []string{`listen.http: "h:+80" is not host:port (bad port)`}},
+		{
+			name: "a listen reference's expanded host or port is never shown",
+			edit: func(c *Config) { c.Listen.HTTP, c.Listen.GRPC = "${env:EMBER_LISTEN}", "127.0.0.1:${env:EMBER_PORT}" },
+			env:  map[string]string{HashKeyVar: "k", "EMBER_LISTEN": "Bearer s3cret:4318", "EMBER_PORT": "s3cret"},
+			errors: []string{
+				`listen.http: "${env:EMBER_LISTEN}" (expanded) is not host:port (bad host)`,
+				`listen.grpc: "127.0.0.1:${env:EMBER_PORT}" (expanded) is not host:port (bad port)`,
+			},
+		},
+		{name: "grpc endpoints are host:port behind http(s)://", edit: func(c *Config) {
+			c.Export.Endpoint, c.Export.Protocol = "https://otlp.example.com:4317", ProtocolGRPC
+			c.Export.Traces = Signal{Endpoint: "http://[::1]:4317"}
+		}},
+		{
+			name: "a credentialed grpc endpoint reference is refused by name",
+			edit: func(c *Config) { c.Export.Endpoint, c.Export.Protocol = "${env:EMBER_GRPC_ENDPOINT}", ProtocolGRPC },
+			env:  map[string]string{HashKeyVar: "k", "EMBER_GRPC_ENDPOINT": "https://user:s3cret@otlp.example.com:4317"},
+			errors: []string{
+				`export.endpoint: "${env:EMBER_GRPC_ENDPOINT}" (expanded) is not host:port for grpc; write http(s)://host:port`,
+			},
+		},
+		{
+			name:   "a grpc endpoint needs a port",
+			edit:   func(c *Config) { c.Export.Protocol = ProtocolGRPC },
+			errors: []string{`export.endpoint: "https://otlp.example.com" is not host:port for grpc`},
+		},
+		{
+			name: "each signal's effective grpc endpoint is checked, written credentials dropped",
+			edit: func(c *Config) {
+				c.Export.Traces = Signal{Endpoint: "http://user:s3cret@127.0.0.1:4317/v1?k=s3cret", Protocol: ProtocolGRPC}
+				c.Export.Logs.Protocol = ProtocolGRPC
+			},
+			errors: []string{
+				`export.traces.endpoint: "http://127.0.0.1:4317/v1" is not host:port for grpc`,
+				`export.endpoint: "https://otlp.example.com" is not host:port for grpc`,
+			},
+		},
 		{
 			name:   "hash identities need a hash key",
 			edit:   func(*Config) {},

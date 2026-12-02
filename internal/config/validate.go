@@ -107,10 +107,11 @@ func shown(raw, value string) string {
 }
 
 func (v *validator) export(e Export) {
+	urls := map[string]bool{} // endpoint keys whose value is an http(s) URL
 	if e.Endpoint == "" {
 		v.fail("export.endpoint", "required; run ember setup --endpoint URL, or ember setup --stack")
 	} else {
-		v.url("export.endpoint", e.Endpoint)
+		urls["export.endpoint"] = v.url("export.endpoint", e.Endpoint)
 	}
 	v.oneOf("export.protocol", e.Protocol, ProtocolHTTP, ProtocolGRPC)
 	v.headers("export.headers", e.Headers)
@@ -122,7 +123,7 @@ func (v *validator) export(e Export) {
 	}{{"traces", e.Traces}, {"metrics", e.Metrics}, {"logs", e.Logs}} {
 		key := "export." + s.name
 		if s.signal.Endpoint != "" {
-			v.url(key+".endpoint", s.signal.Endpoint)
+			urls[key+".endpoint"] = v.url(key+".endpoint", s.signal.Endpoint)
 		}
 		if s.signal.Protocol != "" {
 			v.oneOf(key+".protocol", s.signal.Protocol, ProtocolHTTP, ProtocolGRPC)
@@ -131,33 +132,71 @@ func (v *validator) export(e Export) {
 			v.headers(key+".headers", *s.signal.Headers)
 		}
 	}
+	v.grpcEndpoints(e, urls)
 }
 
-const notURL = "is not an http(s) URL with a host, e.g. https://otlp.example.com"
+const (
+	notURL  = "is not an http(s) URL with a host, e.g. https://otlp.example.com"
+	notGRPC = "is not host:port for grpc; write http(s)://host:port with no user info, path or query, " +
+		"e.g. https://otlp.example.com:4317"
+)
 
-// url shows a value only when it can drop the credentials from it: a reference by its name, a written URL without its
-// user info, query and fragment. A URL that does not parse, or parses as opaque (`user:pass@host` reads as the scheme
-// `user`), is not shown at all.
-func (v *validator) url(key, raw string) {
+// url reports whether raw expands to an http(s) URL with a host.
+func (v *validator) url(key, raw string) bool {
 	value, ok := v.expanded(key, raw)
 	if !ok {
-		return
+		return false
 	}
 	u, err := url.Parse(value)
 	if err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" {
-		return
+		return true
 	}
+	v.failURL(key, raw, value, notURL)
+	return false
+}
+
+// grpcEndpoints checks each endpoint a grpc signal sends to the way the collector's grpc client reads it: the
+// http(s):// prefix stripped and the rest split as host:port. Left to the collector, a credentialed URL fails with an
+// error that quotes it.
+func (v *validator) grpcEndpoints(e Export, urls map[string]bool) {
+	checked := map[string]bool{}
+	for _, signal := range signals {
+		d := e.For(signal)
+		key := "export.endpoint"
+		if d.Override {
+			key = "export." + signal + ".endpoint"
+		}
+		if d.Protocol != ProtocolGRPC || !urls[key] || checked[key] {
+			continue
+		}
+		checked[key] = true
+		value, _ := expand(d.Endpoint, v.lookup)
+		rest, ok := strings.CutPrefix(value, "http://")
+		if !ok {
+			rest, ok = strings.CutPrefix(value, "https://")
+		}
+		if host, err := hostPort(rest); ok && err == nil && host != "" {
+			continue
+		}
+		v.failURL(key, d.Endpoint, value, notGRPC)
+	}
+}
+
+// failURL shows a URL only when it can drop the credentials from it: a reference by its name, a written URL without
+// its user info, query and fragment. A URL that does not parse, or parses as opaque (`user:pass@host` reads as the
+// scheme `user`), is not shown at all.
+func (v *validator) failURL(key, raw, value, problem string) {
 	if onlyRef.MatchString(raw) {
-		v.fail(key, "%s %s", shown(raw, value), notURL)
+		v.fail(key, "%s %s", shown(raw, value), problem)
 		return
 	}
 	written, err := url.Parse(raw)
 	if err != nil || written.Opaque != "" {
-		v.fail(key, notURL)
+		v.fail(key, "%s", problem)
 		return
 	}
 	written.User, written.RawQuery, written.ForceQuery, written.Fragment, written.RawFragment = nil, "", false, "", ""
-	v.fail(key, "%q %s", written.String(), notURL)
+	v.fail(key, "%q %s", written.String(), problem)
 }
 
 // headers accepts only `${env:NAME}` values, so a credential never sits in config.yaml.

@@ -133,7 +133,7 @@ func (renderedProvider) Scheme() string { return "ember" }
 func (renderedProvider) Shutdown(context.Context) error { return nil }
 
 func renderCollectorConfig(sys System, f runFlags) (map[string]any, error) {
-	home, _, err := sys.homes()
+	_, emberHome, err := sys.homes()
 	if err != nil {
 		return nil, err
 	}
@@ -141,7 +141,7 @@ func renderCollectorConfig(sys System, f runFlags) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return config.Render(cfg, config.RenderOptions{Home: home, Rescan: f.rescan, Lookup: sys.LookupEnv}), nil
+	return config.Render(cfg, config.RenderOptions{EmberHome: emberHome, Rescan: f.rescan, Lookup: sys.LookupEnv}), nil
 }
 
 // loadConfig reads and validates EMBER_HOME/config.yaml; a non-empty mode overrides its mode.
