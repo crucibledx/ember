@@ -54,7 +54,7 @@ func TestSetupAdoptRefusesToMoveTheCurrentExport(t *testing.T) {
 	if r.code != 2 {
 		t.Fatalf("exit %d, want 2\n%s%s", r.code, r.stdout, r.stderr)
 	}
-	mustContain(t, "stderr", r.stderr, "conflict: "+daemonEnv, "current: https://b.example.com", "https://a.example.com, Ember's current")
+	mustContain(t, "stderr", r.stderr, "conflict: "+daemonEnv, "current: https://b.example.com", "https://a.example.com, adopted from environment variable")
 	if after := snapshot(t, home); !maps.Equal(after, before) {
 		t.Errorf("a conflict changed the home directory")
 	}
@@ -81,6 +81,35 @@ func TestSetupConflictsWhenOnlySomeSignalsReachTheEndpoint(t *testing.T) {
 	if e := decodeConfig(t, filepath.Join(home, ".ember", "config.yaml")).Export; e.Endpoint != "https://a.example.com" || e.Traces.Endpoint != "" {
 		t.Errorf("export = %+v, want every signal sent to a", e)
 	}
+}
+
+func TestSetupAdoptAfterForce(t *testing.T) {
+	home := droidHome(t)
+	ts := newTestSystem(t, home)
+	ts.env["OTEL_TELEMETRY_ENDPOINT"] = "https://a.example.com"
+	if r := ts.run("--force", "--endpoint", "https://b.example.com"); r.code != 0 {
+		t.Fatalf("--force: exit %d\n%s", r.code, r.stderr)
+	}
+	if r := ts.run("--adopt-existing"); r.code != 0 {
+		t.Fatalf("--adopt-existing: exit %d\n%s", r.code, r.stderr)
+	}
+	if e := decodeConfig(t, filepath.Join(home, ".ember", "config.yaml")).Export; e.Endpoint != "https://a.example.com" {
+		t.Errorf("export = %+v, want the adopted https://a.example.com", e)
+	}
+}
+
+func TestSetupAdoptAgainTakesRotatedHeaders(t *testing.T) {
+	home := t.TempDir()
+	ts := newTestSystem(t, home)
+	ts.env["FAKE_INSTALLED"] = "1"
+	ts.env["FAKE_OTEL_ENDPOINT"] = "https://otlp.corp.example"
+	for _, token := range []string{"old", "new"} {
+		ts.env["FAKE_OTEL_HEADERS"] = "Authorization=" + token
+		if r := ts.run("--harness", "fake", "--adopt-existing"); r.code != 0 {
+			t.Fatalf("adopt with token %s: exit %d\n%s", token, r.code, r.stderr)
+		}
+	}
+	mustContain(t, "export.env", readFile(t, filepath.Join(home, ".ember", "export.env")), "EMBER_EXPORT_AUTHORIZATION=new\n")
 }
 
 func TestSetupAdoptReconcilesTheCurrentDestination(t *testing.T) {

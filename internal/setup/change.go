@@ -76,7 +76,7 @@ func (b *builder) apply(change harness.Change, cfg *config.Config, earlier []App
 			if _, ok := b.seen[e.value]; !ok {
 				b.seen[e.value] = e.where
 			}
-			if e.value == change.Value || ours || wroteEarlier(earlier, change, e.value) {
+			if e.value == change.Value || ours && !b.req.AdoptExisting || wroteEarlier(earlier, change, e.value) {
 				continue
 			}
 			switch {
