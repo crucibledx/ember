@@ -39,7 +39,7 @@ func (c *core) emitMetrics(ctx context.Context, forest *tree.Forest, keys map[st
 	settled := func(id string) bool {
 		state := c.state.Runs[id]
 		return settledAt(c.runCache(id).metrics, keys[id]) &&
-			!emit.MetricDue(state.Run, now, c.config.Idle, c.lookback(), c.startup, state.FinalMetrics)
+			!emit.MetricDue(state.Run, c.lastRecord(state.Run), now, c.config.Idle, c.lookback(), c.startup, state.FinalMetrics)
 	}
 	out := c.metricState.Metrics(pending(forest, settled), c.emitConfig(), now)
 	signatures, err := c.checkFinalMetrics(ctx, out, now)
@@ -53,7 +53,7 @@ func (c *core) emitMetrics(ctx context.Context, forest *tree.Forest, keys map[st
 		}
 		id := stateKey(node.Run.Harness, node.Run.SessionID)
 		state := c.state.Runs[id]
-		due[id] = emit.MetricDue(node.Run, now, c.config.Idle, c.lookback(), c.startup, state.FinalMetrics)
+		due[id] = emit.MetricDue(node.Run, c.lastRecord(node.Run), now, c.config.Idle, c.lookback(), c.startup, state.FinalMetrics)
 	}
 	for id := range signatures {
 		if !due[id] {
@@ -99,7 +99,7 @@ func (c *core) emitMetrics(ctx context.Context, forest *tree.Forest, keys map[st
 			state.invalidateFinalMetrics()
 			continue
 		}
-		if tree.Terminal(state.Run.Status) || tree.RunClosed(state.Run, now, c.config.Idle) {
+		if tree.RunClosedAt(state.Run, c.lastRecord(state.Run), now, c.config.Idle) {
 			state.FinalMetrics = true
 			state.FinalMetricSignature = signatures[id]
 		}
@@ -122,7 +122,7 @@ func (c *core) checkFinalMetrics(ctx context.Context, out pmetric.Metrics, now t
 			continue
 		}
 		final, stored := state.FinalMetrics, state.FinalMetricSignature
-		if !tree.Terminal(state.Run.Status) && !tree.RunClosed(state.Run, now, c.config.Idle) {
+		if !tree.RunClosedAt(state.Run, c.lastRecord(state.Run), now, c.config.Idle) {
 			state.invalidateFinalMetrics()
 		} else {
 			signature, err := metricSignature(resource)

@@ -42,7 +42,12 @@ func Terminal(status harness.RunStatus) bool {
 
 // Status is the run's status at now: a run that is not terminal takes its ClosedStatus once it closes by idle.
 func Status(run harness.Run, now time.Time, idle time.Duration) harness.RunStatus {
-	if run.ClosedStatus != "" && !Terminal(run.Status) && RunClosed(run, now, idle) {
+	return StatusAt(run, LastRecord(run), now, idle)
+}
+
+// StatusAt is Status for a run whose LastRecord is last, so a caller that keeps last scans no records.
+func StatusAt(run harness.Run, last, now time.Time, idle time.Duration) harness.RunStatus {
+	if run.ClosedStatus != "" && !Terminal(run.Status) && RunClosedAt(run, last, now, idle) {
 		return run.ClosedStatus
 	}
 	return run.Status
@@ -68,7 +73,12 @@ func LastRecord(run harness.Run) time.Time {
 	return last
 }
 func RunClosed(run harness.Run, now time.Time, idle time.Duration) bool {
-	return Terminal(run.Status) || now.After(LastRecord(run).Add(idle))
+	return RunClosedAt(run, LastRecord(run), now, idle)
+}
+
+// RunClosedAt is RunClosed for a run whose LastRecord is last.
+func RunClosedAt(run harness.Run, last, now time.Time, idle time.Duration) bool {
+	return Terminal(run.Status) || now.After(last.Add(idle))
 }
 func recordTimes(run harness.Run) []time.Time {
 	times := append([]time.Time{run.StartedAt}, run.TurnTimes...)

@@ -178,7 +178,7 @@ func settleHistory() []historyStep {
 			parent.StartedAt = minute(18)
 			parent.TurnTimes = []time.Time{minute(18)}
 			parent.ToolCalls = []harness.ToolCall{{ID: "run-parent-spawn", Name: "Task", StartedAt: minute(18).Add(time.Second),
-				EndedAt: minute(21), SpawnedSessionIDs: []string{"run-child"}}}
+				EndedAt: minute(21), SpawnedSessionIDs: []string{"run-child", "run-inferred"}}}
 			parent.EndedAt = minute(22)
 			r.write(t, parent)
 		}},
@@ -229,7 +229,17 @@ func settleHistory() []historyStep {
 		{name: "registry learns a parent", at: 8*24*time.Hour + 6*time.Minute, change: func(_ *testing.T, r *recordedCore) {
 			r.core.registry.RecordParent(syntheticKey("run-0005"), syntheticKey("run-0002"), "run-0002-0-0")
 		}},
-		{name: "steady at the end", at: 8*24*time.Hour + 7*time.Minute},
+		{name: "child names its parent session but not the spawning call", at: 8*24*time.Hour + 7*time.Minute, change: func(t *testing.T, r *recordedCore) {
+			at := minute(8*24*60 + 7)
+			child := syntheticRun("run-inferred", 1)
+			child.StartedAt, child.TurnTimes, child.ToolCalls, child.EndedAt = at, []time.Time{at.Add(3 * time.Second)}, nil, at.Add(6*time.Second)
+			child.Parent = &harness.ParentRef{SessionID: "run-parent"}
+			r.write(t, child)
+		}},
+		{name: "native telemetry confirms the inferred spawning call", at: 8*24*time.Hour + 8*time.Minute, change: func(_ *testing.T, r *recordedCore) {
+			r.core.registry.RecordParent(syntheticKey("run-inferred"), syntheticKey("run-parent"), "run-parent-spawn")
+		}},
+		{name: "steady at the end", at: 8*24*time.Hour + 9*time.Minute},
 	}
 }
 
@@ -281,6 +291,7 @@ func assertHistoryExercised(t *testing.T, r *recordedCore) {
 	state := func(id string) *runState { return runs[stateKey("synthetic", id)] }
 	child, _ := r.core.registry.Get(syntheticKey("run-child"))
 	parent, _ := r.core.registry.Get(syntheticKey("run-parent"))
+	inferred, _ := r.core.registry.Get(syntheticKey("run-inferred"))
 	checks := map[string]bool{
 		"registry owner applied":          state("run-0004").Run.Owner == "owner-a",
 		"registry work id applied":        state("run-0003").NativeWorkID == "work-a",
@@ -289,6 +300,7 @@ func assertHistoryExercised(t *testing.T, r *recordedCore) {
 		"late tool span sent":             slices.Contains(state("run-0003").Tools, "run-0003-late"),
 		"child joined its parent's trace": child.TraceID != "" && child.TraceID == parent.TraceID,
 		"orphan pinned as its own root":   r.core.state.Roots.Roots[stateKey("synthetic", "run-orphan")] != "",
+		"native parent call published":    inferred.Run.Parent != nil && inferred.Run.Parent.ToolCallID == "run-parent-spawn",
 		"late outcome sent its ended record": slices.ContainsFunc(state("run-0000").AcceptedLogs, func(key string) bool {
 			return strings.Contains(key, `/"failed"#`)
 		}),

@@ -16,6 +16,7 @@ type nodeKey struct {
 	version                                                  uint64
 	rootKey, rootSession, workstream, workID, startedBy      string
 	active, parent, parentCall, runParent, parentSpan, owner string
+	runParentCall                                            string
 	status                                                   harness.RunStatus
 	held, detached, open                                     bool
 	segments, children                                       int
@@ -33,7 +34,10 @@ type runCache struct {
 	segments        []tree.Segment
 	segmentsVersion uint64
 	segmentsClosed  bool
-	last            time.Time
+	// last is tree.LastRecord of the run at lastVersion, when lastSet.
+	last        time.Time
+	lastVersion uint64
+	lastSet     bool
 	// nativeRevision is the registry's native-call revision last copied into the run's state.
 	nativeRevision uint64
 }
@@ -42,16 +46,23 @@ type runCache struct {
 func (c *core) segments(now time.Time) func(harness.Run) []tree.Segment {
 	return func(run harness.Run) []tree.Segment {
 		entry := c.runCache(stateKey(run.Harness, run.SessionID))
-		if entry.segments == nil || entry.segmentsVersion != entry.version {
-			entry.last = tree.LastRecord(run)
-		}
-		closed := tree.Terminal(run.Status) || now.After(entry.last.Add(c.config.Idle))
+		closed := tree.RunClosedAt(run, c.lastRecord(run), now, c.config.Idle)
 		if entry.segments == nil || entry.segmentsVersion != entry.version || entry.segmentsClosed != closed {
 			entry.segments = tree.Segments(run, c.config.Idle, now)
 			entry.segmentsVersion, entry.segmentsClosed = entry.version, closed
 		}
 		return slices.Clone(entry.segments)
 	}
+}
+
+// lastRecord returns tree.LastRecord(run), scanning the records only when the run changed. Record times change
+// only through updateRun, which bumps the version.
+func (c *core) lastRecord(run harness.Run) time.Time {
+	entry := c.runCache(stateKey(run.Harness, run.SessionID))
+	if !entry.lastSet || entry.lastVersion != entry.version {
+		entry.last, entry.lastVersion, entry.lastSet = tree.LastRecord(run), entry.version, true
+	}
+	return entry.last
 }
 
 func (c *core) runCache(id string) *runCache {
@@ -78,7 +89,7 @@ func (c *core) nodeKeys(forest *tree.Forest) map[string]nodeKey {
 			key.parent, key.parentCall = node.Parent.SessionID, node.Parent.ToolCallID
 		}
 		if node.Run.Parent != nil {
-			key.runParent = node.Run.Parent.SessionID
+			key.runParent, key.runParentCall = node.Run.Parent.SessionID, node.Run.Parent.ToolCallID
 		}
 		keys[id] = key
 	}

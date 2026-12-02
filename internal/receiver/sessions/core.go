@@ -267,7 +267,7 @@ func (c *core) forest(now time.Time) *tree.Forest {
 	}
 	pins, missing := len(c.state.Roots.Roots), len(c.state.Roots.Missing)
 	forest := tree.BuildForest(runs, tree.Options{Now: now, Idle: c.config.Idle, Roots: &c.state.Roots,
-		Work: tree.WorkIDOptions{Explicit: explicit}, Segments: c.segments(now)})
+		Work: tree.WorkIDOptions{Explicit: explicit}, Segments: c.segments(now), LastRecord: c.lastRecord})
 	if len(c.state.Roots.Roots) != pins || len(c.state.Roots.Missing) != missing {
 		c.dirty = true
 	}
@@ -285,7 +285,7 @@ func (c *core) publish(forest *tree.Forest, keys map[string]nodeKey) {
 		for _, call := range node.Run.ToolCalls {
 			spans[call.ID] = registry.SpanRef{TraceID: node.TraceID(), SpanID: tree.ToolSpanID(node.Run.Harness, call.ID)}
 		}
-		c.registry.Put(registry.Snapshot{Run: node.Run, TraceID: node.TraceID(), RootKey: node.RootKey, RootSessionID: node.RootSessionID, WorkID: node.WorkID, WorkstreamID: node.WorkstreamID, Segments: node.Segments, ToolSpans: spans, Idle: node.Idle, LastRecord: tree.LastRecord(node.Run), StartedBy: node.StartedBy, Active: append([]string(nil), node.Active...)})
+		c.registry.Put(registry.Snapshot{Run: node.Run, TraceID: node.TraceID(), RootKey: node.RootKey, RootSessionID: node.RootSessionID, WorkID: node.WorkID, WorkstreamID: node.WorkstreamID, Segments: node.Segments, ToolSpans: spans, Idle: node.Idle, LastRecord: node.LastRecord, StartedBy: node.StartedBy, Active: append([]string(nil), node.Active...)})
 	}
 }
 func (c *core) Resolve(ctx context.Context, key registry.Key, after time.Time) (registry.Snapshot, error) {

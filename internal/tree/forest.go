@@ -56,7 +56,17 @@ type Options struct {
 	DefaultHuman string
 	// Segments, when set, replaces Segments(run, Idle, Now), so a caller can reuse segments across builds.
 	Segments func(harness.Run) []Segment
+	// LastRecord, when set, replaces LastRecord(run), so a caller can reuse it across builds.
+	LastRecord func(harness.Run) time.Time
 }
+
+func (o Options) lastRecord(run harness.Run) time.Time {
+	if o.LastRecord != nil {
+		return o.LastRecord(run)
+	}
+	return LastRecord(run)
+}
+
 type Node struct {
 	Run           harness.Run
 	Parent        *harness.ParentRef
@@ -71,6 +81,8 @@ type Node struct {
 	Detached      bool
 	Segments      []Segment
 	Idle          time.Duration
+	// LastRecord is LastRecord(Run), or Options.LastRecord(Run) when that is set.
+	LastRecord time.Time
 	// Status is the status exported for the run: Status(Run, Options.Now, Options.Idle).
 	Status harness.RunStatus
 	parent *Node
@@ -197,7 +209,8 @@ func assignLineage(node *Node, root, rootSession, inheritedWS string, preserveRo
 		node.Segments = Segments(node.Run, options.Idle, options.Now)
 	}
 	node.Idle = options.Idle
-	node.Status = Status(node.Run, options.Now, options.Idle)
+	node.LastRecord = options.lastRecord(node.Run)
+	node.Status = StatusAt(node.Run, node.LastRecord, options.Now, options.Idle)
 	node.WorkID = ownWorkID(node.Run, options.Work)
 	if node.WorkID == "" && node.parent != nil {
 		node.WorkID = node.parent.WorkID

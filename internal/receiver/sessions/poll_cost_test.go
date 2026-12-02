@@ -6,7 +6,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
+	"slices"
 	"testing"
 	"time"
 
@@ -130,17 +132,30 @@ func BenchmarkFirstPoll(b *testing.B) {
 // TestSteadyPollDoesNotScaleWithRecords keeps the cost of a poll in which nothing changed independent of how many
 // records the sessions on disk hold, so a regression shows up in make test without running the benchmarks. The
 // stale case covers sessions older than the lookback after a restart, which send nothing and keep no checkpoint;
-// the native case covers runs whose every tool call native telemetry has claimed, restored after a restart.
+// the native case covers runs whose every tool call native telemetry has claimed, restored after a restart; the
+// late status case covers runs that never ended and take their closed status once idle.
 func TestSteadyPollDoesNotScaleWithRecords(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		age    time.Duration
 		native bool
-	}{{"fresh", 24 * time.Hour, false}, {"stale after restart", 30 * 24 * time.Hour, false}, {"native history after restart", 24 * time.Hour, true}} {
+		closed harness.RunStatus
+	}{
+		{name: "fresh", age: 24 * time.Hour},
+		{name: "stale after restart", age: 30 * 24 * time.Hour},
+		{name: "native history after restart", age: 24 * time.Hour, native: true},
+		{name: "closed by idle with a late status", age: 24 * time.Hour, closed: harness.StatusCompleted},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cost := func(turns int) (allocs, bytes float64) {
 				c, adapter, home := newSyntheticCore(t, 40, turns)
 				c.now = func() time.Time { return syntheticStart.Add(tc.age) }
+				for id, run := range adapter.runs {
+					if tc.closed != "" {
+						run.Status, run.ClosedStatus = harness.StatusRunning, tc.closed
+						adapter.runs[id] = run
+					}
+				}
 				if tc.native {
 					for id, run := range adapter.runs {
 						for _, call := range run.ToolCalls {
@@ -164,7 +179,9 @@ func TestSteadyPollDoesNotScaleWithRecords(t *testing.T) {
 				runtime.ReadMemStats(&before)
 				poll()
 				runtime.ReadMemStats(&after)
-				return testing.AllocsPerRun(3, poll), float64(after.TotalAlloc - before.TotalAlloc)
+				allocs, bytes = testing.AllocsPerRun(3, poll), float64(after.TotalAlloc-before.TotalAlloc)
+				assertSteadyPollReadsNoHistory(t, c)
+				return allocs, bytes
 			}
 			smallAllocs, smallBytes := cost(10)
 			largeAllocs, largeBytes := cost(200)
@@ -173,5 +190,31 @@ func TestSteadyPollDoesNotScaleWithRecords(t *testing.T) {
 					largeAllocs, largeBytes, smallAllocs, smallBytes)
 			}
 		})
+	}
+}
+
+// assertSteadyPollReadsNoHistory adds a record at now to every saved run without telling the receiver, so the
+// history no longer matches what the receiver cached for it. A steady poll that reads only those cached values
+// still sends nothing and publishes no snapshot; one that scans a run's history sees the record and does both.
+func assertSteadyPollReadsNoHistory(t *testing.T, c *core) {
+	t.Helper()
+	traces, logs, metrics := &consumertest.TracesSink{}, &consumertest.LogsSink{}, &consumertest.MetricsSink{}
+	c.traces, c.logs, c.metrics = traces, logs, metrics
+	before := map[registry.Key]registry.Snapshot{}
+	for _, state := range c.state.Runs {
+		key := registry.Key{Harness: state.Run.Harness, RunID: state.Run.SessionID}
+		before[key], _ = c.registry.Get(key)
+		state.Run.TurnTimes = append(slices.Clone(state.Run.TurnTimes), c.now())
+	}
+	if err := c.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if sent := traces.SpanCount() + logs.LogRecordCount() + metrics.DataPointCount(); sent != 0 {
+		t.Fatalf("a steady poll read the history of settled runs: it sent %d records", sent)
+	}
+	for key, snapshot := range before {
+		if got, _ := c.registry.Get(key); !reflect.DeepEqual(got, snapshot) {
+			t.Fatalf("a steady poll read the history of settled runs: it republished %s", key.RunID)
+		}
 	}
 }
