@@ -58,8 +58,8 @@ func (r *recordedCore) write(t *testing.T, run harness.Run) {
 		r.adapter.refs = append(r.adapter.refs, harness.SessionRef{RunID: run.SessionID, Files: []string{name}})
 	}
 	r.adapter.runs[run.SessionID] = run
-	// The size tracks the records and the status, so the receiver sees every change as a changed file.
-	body := []byte(string(run.Status) + strings.Repeat(".", run.LLMTurns+len(run.ToolCalls)))
+	// The size tracks the records and both statuses, so the receiver sees every change as a changed file.
+	body := []byte(string(run.Status) + string(run.ClosedStatus) + strings.Repeat(".", run.LLMTurns+len(run.ToolCalls)))
 	if err := os.WriteFile(filepath.Join(r.home, name), body, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -185,6 +185,11 @@ func settleHistory() []historyStep {
 		{name: "idle run closes, grown run stays open", at: 35 * time.Minute},
 		{name: "steady after close", at: 36 * time.Minute},
 		{name: "grown run closes", at: 45 * time.Minute},
+		{name: "settled run closed by idle learns its outcome late", at: 45*time.Minute + 30*time.Second, change: func(t *testing.T, r *recordedCore) {
+			run := r.adapter.runs["run-0000"]
+			run.ClosedStatus = harness.StatusFailed
+			r.write(t, run)
+		}},
 		{name: "closed run completes", at: 46 * time.Minute, change: func(t *testing.T, r *recordedCore) {
 			run := r.adapter.runs["run-0001"]
 			run.Status = harness.StatusCompleted
@@ -284,6 +289,9 @@ func assertHistoryExercised(t *testing.T, r *recordedCore) {
 		"late tool span sent":             slices.Contains(state("run-0003").Tools, "run-0003-late"),
 		"child joined its parent's trace": child.TraceID != "" && child.TraceID == parent.TraceID,
 		"orphan pinned as its own root":   r.core.state.Roots.Roots[stateKey("synthetic", "run-orphan")] != "",
+		"late outcome sent its ended record": slices.ContainsFunc(state("run-0000").AcceptedLogs, func(key string) bool {
+			return strings.Contains(key, `/"failed"#`)
+		}),
 	}
 	for name, ok := range checks {
 		if !ok {

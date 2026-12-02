@@ -16,6 +16,7 @@ type nodeKey struct {
 	version                                                  uint64
 	rootKey, rootSession, workstream, workID, startedBy      string
 	active, parent, parentCall, runParent, parentSpan, owner string
+	status                                                   harness.RunStatus
 	held, detached, open                                     bool
 	segments, children                                       int
 }
@@ -70,7 +71,7 @@ func (c *core) nodeKeys(forest *tree.Forest) map[string]nodeKey {
 			version: c.runCache(id).version, rootKey: node.RootKey, rootSession: node.RootSessionID,
 			workstream: node.WorkstreamID, workID: node.WorkID, startedBy: node.StartedBy,
 			active: strings.Join(node.Active, "\x00"), parentSpan: node.ParentSpanID(), owner: node.Run.Owner,
-			held: node.Held, detached: node.Detached, segments: len(node.Segments), children: len(node.Children),
+			status: node.Status, held: node.Held, detached: node.Detached, segments: len(node.Segments), children: len(node.Children),
 		}
 		key.open = len(node.Segments) != 0 && !node.Segments[len(node.Segments)-1].Closed
 		if node.Parent != nil {
