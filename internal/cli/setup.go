@@ -114,9 +114,7 @@ func (f setupFlags) request(ctx context.Context, sys System, home, emberHome str
 		EmberHome: emberHome, Env: sys.harnessEnv(home), Adapters: sys.Adapters(), Harnesses: f.harnesses,
 		Endpoint: f.endpoint, Stack: f.stack, Profile: f.profile, FactoryApp: f.factoryApp, AdoptExisting: f.adopt,
 		Force: f.force, HashKey: key, Lookback: f.lookback, Now: sys.Now(), Rand: sys.Rand, CheckPort: sys.CheckPort,
-	}
-	if f.profile {
-		req.PowerShellProfiles = sys.powerShellProfiles(ctx, home)
+		PowerShellProfiles: sys.powerShellProfiles(ctx, home),
 	}
 	return req, nil
 }

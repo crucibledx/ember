@@ -73,6 +73,9 @@ func (b *builder) apply(change harness.Change, cfg *config.Config, earlier []har
 		}
 		conflicted := false
 		for _, e := range existing {
+			if _, ok := b.seen[e.value]; !ok {
+				b.seen[e.value] = e.where
+			}
 			if e.value == change.Value || ours || wroteEarlier(earlier, change, e.value) {
 				continue
 			}

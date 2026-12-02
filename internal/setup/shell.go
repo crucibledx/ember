@@ -84,13 +84,19 @@ func (b *builder) profileValues(key string) ([]found, error) {
 	for _, path := range psProfiles(b.req.Env) {
 		profiles = append(profiles, profile{path, psValue})
 	}
+	for _, path := range b.req.PowerShellProfiles {
+		if !slices.ContainsFunc(profiles, func(p profile) bool { return p.path == path }) {
+			profiles = append(profiles, profile{path, psValue})
+		}
+	}
 	var values []found
 	for _, p := range profiles {
 		data, err := b.content(p.path)
 		if err != nil {
 			return nil, err
 		}
-		if value, ok := p.value(data, key); ok && value != "" {
+		text, _ := decodeText(data)
+		if value, ok := p.value([]byte(text), key); ok && value != "" {
 			values = append(values, found{value, p.path})
 		}
 	}
@@ -210,18 +216,22 @@ func (b *builder) profile() error {
 	return nil
 }
 
-// appendLine adds line to a file already loaded with content, unless the file has it.
+// appendLine adds line to a file already loaded with content, unless the file has it, keeping the file's encoding.
 func (b *builder) appendLine(path, line string) {
-	data := string(b.edits[path].After)
+	data, encode := decodeText(b.edits[path].After)
 	for _, existing := range strings.Split(data, "\n") {
 		if strings.TrimSpace(existing) == line {
 			return
 		}
 	}
-	if data != "" && !strings.HasSuffix(data, "\n") {
-		data += "\n"
+	newline := "\n"
+	if strings.Contains(data, "\r\n") {
+		newline = "\r\n"
 	}
-	b.put(path, []byte(data+line+"\n"), 0o644)
+	if data != "" && !strings.HasSuffix(data, "\n") {
+		data += newline
+	}
+	b.put(path, encode(data+line+newline), 0o644)
 }
 
 func shQuote(s string) string {

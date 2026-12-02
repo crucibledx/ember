@@ -1,9 +1,11 @@
 package setup
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"net/url"
 	"slices"
 	"strings"
@@ -18,7 +20,7 @@ const adoptFix = "point both at the same backend and rerun, or pass --endpoint U
 type adoption struct {
 	endpoint, protocol string
 	headers            []header
-	where              string
+	where, key         string
 }
 
 type header struct{ name, value string }
@@ -62,10 +64,33 @@ func (b *builder) adopt(change harness.Change, endpoint, where string, cfg *conf
 	return adoptInto(cfg, change.Signal, next, refs)
 }
 
+// checkMovedExports refuses an adoption that moves a signal away from Ember's current export while some harness
+// source still names that export, as after an earlier --adopt-existing whose value is still in the caller's
+// environment: that harness's backend would silently stop receiving.
+func (b *builder) checkMovedExports() {
+	if b.start.Stack {
+		return
+	}
+	e := b.start.Export
+	for _, signal := range []string{"traces", "metrics", "logs"} {
+		adopted, ok := b.adopted[signal]
+		current := cmp.Or(map[string]string{"traces": e.Traces.Endpoint, "metrics": e.Metrics.Endpoint, "logs": e.Logs.Endpoint}[signal], e.Endpoint)
+		where, named := b.seen[current]
+		if !ok || current == "" || current == adopted.endpoint || !named {
+			continue
+		}
+		b.conflicts = append(b.conflicts, Conflict{
+			File: adopted.where, Key: adopted.key, Current: adopted.endpoint,
+			Wanted: fmt.Sprintf("%s, Ember's current %s export, which %s still names", current, signal, where), Fix: adoptFix,
+		})
+		return
+	}
+}
+
 // adoption reads the protocol and headers that go with an adopted endpoint. Header values are percent-decoded as
 // OTLP's W3C Baggage form, where '+' stays a plus.
 func (b *builder) adoption(change harness.Change, endpoint, where string) (adoption, error) {
-	next := adoption{endpoint: endpoint, protocol: config.ProtocolHTTP, where: where}
+	next := adoption{endpoint: endpoint, protocol: config.ProtocolHTTP, where: where, key: change.Key}
 	if change.ProtocolKey != "" {
 		value, err := b.companion(change, change.ProtocolKey, where)
 		if err != nil {
@@ -102,6 +127,8 @@ func adoptInto(cfg *config.Config, signal string, a adoption, refs map[string]st
 		if !cfg.Stack && cfg.Export.Endpoint == a.endpoint {
 			// Already the destination: keep its TLS and compression settings, take the harness's protocol and headers.
 			cfg.Export.Protocol = a.protocol
+			// A copy: the map is shared with the config as read, which decides whether config.yaml is rewritten.
+			cfg.Export.Headers = maps.Clone(cfg.Export.Headers)
 			if cfg.Export.Headers == nil {
 				cfg.Export.Headers = map[string]string{}
 			}

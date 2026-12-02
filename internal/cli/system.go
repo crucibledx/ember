@@ -154,6 +154,10 @@ func (osFiles) Perm(name string) (fs.FileMode, error) {
 }
 
 func (osFiles) Remove(name string) error {
+	name, err := linkTarget(name)
+	if err != nil {
+		return err
+	}
 	return os.Remove(name)
 }
 
