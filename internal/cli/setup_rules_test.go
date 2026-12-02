@@ -101,6 +101,30 @@ func TestSetupListenerChange(t *testing.T) {
 	}
 }
 
+func TestSetupKeepsAValueItNeverWrote(t *testing.T) {
+	home := droidHome(t)
+	ts := newTestSystem(t, home)
+	if r := ts.run(); r.code != 0 {
+		t.Fatalf("setup: exit %d\n%s", r.code, r.stderr)
+	}
+	configPath := filepath.Join(home, ".ember", "config.yaml")
+	writeFile(t, configPath, strings.Replace(readFile(t, configPath), "127.0.0.1:4318", "127.0.0.1:5318", 1))
+	ts.Now = func() time.Time { return setupNow.Add(time.Minute) }
+	if r := ts.run(); r.code != 0 {
+		t.Fatalf("rerun after a listen change: exit %d\n%s", r.code, r.stderr)
+	}
+	// Setup never wrote daemon.env, so this value is the user's even though it once matched Ember's address.
+	daemonEnv := filepath.Join(home, filepath.FromSlash(".config/droid/daemon.env"))
+	writeFile(t, daemonEnv, "OTEL_TELEMETRY_ENDPOINT=http://127.0.0.1:4318\n")
+	ts.Now = func() time.Time { return setupNow.Add(2 * time.Minute) }
+	r := ts.run("--factory-app")
+	if r.code != 2 {
+		t.Fatalf("--factory-app: exit %d, want 2\n%s%s", r.code, r.stdout, r.stderr)
+	}
+	mustContain(t, "stderr", r.stderr, "conflict: "+daemonEnv, "current: http://127.0.0.1:4318")
+	mustContain(t, "daemon.env", readFile(t, daemonEnv), "OTEL_TELEMETRY_ENDPOINT=http://127.0.0.1:4318\n")
+}
+
 func TestDescribeExport(t *testing.T) {
 	shared := config.Export{Endpoint: "https://otlp.example.com", Protocol: config.ProtocolHTTP}
 	perSignal := shared
