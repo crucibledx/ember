@@ -217,20 +217,20 @@ func TestMetrics(t *testing.T) {
 		state := &emit.MetricsState{}
 		before := run("state")
 		before.Usage = map[string]harness.Usage{"unknown": {Input: 10, Output: 9, CacheRead: 8, CacheWrite: 7, Credits: 2}}
-		state.Metrics(forest(options(), before), config, start)
+		state.Metrics(forest(options(), before), config, start, nil)
 		after := before
 		after.Usage = map[string]harness.Usage{"unknown": {Input: 5, Output: 4, CacheRead: 3, CacheWrite: 2, Credits: 1}}
 		after.ToolCalls = nil
 		eq(t, emit.MetricDue(after, tree.LastRecord(after), start.Add(1000*time.Hour), time.Minute, time.Hour, false, false), false)
-		reset := state.Metrics(forest(options(), after), config, start.Add(time.Minute))
+		reset := state.Metrics(forest(options(), after), config, start.Add(time.Minute), nil)
 		for kind, want := range map[string]int64{"input": 10, "output": 9, "cache_read": 8, "cache_write": 7} {
 			eq(t, point(metric(reset, "state", "ember.usage.tokens"), "unknown", kind).IntValue(), want)
 		}
 		eq(t, point(metric(reset, "state", "ember.usage.credits"), "unknown", "").DoubleValue(), float64(2))
 		eq(t, metric(reset, "state", "ember.tool.calls").Sum().DataPoints().Len(), 0)
-		state.Metrics(tree.BuildForest(nil, options()), config, start.Add(1000*time.Hour))
+		state.Metrics(tree.BuildForest(nil, options()), config, start.Add(1000*time.Hour), nil)
 		after.ToolCalls = before.ToolCalls
-		later := state.Metrics(forest(options(), after), config, start.Add(4*time.Minute))
+		later := state.Metrics(forest(options(), after), config, start.Add(4*time.Minute), nil)
 		eq(t, point(metric(later, "state", "ember.usage.tokens"), "unknown", "input").IntValue(), int64(10))
 		eq(t, point(metric(later, "state", "ember.usage.credits"), "unknown", "").DoubleValue(), float64(2))
 		calls := metric(later, "state", "ember.tool.calls").Sum().DataPoints()
@@ -239,7 +239,7 @@ func TestMetrics(t *testing.T) {
 		active := before
 		active.Status, active.EndedAt = harness.StatusRunning, time.Time{}
 		active.ToolCalls[0].EndedAt = time.Time{}
-		eq(t, metric(state.Metrics(forest(tree.Options{Now: start.Add(time.Minute), Idle: 30 * time.Second}, active), config, start), "state", "ember.tool.calls").Sum().DataPoints().Len(), 0)
+		eq(t, metric(state.Metrics(forest(tree.Options{Now: start.Add(time.Minute), Idle: 30 * time.Second}, active), config, start, nil), "state", "ember.tool.calls").Sum().DataPoints().Len(), 0)
 	})
 	t.Run("schedule and golden", func(t *testing.T) {
 		active := run("one")

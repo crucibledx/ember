@@ -18,8 +18,10 @@ type MetricsState struct {
 	high map[string]highWater
 }
 
-func (s *MetricsState) Metrics(forest *tree.Forest, config Config, now time.Time) pmetric.Metrics {
-	out := Metrics(forest, config, now)
+// Metrics builds the forest's metrics like Metrics, with the sums of each run in baselines (keyed by
+// tree.RootRunID) set to its baseline, and keeps every sum series from going below the highest value it sent.
+func (s *MetricsState) Metrics(forest *tree.Forest, config Config, now time.Time, baselines map[string]Baseline) pmetric.Metrics {
+	out := metrics(forest, config, now, baselines)
 	if s.high == nil {
 		s.high = map[string]highWater{}
 	}

@@ -23,6 +23,12 @@ var tokenTypes = []struct {
 }
 
 func Metrics(forest *tree.Forest, config Config, now time.Time) pmetric.Metrics {
+	return metrics(forest, config, now, nil)
+}
+
+// metrics builds each node's metrics; a node with an entry in baselines, keyed by tree.RootRunID, gets its sums as
+// the baseline gives them instead of its current values.
+func metrics(forest *tree.Forest, config Config, now time.Time, baselines map[string]Baseline) pmetric.Metrics {
 	out := pmetric.NewMetrics()
 	for _, node := range forest.Ordered() {
 		if node.Held {
@@ -33,9 +39,13 @@ func Metrics(forest *tree.Forest, config Config, now time.Time) pmetric.Metrics 
 		scope := resource.ScopeMetrics().AppendEmpty()
 		scope.Scope().SetName("ember")
 		scope.Scope().SetVersion(config.Resource.Version)
+		var baseline *Baseline
+		if b, ok := baselines[tree.RootRunID(node.Run.Harness, node.Run.SessionID)]; ok {
+			baseline = &b
+		}
 		appendLineage(scope.Metrics().AppendEmpty(), node, now)
-		appendUsage(scope.Metrics(), node, now)
-		appendToolCalls(scope.Metrics().AppendEmpty(), node, config, now)
+		appendUsage(scope.Metrics(), node, baseline, now)
+		appendToolCalls(scope.Metrics().AppendEmpty(), node, baseline, config, now)
 	}
 	return out
 }
@@ -57,11 +67,20 @@ func appendLineage(metric pmetric.Metric, node *tree.Node, now time.Time) {
 	}
 	attrs.PutInt("ember.agent.children", int64(len(node.Children)))
 }
-func appendUsage(metrics pmetric.MetricSlice, node *tree.Node, now time.Time) {
+
+// appendUsage adds the usage sums. With a baseline, every series the run has now gets the baseline's value, zero
+// for a model the baseline lacks, so a series that first appears after the baseline also starts from a sample.
+func appendUsage(metrics pmetric.MetricSlice, node *tree.Node, baseline *Baseline, now time.Time) {
 	tokens := newSum(metrics.AppendEmpty(), "ember.usage.tokens", "{token}")
 	credits := newSum(metrics.AppendEmpty(), "ember.usage.credits", "{credit}")
-	for _, model := range slices.Sorted(maps.Keys(node.Run.Usage)) {
-		usage := node.Run.Usage[model]
+	values, models := node.Run.Usage, slices.Collect(maps.Keys(node.Run.Usage))
+	if baseline != nil {
+		values = baseline.Usage
+		models = append(models, slices.Collect(maps.Keys(baseline.Usage))...)
+	}
+	slices.Sort(models)
+	for _, model := range slices.Compact(models) {
+		usage := values[model]
 		for _, tokenType := range tokenTypes {
 			point := tokens.DataPoints().AppendEmpty()
 			setPointTimes(point, node.Run.StartedAt, now)
@@ -69,7 +88,7 @@ func appendUsage(metrics pmetric.MetricSlice, node *tree.Node, now time.Time) {
 			usageAttrs(point.Attributes(), node, model)
 			point.Attributes().PutStr("gen_ai.token.type", tokenType.name)
 		}
-		if usage.Credits != 0 {
+		if usage.Credits != 0 || node.Run.Usage[model].Credits != 0 {
 			point := credits.DataPoints().AppendEmpty()
 			setPointTimes(point, node.Run.StartedAt, now)
 			point.SetDoubleValue(usage.Credits)
@@ -92,12 +111,16 @@ func setPointTimes(point pmetric.NumberDataPoint, start, now time.Time) {
 func usageAttrs(attrs pcommon.Map, node *tree.Node, model string) {
 	putStrings(attrs, "session.id", node.Run.SessionID, "ember.harness", node.Run.Harness, "gen_ai.request.model", model, "ember.workstream.id", node.WorkstreamID, "ember.work.id", node.WorkID)
 }
-func appendToolCalls(metric pmetric.Metric, node *tree.Node, config Config, now time.Time) {
+
+// appendToolCalls adds the tool call sums. With a baseline, each group counts only the calls started by
+// baseline.Before, all of which the closed run counted, and groups with no such call get a zero point.
+func appendToolCalls(metric pmetric.Metric, node *tree.Node, baseline *Baseline, config Config, now time.Time) {
 	sum := newSum(metric, "ember.tool.calls", "{call}")
 	groups := map[string]int64{}
 	attrsByGroup := map[string]pcommon.Map{}
 	for _, call := range node.Run.ToolCalls {
-		if !toolEligible(node, call) {
+		before := baseline != nil && !call.StartedAt.After(baseline.Before)
+		if !toolEligible(node, call) && !before {
 			continue
 		}
 		attrs := pcommon.NewMap()
@@ -111,7 +134,11 @@ func appendToolCalls(metric pmetric.Metric, node *tree.Node, config Config, now 
 			attrs.PutStr("error.type", errorType)
 		}
 		key := call.Name + "\x00" + server + "\x00" + tool + "\x00" + errorType
-		groups[key]++
+		var count int64
+		if baseline == nil || before {
+			count = 1
+		}
+		groups[key] += count
 		attrsByGroup[key] = attrs
 	}
 	for _, key := range slices.Sorted(maps.Keys(groups)) {

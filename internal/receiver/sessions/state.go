@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/crucibledx/ember/internal/emit"
 	"github.com/crucibledx/ember/internal/harness"
 	"github.com/crucibledx/ember/internal/tree"
 )
@@ -28,8 +29,10 @@ type runState struct {
 	AcceptedLogs         []string             `json:"accepted_logs,omitempty"`
 	FinalMetrics         bool                 `json:"final_metrics"`
 	FinalMetricSignature string               `json:"final_metric_signature,omitempty"`
-	NativeTools          map[string]string    `json:"native_tools,omitempty"`
-	NativeWorkID         string               `json:"native_work_id,omitempty"`
+	// MetricBaseline is the baseline still to send before the run's grown sums.
+	MetricBaseline *emit.Baseline    `json:"metric_baseline,omitempty"`
+	NativeTools    map[string]string `json:"native_tools,omitempty"`
+	NativeWorkID   string            `json:"native_work_id,omitempty"`
 }
 type diskState struct {
 	Version    int                  `json:"version"`

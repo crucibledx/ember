@@ -147,7 +147,7 @@ func (c *core) Poll(ctx context.Context) error {
 			errs = append(errs, fmt.Errorf("parse %s session %s: %w", item.adapter.Name(), item.ref.RunID, err))
 			continue
 		}
-		c.updateRun(run, files)
+		c.updateRun(run, files, now)
 	}
 	// A cancelled discovery did not see every session, so it keeps the entries it did not reach.
 	if ctx.Err() == nil {
@@ -230,7 +230,7 @@ func (c *core) changed(adapter harness.Adapter, ref harness.SessionRef) bool {
 	}
 	return false
 }
-func (c *core) updateRun(run harness.Run, files map[string]fileState) {
+func (c *core) updateRun(run harness.Run, files map[string]fileState, now time.Time) {
 	id := stateKey(run.Harness, run.SessionID)
 	delete(c.empty, id)
 	state := c.state.Runs[id]
@@ -244,6 +244,13 @@ func (c *core) updateRun(run harness.Run, files map[string]fileState) {
 		}
 		if state.FinalMetrics && runSupersedes(state.Run, run) {
 			state.FinalMetrics = false
+		}
+		// A baseline still waiting holds the last sums sent, so it is kept until it goes out.
+		if state.MetricBaseline == nil {
+			if baseline, ok := emit.NewBaseline(state.Run, run, now, c.config.Idle); ok {
+				state.MetricBaseline = &baseline
+				state.invalidateFinalMetrics()
+			}
 		}
 		if !reflect.DeepEqual(state.Run, run) {
 			c.runCache(id).version++
@@ -331,7 +338,7 @@ func (c *core) resolveRun(key registry.Key) error {
 			if err != nil {
 				return err
 			}
-			c.updateRun(run, files)
+			c.updateRun(run, files, c.now())
 			return nil
 		}
 	}

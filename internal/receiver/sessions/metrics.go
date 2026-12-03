@@ -41,8 +41,10 @@ func (c *core) emitMetrics(ctx context.Context, forest *tree.Forest, keys map[st
 		return settledAt(c.runCache(id).metrics, keys[id]) &&
 			!emit.MetricDue(state.Run, c.lastRecord(state.Run), now, c.config.Idle, c.lookback(), c.startup, state.FinalMetrics)
 	}
-	out := c.metricState.Metrics(pending(forest, settled), c.emitConfig(), now)
-	signatures, err := c.checkFinalMetrics(ctx, out, now)
+	todo := pending(forest, settled)
+	baselines := c.metricBaselines(todo)
+	out := c.metricState.Metrics(todo, c.emitConfig(), now, baselines)
+	signatures, err := c.checkFinalMetrics(ctx, out, now, baselines)
 	if err != nil {
 		return err
 	}
@@ -54,6 +56,11 @@ func (c *core) emitMetrics(ctx context.Context, forest *tree.Forest, keys map[st
 		id := stateKey(node.Run.Harness, node.Run.SessionID)
 		state := c.state.Runs[id]
 		due[id] = emit.MetricDue(node.Run, c.lastRecord(node.Run), now, c.config.Idle, c.lookback(), c.startup, state.FinalMetrics)
+		// A run that is not due sends nothing now; if it grows later, its baseline is taken again from that run.
+		if !due[id] && state.MetricBaseline != nil {
+			state.MetricBaseline = nil
+			c.dirty = true
+		}
 	}
 	for id := range signatures {
 		if !due[id] {
@@ -89,7 +96,29 @@ func (c *core) emitMetrics(ctx context.Context, forest *tree.Forest, keys map[st
 			}
 		}
 	}
-	for _, resource := range checkpoint.ResourceMetrics().All() {
+	c.checkpointMetrics(checkpoint, due, failed, signatures, baselines, now)
+	c.startup = false
+	return err
+}
+
+// metricBaselines returns the baselines waiting for the forest's runs, keyed like the state.
+func (c *core) metricBaselines(forest *tree.Forest) map[string]emit.Baseline {
+	baselines := map[string]emit.Baseline{}
+	for _, node := range forest.Nodes {
+		id := stateKey(node.Run.Harness, node.Run.SessionID)
+		if state := c.state.Runs[id]; state != nil && state.MetricBaseline != nil {
+			baselines[id] = *state.MetricBaseline
+		}
+	}
+	return baselines
+}
+
+// checkpointMetrics records what the consumer accepted. An accepted baseline is done, and the run's grown sums,
+// final ones included, go out from the next poll.
+func (c *core) checkpointMetrics(sent pmetric.Metrics, due, failed map[string]bool, signatures map[string]string,
+	baselines map[string]emit.Baseline, now time.Time,
+) {
+	for _, resource := range sent.ResourceMetrics().All() {
 		id := metricResourceKey(resource)
 		if !due[id] {
 			continue
@@ -99,18 +128,21 @@ func (c *core) emitMetrics(ctx context.Context, forest *tree.Forest, keys map[st
 			state.invalidateFinalMetrics()
 			continue
 		}
+		if _, ok := baselines[id]; ok {
+			state.MetricBaseline = nil
+			continue
+		}
 		if tree.RunClosedAt(state.Run, c.lastRecord(state.Run), now, c.config.Idle) {
 			state.FinalMetrics = true
 			state.FinalMetricSignature = signatures[id]
 		}
 	}
-	c.startup = false
-	return err
 }
 
 // checkFinalMetrics compares each closed run's metrics with the signature of the final metrics it already sent and
-// invalidates them when they differ. It returns the signatures of the closed runs.
-func (c *core) checkFinalMetrics(ctx context.Context, out pmetric.Metrics, now time.Time) (map[string]string, error) {
+// invalidates them when they differ. It returns the signatures of the closed runs. A baseline is not final metrics,
+// so runs sending one are skipped.
+func (c *core) checkFinalMetrics(ctx context.Context, out pmetric.Metrics, now time.Time, baselines map[string]emit.Baseline) (map[string]string, error) {
 	signatures := map[string]string{}
 	for _, resource := range out.ResourceMetrics().All() {
 		if err := ctx.Err(); err != nil {
@@ -118,7 +150,7 @@ func (c *core) checkFinalMetrics(ctx context.Context, out pmetric.Metrics, now t
 		}
 		id := metricResourceKey(resource)
 		state := c.state.Runs[id]
-		if state == nil {
+		if _, ok := baselines[id]; state == nil || ok {
 			continue
 		}
 		final, stored := state.FinalMetrics, state.FinalMetricSignature
