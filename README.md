@@ -1,0 +1,80 @@
+# Ember
+
+OpenTelemetry for coding agents.
+
+Ember is a custom [OpenTelemetry Collector](https://opentelemetry.io/docs/collector/) distribution written in Go. It
+reads a coding harness's local session records, rebuilds the tree of orchestrator, agents and subagents with
+deterministic trace and span ids, and exports standard OTLP traces, logs and metrics to the backend you already run.
+It works next to the harness's own telemetry and your observability backend and replaces neither. Content capture is
+off by default.
+
+> [!IMPORTANT]
+> Ember is a pre-release. [v0.1.0-alpha.2](https://github.com/crucibledx/ember/releases/tag/v0.1.0-alpha.2) is a
+> preview for macOS on Apple silicon (darwin-arm64) only, and Droid is its only harness adapter. Commands, config keys
+> and emitted attributes can still change.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://github.com/crucibledx/assets/raw/main/ember/diagrams/dark/ember-v1-architecture.svg">
+  <img alt="Ember v1 architecture: harnesses on each machine send native OTLP and session files to an ember agent, which exports to your backend; other machines join through an optional gateway" src="https://github.com/crucibledx/assets/raw/main/ember/diagrams/light/ember-v1-architecture.svg">
+</picture>
+
+The diagram shows the full v1 design. Parts of it, such as the Claude Code adapter, the gateway and the dashboards,
+are not released yet; see [Planned](#planned).
+
+## What v0.1.0-alpha.2 includes
+
+| Command | What it does |
+|---|---|
+| `ember setup` | Detects harnesses and points their telemetry at Ember, saving every file it changes to a backup first. `--dry-run` prints the plan and writes nothing; `--undo` restores the files the last setup changed. |
+| `ember run` | Runs the collector in the foreground, with the collector config rendered from `~/.ember/config.yaml`. `ember run validate` checks that config without starting anything. |
+| `ember up`, `ember down` | Start `ember run` in the background and wait until it answers; stop it again. |
+| `ember doctor` | Checks the config, the running Ember, the listen ports, the export endpoint and every known harness, with a fix for each problem. `--json` for scripts. |
+| `ember version` | Prints the Ember and collector versions. `--json` for scripts. |
+
+Run `ember <command> --help` for every flag.
+
+Known limitation: this build does not include the local stack. `ember setup` without `--endpoint` exports to the local
+stack's loopback ports, so pass `--endpoint URL` with your own OTLP/HTTP backend, or run a backend on those ports.
+
+## Install
+
+Download `ember_0.1.0-alpha.2_darwin_arm64.tar.gz` and its `.sha256` file from the
+[release page](https://github.com/crucibledx/ember/releases/tag/v0.1.0-alpha.2), then:
+
+```sh
+VERSION=0.1.0-alpha.2
+shasum -a 256 -c "ember_${VERSION}_darwin_arm64.tar.gz.sha256" &&
+  mkdir -p "$HOME/.local" &&
+  tar -xzf "ember_${VERSION}_darwin_arm64.tar.gz" -C "$HOME/.local" &&
+  export PATH="$HOME/.local/bin:$PATH" &&
+  ember version
+ember setup --dry-run
+```
+
+The checksum command must print `OK`. [`docs/install-offline.md`](docs/install-offline.md), also shipped in the
+tarball as `share/doc/ember/INSTALL.md`, covers the rest: the macOS quarantine attribute, the included collector
+config, `ember setup`, `up`, `down` and `doctor`.
+
+## Planned
+
+Planned in the [Ember v1 spec](specs/0001-ember-v1.md) and not in any release yet:
+
+- a Claude Code adapter, human attribution and gateway mode for merging machines;
+- Grafana dashboards: Agent tree, Overview, Tools and MCP, and Cost;
+- a local Prometheus, Tempo, Loki and Grafana stack started by `ember up`;
+- install scripts and release builds for macOS, Linux and Windows.
+
+## Build from source
+
+Needs Go (the version in [`go.mod`](go.mod)) and GNU make. `main` can contain changes that are not released yet.
+
+```sh
+make build   # go build ./...
+make check   # build, vet, unit tests, lint and end-to-end tests
+```
+
+[`AGENTS.md`](AGENTS.md) describes the layout, the make targets and how to contribute.
+
+## License
+
+[MIT](LICENSE)
