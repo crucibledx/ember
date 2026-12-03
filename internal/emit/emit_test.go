@@ -115,7 +115,7 @@ func TestLogs(t *testing.T) {
 		f := forest(o, active)
 		eq(t, emit.Traces(f, emit.Config{}).SpanCount(), 1)
 		eq(t, metric(emit.Metrics(f, emit.Config{}, o.Now), "active", "ember.tool.calls").Sum().DataPoints().Len(), 1)
-		eq(t, emit.MetricDue(active, o.Now, o.Idle, time.Hour, false, false), true)
+		eq(t, emit.MetricDue(active, tree.LastRecord(active), o.Now, o.Idle, time.Hour, false, false), true)
 		records := emit.Logs(f, emit.Config{}).ResourceLogs().At(0).ScopeLogs().At(0).LogRecords()
 		events := map[string]int{}
 		for i := 0; i < records.Len(); i++ {
@@ -133,8 +133,8 @@ func TestLogs(t *testing.T) {
 		eq(t, ended.Timestamp(), pcommon.Timestamp(start.UnixNano()))
 		status, _ := ended.Attributes().Get("ember.agent.status")
 		eq(t, status.AsString(), string(harness.StatusUnknown))
-		eq(t, emit.MetricDue(active, o.Now, o.Idle, time.Hour, false, false), true)
-		eq(t, emit.MetricDue(active, o.Now, o.Idle, time.Hour, false, true), false)
+		eq(t, emit.MetricDue(active, tree.LastRecord(active), o.Now, o.Idle, time.Hour, false, false), true)
+		eq(t, emit.MetricDue(active, tree.LastRecord(active), o.Now, o.Idle, time.Hour, false, true), false)
 	})
 	t.Run("idle close reports the closed status", func(t *testing.T) {
 		open := run("open")
@@ -221,7 +221,7 @@ func TestMetrics(t *testing.T) {
 		after := before
 		after.Usage = map[string]harness.Usage{"unknown": {Input: 5, Output: 4, CacheRead: 3, CacheWrite: 2, Credits: 1}}
 		after.ToolCalls = nil
-		eq(t, emit.MetricDue(after, start.Add(1000*time.Hour), time.Minute, time.Hour, false, false), false)
+		eq(t, emit.MetricDue(after, tree.LastRecord(after), start.Add(1000*time.Hour), time.Minute, time.Hour, false, false), false)
 		reset := state.Metrics(forest(options(), after), config, start.Add(time.Minute))
 		for kind, want := range map[string]int64{"input": 10, "output": 9, "cache_read": 8, "cache_write": 7} {
 			eq(t, point(metric(reset, "state", "ember.usage.tokens"), "unknown", kind).IntValue(), want)
@@ -253,7 +253,7 @@ func TestMetrics(t *testing.T) {
 			{run("one"), start.Add(time.Hour), false, false, true}, {run("one"), start.Add(time.Hour), false, true, false},
 			{run("one"), start.Add(1000 * time.Hour), false, false, false}, {run("one"), start.Add(1000 * time.Hour), true, false, false},
 		} {
-			eq(t, emit.MetricDue(tc.run, tc.now, 30*time.Minute, 168*time.Hour, tc.startup, tc.final), tc.want)
+			eq(t, emit.MetricDue(tc.run, tree.LastRecord(tc.run), tc.now, 30*time.Minute, 168*time.Hour, tc.startup, tc.final), tc.want)
 		}
 		expected, err := golden.ReadMetrics("testdata/lineage.json")
 		eq(t, err, nil)

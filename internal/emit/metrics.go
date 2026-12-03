@@ -121,9 +121,12 @@ func appendToolCalls(metric pmetric.Metric, node *tree.Node, config Config, now 
 		attrsByGroup[key].CopyTo(point.Attributes())
 	}
 }
-func MetricDue(run harness.Run, now time.Time, idle, lookback time.Duration, startup, finalSent bool) bool {
-	if !tree.Terminal(run.Status) && !tree.RunClosed(run, now, idle) {
+
+// MetricDue reports whether a run's metrics are due at now; last is tree.LastRecord(run), which a caller can keep
+// across polls instead of scanning the records each time.
+func MetricDue(run harness.Run, last, now time.Time, idle, lookback time.Duration, startup, finalSent bool) bool {
+	if !tree.RunClosedAt(run, last, now, idle) {
 		return true
 	}
-	return !now.After(tree.LastRecord(run).Add(lookback)) && (!finalSent || startup)
+	return !now.After(last.Add(lookback)) && (!finalSent || startup)
 }

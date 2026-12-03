@@ -29,8 +29,9 @@ func Segments(run harness.Run, idle time.Duration, now time.Time) []Segment {
 			result[len(result)-1].End = at
 		}
 	}
+	closed := Terminal(run.Status) || now.After(times[len(times)-1].Add(idle))
 	for i := range result {
-		result[i].Closed = i < len(result)-1 || RunClosed(run, now, idle)
+		result[i].Closed = i < len(result)-1 || closed
 		result[i].LLMTurns, result[i].ToolCalls = segmentCounts(run, result[i])
 	}
 	return result
@@ -41,16 +42,43 @@ func Terminal(status harness.RunStatus) bool {
 
 // Status is the run's status at now: a run that is not terminal takes its ClosedStatus once it closes by idle.
 func Status(run harness.Run, now time.Time, idle time.Duration) harness.RunStatus {
-	if run.ClosedStatus != "" && !Terminal(run.Status) && RunClosed(run, now, idle) {
+	return StatusAt(run, LastRecord(run), now, idle)
+}
+
+// StatusAt is Status for a run whose LastRecord is last, so a caller that keeps last scans no records.
+func StatusAt(run harness.Run, last, now time.Time, idle time.Duration) harness.RunStatus {
+	if run.ClosedStatus != "" && !Terminal(run.Status) && RunClosedAt(run, last, now, idle) {
 		return run.ClosedStatus
 	}
 	return run.Status
 }
+
+// LastRecord is the latest record time of a run. It runs on every poll for every run, so it scans without
+// allocating instead of sorting recordTimes.
 func LastRecord(run harness.Run) time.Time {
-	return slices.MaxFunc(recordTimes(run), time.Time.Compare)
+	last := run.StartedAt
+	later := func(at time.Time) {
+		if at.After(last) {
+			last = at
+		}
+	}
+	for _, at := range run.TurnTimes {
+		later(at)
+	}
+	for _, call := range run.ToolCalls {
+		later(call.StartedAt)
+		later(call.EndedAt)
+	}
+	later(run.EndedAt)
+	return last
 }
 func RunClosed(run harness.Run, now time.Time, idle time.Duration) bool {
-	return Terminal(run.Status) || now.After(LastRecord(run).Add(idle))
+	return RunClosedAt(run, LastRecord(run), now, idle)
+}
+
+// RunClosedAt is RunClosed for a run whose LastRecord is last.
+func RunClosedAt(run harness.Run, last, now time.Time, idle time.Duration) bool {
+	return Terminal(run.Status) || now.After(last.Add(idle))
 }
 func recordTimes(run harness.Run) []time.Time {
 	times := append([]time.Time{run.StartedAt}, run.TurnTimes...)

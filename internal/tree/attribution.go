@@ -31,7 +31,7 @@ func applyAttribution(node *Node, records []AttributionRecord, fallback string, 
 	if node.StartedBy != "" {
 		active[node.StartedBy] = true
 	}
-	collectActive(node, records, active, node.Run.StartedAt, attributionEnd(node.Run, now))
+	collectActive(node, records, active, node.Run.StartedAt, attributionEnd(node.Run, node.LastRecord, now))
 	node.Active = make([]string, 0, len(active))
 	for id := range active {
 		node.Active = append(node.Active, id)
@@ -49,9 +49,9 @@ func earliestStarted(runID string, records []AttributionRecord) string {
 	}
 	return id
 }
-func attributionEnd(run harness.Run, now time.Time) time.Time {
+func attributionEnd(run harness.Run, last, now time.Time) time.Time {
 	if Terminal(run.Status) {
-		return LastRecord(run)
+		return last
 	}
 	return now
 }

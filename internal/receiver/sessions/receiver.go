@@ -3,6 +3,7 @@ package sessions
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -25,6 +26,9 @@ type sessionReceiver struct {
 	started int
 	cancel  context.CancelFunc
 	done    chan struct{}
+	// shutdownWait bounds how long Shutdown waits for a running poll to stop. The collector's own shutdown has no
+	// deadline, so a consumer that ignores cancellation would otherwise keep the process from exiting.
+	shutdownWait time.Duration
 }
 
 func newSessionReceiver(config *Config, logger *zap.Logger, version string) *sessionReceiver {
@@ -35,7 +39,7 @@ func newSessionReceiver(config *Config, logger *zap.Logger, version string) *ses
 		logger.Warn("host name unavailable, runs without a host id get no host.name", zap.Error(err))
 	}
 	core.resource = newResource(version, hostName)
-	return &sessionReceiver{config: config, core: core}
+	return &sessionReceiver{config: config, core: core, shutdownWait: 5 * time.Second}
 }
 func (r *sessionReceiver) Start(ctx context.Context, host component.Host) error {
 	r.mu.Lock()
@@ -43,6 +47,9 @@ func (r *sessionReceiver) Start(ctx context.Context, host component.Host) error 
 	if r.started > 0 {
 		r.started++
 		return nil
+	}
+	if err := r.waitPreviousPoll(); err != nil {
+		return err
 	}
 	r.core.traces, r.core.metrics, r.core.logs = r.traces, r.metrics, r.logs
 	userHome, err := os.UserHomeDir()
@@ -66,12 +73,15 @@ func (r *sessionReceiver) Start(ctx context.Context, host component.Host) error 
 	r.cancel = cancel
 	r.done = make(chan struct{})
 	r.started = 1
-	r.reportPoll(r.core.Poll(pollCtx))
 	go r.loop(pollCtx)
 	return nil
 }
+
+// loop runs the first poll right away instead of in Start, so a large backlog does not delay the collector's
+// startup.
 func (r *sessionReceiver) loop(ctx context.Context) {
 	defer close(r.done)
+	r.reportPoll(r.core.Poll(ctx))
 	ticker := time.NewTicker(r.config.Poll)
 	defer ticker.Stop()
 	for {
@@ -81,6 +91,22 @@ func (r *sessionReceiver) loop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		}
+	}
+}
+
+// waitPreviousPoll waits for a poll that outlived the last Shutdown, so a restart neither runs two poll loops nor
+// changes the consumers under a running poll.
+func (r *sessionReceiver) waitPreviousPoll() error {
+	if r.done == nil {
+		return nil
+	}
+	timer := time.NewTimer(r.shutdownWait)
+	defer timer.Stop()
+	select {
+	case <-r.done:
+		return nil
+	case <-timer.C:
+		return errors.New("the previous session poll is still running")
 	}
 }
 func (r *sessionReceiver) reportPoll(err error) {
@@ -103,10 +129,14 @@ func (r *sessionReceiver) Shutdown(ctx context.Context) error {
 	r.core.registry.SetSource(nil)
 	r.mu.Unlock()
 	cancel()
+	timer := time.NewTimer(r.shutdownWait)
+	defer timer.Stop()
 	select {
 	case <-done:
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
+	case <-timer.C:
+		return fmt.Errorf("session poll still running %s after shutdown began", r.shutdownWait)
 	}
 }

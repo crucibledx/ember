@@ -50,6 +50,7 @@ type Registry struct {
 	nativeLast               map[Key]time.Time
 	nativeWorkIDs            map[Key]string
 	nativeCalls              map[Key]map[string]string
+	nativeRevisions          map[Key]uint64
 	emitted                  map[Key]map[string]SpanRef
 	reserved                 map[Key]map[string]SpanRef
 	source                   Source
@@ -61,7 +62,7 @@ type Registry struct {
 }
 
 func New() *Registry {
-	return &Registry{snaps: map[Key]Snapshot{}, parents: map[Key]parent{}, parentAttempts: map[Key]uint64{}, owners: map[string]Key{}, native: map[Key]time.Time{}, nativeLast: map[Key]time.Time{}, nativeWorkIDs: map[Key]string{}, nativeCalls: map[Key]map[string]string{}, emitted: map[Key]map[string]SpanRef{}, reserved: map[Key]map[string]SpanRef{}, lastResolve: map[Key]time.Time{}, inflight: map[Key]*resolveCall{}, dropped: map[string]uint64{}, started: time.Now()}
+	return &Registry{snaps: map[Key]Snapshot{}, parents: map[Key]parent{}, parentAttempts: map[Key]uint64{}, owners: map[string]Key{}, native: map[Key]time.Time{}, nativeLast: map[Key]time.Time{}, nativeWorkIDs: map[Key]string{}, nativeCalls: map[Key]map[string]string{}, nativeRevisions: map[Key]uint64{}, emitted: map[Key]map[string]SpanRef{}, reserved: map[Key]map[string]SpanRef{}, lastResolve: map[Key]time.Time{}, inflight: map[Key]*resolveCall{}, dropped: map[string]uint64{}, started: time.Now()}
 }
 func FromHost(host component.Host, id component.ID) (*Registry, error) {
 	extension, ok := host.GetExtensions()[id]
@@ -213,6 +214,14 @@ func (r *Registry) NoteOwner(key Key, owner string) {
 		r.snaps[key] = s
 	}
 	r.mu.Unlock()
+}
+
+// Owner returns the owner recorded for a run without copying its snapshot.
+func (r *Registry) Owner(key Key) (string, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	s, ok := r.snaps[key]
+	return s.Run.Owner, ok
 }
 func (r *Registry) IncUnresolved()           { r.mu.Lock(); r.unresolved++; r.mu.Unlock() }
 func (r *Registry) IncHashKeyMismatch()      { r.mu.Lock(); r.hashMismatch++; r.mu.Unlock() }

@@ -79,8 +79,8 @@ func TestForest(t *testing.T) {
 		runs[1].StartedAt, runs[1].EndedAt = start.Add(-1000*time.Hour), start.Add(-1000*time.Hour)
 		runs[1].ToolCalls[0].StartedAt, runs[1].ToolCalls[0].EndedAt = runs[1].StartedAt, runs[1].EndedAt
 		eq(t, tree.BuildForest(runs, options()).Nodes["child"].TraceID(), tree.TraceID("workstream/w"))
-		eq(t, emit.MetricDue(runs[1], start, time.Minute, time.Hour, false, false), false)
-		eq(t, emit.MetricDue(runs[2], start, time.Minute, time.Hour, false, false), true)
+		eq(t, emit.MetricDue(runs[1], tree.LastRecord(runs[1]), start, time.Minute, time.Hour, false, false), false)
+		eq(t, emit.MetricDue(runs[2], tree.LastRecord(runs[2]), start, time.Minute, time.Hour, false, false), true)
 	})
 	t.Run("held subtree and pinned descendants", func(t *testing.T) {
 		orphan, child, grandchild := testRun("orphan"), testRun("child"), testRun("grandchild")
@@ -177,6 +177,23 @@ func TestRunStatus(t *testing.T) {
 	eq(t, []harness.RunStatus{nodes["open"].Status, nodes["terminal"].Status, nodes["unknown"].Status},
 		[]harness.RunStatus{harness.StatusFailed, harness.StatusCompleted, harness.StatusUnknown})
 	eq(t, tree.Status(open, o.Now, o.Idle), harness.StatusFailed)
+}
+func TestLastRecordOption(t *testing.T) {
+	open := testRun("open")
+	open.Status, open.ClosedStatus = harness.StatusRunning, harness.StatusFailed
+	terminal := testRun("terminal")
+	o := options()
+	o.Attribution = []tree.AttributionRecord{{At: start.Add(30 * time.Minute), Human: "late", Source: "s", SessionID: "terminal", Role: "active"}}
+	scanned := tree.BuildForest([]harness.Run{open, terminal}, o).Nodes
+	eq(t, scanned["terminal"].LastRecord, tree.LastRecord(terminal))
+	eq(t, scanned["open"].Status, harness.StatusFailed)
+	eq(t, scanned["terminal"].Active, []string{})
+	// A last record time given by the caller wins over the records, so a build reads no record history.
+	o.LastRecord = func(harness.Run) time.Time { return start.Add(time.Hour) }
+	given := tree.BuildForest([]harness.Run{open, terminal}, o).Nodes
+	eq(t, given["terminal"].LastRecord, start.Add(time.Hour))
+	eq(t, given["open"].Status, harness.StatusRunning)
+	eq(t, given["terminal"].Active, []string{"s:late"})
 }
 func TestSegments(t *testing.T) {
 	run := testRun("segments")

@@ -144,7 +144,8 @@ func assertMCPSplit(t *testing.T, what string, byTool map[string]pcommon.Map) {
 }
 
 // startMCPSessionReceiver runs the receiver as the collector creates it, with the registered adapters and the
-// given build version, over a home directory holding testdata/mcp-session, and returns what its first poll emitted.
+// given build version, over a home directory holding testdata/mcp-session, and returns what it emitted. Start runs
+// the first poll in the background, so the test polls once itself before Shutdown cancels the loop.
 func startMCPSessionReceiver(t *testing.T, version string) telemetrySinks {
 	t.Helper()
 	ctx := context.Background()
@@ -182,8 +183,12 @@ func startMCPSessionReceiver(t *testing.T, version string) telemetrySinks {
 	if _, err = factory.CreateMetrics(ctx, settings, cfg, sinks.metrics); err != nil {
 		t.Fatal(err)
 	}
-	traces.(*sessionReceiver).core.now = func() time.Time { return time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC) }
+	receiver := traces.(*sessionReceiver)
+	receiver.core.now = func() time.Time { return time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC) }
 	if err = traces.Start(ctx, host); err != nil {
+		t.Fatal(err)
+	}
+	if err = receiver.core.Poll(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if err = traces.Shutdown(ctx); err != nil {

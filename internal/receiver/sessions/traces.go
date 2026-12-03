@@ -30,13 +30,14 @@ func traceResourceState(c *core, resource ptrace.ResourceSpans) *runState {
 	return nil
 }
 func pruneTraces(out ptrace.Traces) {
-	out.ResourceSpans().RemoveIf(func(r ptrace.ResourceSpans) bool {
-		n := 0
-		for _, s := range r.ScopeSpans().All() {
-			n += s.Spans().Len()
-		}
-		return n == 0
-	})
+	out.ResourceSpans().RemoveIf(func(r ptrace.ResourceSpans) bool { return resourceSpanCount(r) == 0 })
+}
+func resourceSpanCount(r ptrace.ResourceSpans) int {
+	n := 0
+	for _, s := range r.ScopeSpans().All() {
+		n += s.Spans().Len()
+	}
+	return n
 }
 func spanIdentity(span ptrace.Span) string {
 	return span.TraceID().String() + "/" + span.SpanID().String()
@@ -60,27 +61,41 @@ func acceptedTraces(out, failed ptrace.Traces) ptrace.Traces {
 	pruneTraces(accepted)
 	return accepted
 }
+func stringSet(values []string) map[string]bool {
+	out := make(map[string]bool, len(values))
+	for _, value := range values {
+		out[value] = true
+	}
+	return out
+}
 func segmentEmitted(state *runState, number int) bool {
 	return number <= state.LastSegment || slices.Contains(state.EmittedSegments, number)
 }
-func (c *core) emitTraces(ctx context.Context, forest *tree.Forest, now time.Time) error {
-	out := emit.Traces(forest, c.emitConfig())
+func (c *core) emitTraces(ctx context.Context, forest *tree.Forest, keys map[string]nodeKey, now time.Time) error {
+	settled := func(id string) bool { return settledAt(c.runCache(id).traces, keys[id]) }
+	out := emit.Traces(pending(forest, settled), c.emitConfig())
 	var reserved []reservation
 	for _, resource := range out.ResourceSpans().All() {
+		if err := ctx.Err(); err != nil {
+			c.commitTraces(ptrace.NewTraces(), reserved)
+			return err
+		}
 		state := traceResourceState(c, resource)
 		if state == nil {
 			continue
 		}
 		key := registry.Key{Harness: state.Run.Harness, RunID: state.Run.SessionID}
+		fresh := recent(state.Run, now, c.lookback())
+		emittedTools := stringSet(state.Tools)
 		for _, scope := range resource.ScopeSpans().All() {
 			scope.Spans().RemoveIf(func(span ptrace.Span) bool {
 				attrs := span.Attributes()
 				segment, _ := attrs.Get("ember.session.segment")
 				call, _ := attrs.Get("gen_ai.tool.call.id")
 				if call.Str() == "" {
-					return !recent(state.Run, now, c.lookback()) || segmentEmitted(state, int(segment.Int()))
+					return !fresh || segmentEmitted(state, int(segment.Int()))
 				}
-				if slices.Contains(state.Tools, call.Str()) || !recent(state.Run, now, c.lookback()) {
+				if emittedTools[call.Str()] || !fresh {
 					return true
 				}
 				_, ok := c.registry.ReserveFile(key, call.Str(), now, c.config.NativeGrace)
@@ -90,11 +105,17 @@ func (c *core) emitTraces(ctx context.Context, forest *tree.Forest, now time.Tim
 				return !ok
 			})
 		}
+		if resourceSpanCount(resource) == 0 {
+			id := stateKey(state.Run.Harness, state.Run.SessionID)
+			mark := keys[id]
+			c.runCache(id).traces = &mark
+		}
 	}
 	pruneTraces(out)
 	if out.SpanCount() == 0 {
 		return nil
 	}
+	c.dirty = true
 	checkpoint := ptrace.NewTraces()
 	out.CopyTo(checkpoint)
 	accepted := checkpoint
@@ -121,6 +142,7 @@ func (c *core) commitTraces(out ptrace.Traces, reserved []reservation) {
 		for _, number := range state.EmittedSegments {
 			segments[number] = true
 		}
+		tools := stringSet(state.Tools)
 		for _, scope := range resource.ScopeSpans().All() {
 			for _, span := range scope.Spans().All() {
 				if segment, ok := span.Attributes().Get("ember.session.segment"); ok {
@@ -133,7 +155,8 @@ func (c *core) commitTraces(out ptrace.Traces, reserved []reservation) {
 				if call, ok := span.Attributes().Get("gen_ai.tool.call.id"); ok {
 					key := registry.Key{Harness: state.Run.Harness, RunID: state.Run.SessionID}
 					acceptedTools[stateKey(key.Harness, key.RunID)+call.Str()] = true
-					if !slices.Contains(state.Tools, call.Str()) {
+					if !tools[call.Str()] {
+						tools[call.Str()] = true
 						state.Tools = append(state.Tools, call.Str())
 					}
 				}
