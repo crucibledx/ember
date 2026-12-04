@@ -77,7 +77,7 @@ func (b *Baseline) Accept(resource pmetric.ResourceMetrics) {
 // seedBaseline puts a baseline point before each sum point of the node whose series is not in baseline.Sent. Its
 // value is the series' accepted value if it has one, else its value in the baseline, zero for a model, tool or
 // outcome the baseline lacks; tool calls count when started by baseline.Before, as the closed run counted all of
-// them.
+// them. Every sum point of the node is raised to that value too.
 func seedBaseline(metrics pmetric.MetricSlice, node *tree.Node, baseline Baseline, config Config, now time.Time) {
 	before := pmetric.NewMetricSlice()
 	appendUsage(before, node, baseline.Usage, now)
@@ -99,23 +99,26 @@ func seedBaseline(metrics pmetric.MetricSlice, node *tree.Node, baseline Baselin
 		metric.Sum().DataPoints().MoveAndAppendTo(points)
 		for _, point := range points.All() {
 			key := sentKey(metric.Name(), point.Attributes())
+			var floor highWater
+			if value, ok := baseline.Accepted[key]; ok {
+				floor = highWater{integer: int64(value), decimal: value}
+			} else if value, ok := values[key]; ok {
+				floor = highWater{integer: value.IntValue(), decimal: value.DoubleValue()}
+			}
 			if !slices.Contains(baseline.Sent, key) {
 				seed := metric.Sum().DataPoints().AppendEmpty()
 				point.CopyTo(seed)
 				seed.SetTimestamp(at)
-				var integer int64
-				var decimal float64
-				if value, ok := baseline.Accepted[key]; ok {
-					integer, decimal = int64(value), value
-				} else if value, ok := values[key]; ok {
-					integer, decimal = value.IntValue(), value.DoubleValue()
-				}
 				if point.ValueType() == pmetric.NumberDataPointValueTypeInt {
-					seed.SetIntValue(integer)
+					seed.SetIntValue(0)
 				} else {
-					seed.SetDoubleValue(decimal)
+					seed.SetDoubleValue(0)
 				}
+				raise(seed, floor)
 			}
+			// The value never goes below its baseline point or a value the consumer accepted, as after usage was
+			// corrected down; the high-water mark does not hold accepted values across a restart.
+			raise(point, floor)
 			point.CopyTo(metric.Sum().DataPoints().AppendEmpty())
 		}
 	}
