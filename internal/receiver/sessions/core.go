@@ -245,12 +245,11 @@ func (c *core) updateRun(run harness.Run, files map[string]fileState, now time.T
 		if state.FinalMetrics && runSupersedes(state.Run, run) {
 			state.FinalMetrics = false
 		}
-		// An open baseline holds the sums from before the run reopened, so a later reparse keeps it.
-		if state.MetricBaseline == nil {
-			if baseline, ok := emit.NewBaseline(state.Run, run, now, c.config.Idle); ok {
-				state.MetricBaseline = &baseline
-				state.invalidateFinalMetrics()
-			}
+		// A reparse of the reopened run keeps its baseline, since only a closed run opens one. A run that closed
+		// again before its final metrics went out, as when Ember stopped, takes a new one when it reopens.
+		if baseline, ok := emit.NewBaseline(state.Run, run, now, c.config.Idle); ok {
+			state.MetricBaseline = &baseline
+			state.invalidateFinalMetrics()
 		}
 		if !reflect.DeepEqual(state.Run, run) {
 			c.runCache(id).version++

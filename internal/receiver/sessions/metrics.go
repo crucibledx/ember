@@ -129,6 +129,7 @@ func (c *core) checkpointMetrics(sent pmetric.Metrics, due, failed map[string]bo
 			state.invalidateFinalMetrics()
 			continue
 		}
+		c.metricState.Accept(resource)
 		if _, ok := baselines[id]; ok && state.MetricBaseline != nil {
 			state.MetricBaseline.Accept(resource)
 		}

@@ -281,3 +281,52 @@ func TestMetricBaselineOfRunNotDueIsTakenAgain(t *testing.T) {
 	f.poll(t)
 	assertWindowed(t, f.metrics, from, 12, 30, 2)
 }
+
+// A resumed run whose final metrics never went out, because Ember stopped, takes a new baseline when it resumes
+// again after a restart.
+func TestRunResumedAgainAfterEmberStopped(t *testing.T) {
+	f := newResumeFixture(t, time.Hour)
+	f.now = f.now.Add(5 * time.Second)
+	f.resume(t, f.now)
+	f.poll(t)
+	f.now = f.now.Add(9 * 24 * time.Hour)
+	from := f.now
+	f.now = f.now.Add(5 * time.Second)
+	f.resume(t, f.now)
+	f.core = f.newCore()
+	f.core.now = func() time.Time { return f.now }
+	f.core.metrics = f.metrics
+	f.poll(t)
+	assertWindowed(t, f.metrics, from, 12, 30, 2)
+}
+
+// A run whose usage was corrected down after it was exported resumes from the value the consumer accepted.
+func TestBaselineDoesNotGoBelowAcceptedSums(t *testing.T) {
+	f := newResumeFixture(t, time.Hour)
+	f.adapter.run.Usage = map[string]harness.Usage{"unknown": {Input: 90, Credits: 36}}
+	f.touch(t)
+	f.poll(t)
+	from := f.now
+	f.now = f.now.Add(5 * time.Second)
+	f.resume(t, f.now)
+	f.poll(t)
+	assertWindowed(t, f.metrics, from, 8, 20, 2)
+	last := map[string]float64{}
+	for _, batch := range f.metrics.AllMetrics() {
+		for _, resource := range batch.ResourceMetrics().All() {
+			for _, metric := range resource.ScopeMetrics().At(0).Metrics().All() {
+				if metric.Type() != pmetric.MetricTypeSum {
+					continue
+				}
+				for _, point := range metric.Sum().DataPoints().All() {
+					value := point.DoubleValue() + float64(point.IntValue())
+					key := metric.Name() + seriesID(point.Attributes().AsRaw())
+					if value < last[key] {
+						t.Fatalf("%s went from %v to %v", key, last[key], value)
+					}
+					last[key] = value
+				}
+			}
+		}
+	}
+}
