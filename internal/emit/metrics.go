@@ -23,6 +23,12 @@ var tokenTypes = []struct {
 }
 
 func Metrics(forest *tree.Forest, config Config, now time.Time) pmetric.Metrics {
+	return metrics(forest, config, now, nil)
+}
+
+// metrics builds each node's metrics; a node with an entry in baselines, keyed by tree.RootRunID, also gets the
+// baseline points it has not sent yet.
+func metrics(forest *tree.Forest, config Config, now time.Time, baselines map[string]Baseline) pmetric.Metrics {
 	out := pmetric.NewMetrics()
 	for _, node := range forest.Ordered() {
 		if node.Held {
@@ -34,8 +40,13 @@ func Metrics(forest *tree.Forest, config Config, now time.Time) pmetric.Metrics 
 		scope.Scope().SetName("ember")
 		scope.Scope().SetVersion(config.Resource.Version)
 		appendLineage(scope.Metrics().AppendEmpty(), node, now)
-		appendUsage(scope.Metrics(), node, now)
-		appendToolCalls(scope.Metrics().AppendEmpty(), node, config, now)
+		appendUsage(scope.Metrics(), node, node.Run.Usage, now)
+		appendToolCalls(scope.Metrics().AppendEmpty(), node, config, now, func(call harness.ToolCall) bool {
+			return toolEligible(node, call)
+		})
+		if baseline, ok := baselines[tree.RootRunID(node.Run.Harness, node.Run.SessionID)]; ok {
+			seedBaseline(scope.Metrics(), node, baseline, config, now)
+		}
 	}
 	return out
 }
@@ -57,11 +68,13 @@ func appendLineage(metric pmetric.Metric, node *tree.Node, now time.Time) {
 	}
 	attrs.PutInt("ember.agent.children", int64(len(node.Children)))
 }
-func appendUsage(metrics pmetric.MetricSlice, node *tree.Node, now time.Time) {
+
+// appendUsage adds the usage sums of usageByModel with the node's attributes.
+func appendUsage(metrics pmetric.MetricSlice, node *tree.Node, usageByModel map[string]harness.Usage, now time.Time) {
 	tokens := newSum(metrics.AppendEmpty(), "ember.usage.tokens", "{token}")
 	credits := newSum(metrics.AppendEmpty(), "ember.usage.credits", "{credit}")
-	for _, model := range slices.Sorted(maps.Keys(node.Run.Usage)) {
-		usage := node.Run.Usage[model]
+	for _, model := range slices.Sorted(maps.Keys(usageByModel)) {
+		usage := usageByModel[model]
 		for _, tokenType := range tokenTypes {
 			point := tokens.DataPoints().AppendEmpty()
 			setPointTimes(point, node.Run.StartedAt, now)
@@ -92,12 +105,14 @@ func setPointTimes(point pmetric.NumberDataPoint, start, now time.Time) {
 func usageAttrs(attrs pcommon.Map, node *tree.Node, model string) {
 	putStrings(attrs, "session.id", node.Run.SessionID, "ember.harness", node.Run.Harness, "gen_ai.request.model", model, "ember.workstream.id", node.WorkstreamID, "ember.work.id", node.WorkID)
 }
-func appendToolCalls(metric pmetric.Metric, node *tree.Node, config Config, now time.Time) {
+
+// appendToolCalls adds the tool call sums of the node's calls that counted reports.
+func appendToolCalls(metric pmetric.Metric, node *tree.Node, config Config, now time.Time, counted func(harness.ToolCall) bool) {
 	sum := newSum(metric, "ember.tool.calls", "{call}")
 	groups := map[string]int64{}
 	attrsByGroup := map[string]pcommon.Map{}
 	for _, call := range node.Run.ToolCalls {
-		if !toolEligible(node, call) {
+		if !counted(call) {
 			continue
 		}
 		attrs := pcommon.NewMap()

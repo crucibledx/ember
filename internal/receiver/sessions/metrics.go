@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"go.opentelemetry.io/collector/consumer/consumererror"
+	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/pmetric"
 
 	"github.com/crucibledx/ember/internal/emit"
@@ -41,7 +42,9 @@ func (c *core) emitMetrics(ctx context.Context, forest *tree.Forest, keys map[st
 		return settledAt(c.runCache(id).metrics, keys[id]) &&
 			!emit.MetricDue(state.Run, c.lastRecord(state.Run), now, c.config.Idle, c.lookback(), c.startup, state.FinalMetrics)
 	}
-	out := c.metricState.Metrics(pending(forest, settled), c.emitConfig(), now)
+	todo := pending(forest, settled)
+	baselines := c.metricBaselines(todo)
+	out := c.metricState.Metrics(todo, c.emitConfig(), now, baselines)
 	signatures, err := c.checkFinalMetrics(ctx, out, now)
 	if err != nil {
 		return err
@@ -54,6 +57,11 @@ func (c *core) emitMetrics(ctx context.Context, forest *tree.Forest, keys map[st
 		id := stateKey(node.Run.Harness, node.Run.SessionID)
 		state := c.state.Runs[id]
 		due[id] = emit.MetricDue(node.Run, c.lastRecord(node.Run), now, c.config.Idle, c.lookback(), c.startup, state.FinalMetrics)
+		// A run that is not due sends nothing now; if it grows later, its baseline is taken again from that run.
+		if !due[id] && state.MetricBaseline != nil {
+			state.MetricBaseline = nil
+			c.dirty = true
+		}
 	}
 	for id := range signatures {
 		if !due[id] {
@@ -89,7 +97,29 @@ func (c *core) emitMetrics(ctx context.Context, forest *tree.Forest, keys map[st
 			}
 		}
 	}
-	for _, resource := range checkpoint.ResourceMetrics().All() {
+	c.checkpointMetrics(checkpoint, due, failed, signatures, baselines, now)
+	c.startup = false
+	return err
+}
+
+// metricBaselines returns the open baselines of the forest's runs, keyed like the state.
+func (c *core) metricBaselines(forest *tree.Forest) map[string]emit.Baseline {
+	baselines := map[string]emit.Baseline{}
+	for _, node := range forest.Nodes {
+		id := stateKey(node.Run.Harness, node.Run.SessionID)
+		if state := c.state.Runs[id]; state != nil && state.MetricBaseline != nil {
+			baselines[id] = *state.MetricBaseline
+		}
+	}
+	return baselines
+}
+
+// checkpointMetrics records what the consumer accepted. A run's baseline points are sent once per series, and its
+// baseline ends with its final metrics.
+func (c *core) checkpointMetrics(sent pmetric.Metrics, due, failed map[string]bool, signatures map[string]string,
+	baselines map[string]emit.Baseline, now time.Time,
+) {
+	for _, resource := range sent.ResourceMetrics().All() {
 		id := metricResourceKey(resource)
 		if !due[id] {
 			continue
@@ -99,13 +129,16 @@ func (c *core) emitMetrics(ctx context.Context, forest *tree.Forest, keys map[st
 			state.invalidateFinalMetrics()
 			continue
 		}
+		c.metricState.Accept(resource)
+		if _, ok := baselines[id]; ok && state.MetricBaseline != nil {
+			state.MetricBaseline.Accept(resource)
+		}
 		if tree.RunClosedAt(state.Run, c.lastRecord(state.Run), now, c.config.Idle) {
 			state.FinalMetrics = true
 			state.FinalMetricSignature = signatures[id]
+			state.MetricBaseline = nil
 		}
 	}
-	c.startup = false
-	return err
 }
 
 // checkFinalMetrics compares each closed run's metrics with the signature of the final metrics it already sent and
@@ -125,7 +158,7 @@ func (c *core) checkFinalMetrics(ctx context.Context, out pmetric.Metrics, now t
 		if !tree.RunClosedAt(state.Run, c.lastRecord(state.Run), now, c.config.Idle) {
 			state.invalidateFinalMetrics()
 		} else {
-			signature, err := metricSignature(resource)
+			signature, err := metricSignature(resource, now)
 			if err != nil {
 				return nil, fmt.Errorf("checkpoint metrics: %w", err)
 			}
@@ -140,7 +173,11 @@ func (c *core) checkFinalMetrics(ctx context.Context, out pmetric.Metrics, now t
 	}
 	return signatures, nil
 }
-func metricSignature(resource pmetric.ResourceMetrics) (string, error) {
+
+// metricSignature identifies a resource's metrics apart from their timestamps. Baseline points, stamped before
+// now, go out once per series and are left out.
+func metricSignature(resource pmetric.ResourceMetrics, now time.Time) (string, error) {
+	sent := pcommon.NewTimestampFromTime(now)
 	out := pmetric.NewMetrics()
 	resource.CopyTo(out.ResourceMetrics().AppendEmpty())
 	for _, resource := range out.ResourceMetrics().All() {
@@ -150,6 +187,7 @@ func metricSignature(resource pmetric.ResourceMetrics) (string, error) {
 				case pmetric.MetricTypeGauge:
 					zeroNumberTimestamps(metric.Gauge().DataPoints())
 				case pmetric.MetricTypeSum:
+					metric.Sum().DataPoints().RemoveIf(func(point pmetric.NumberDataPoint) bool { return point.Timestamp() < sent })
 					zeroNumberTimestamps(metric.Sum().DataPoints())
 				case pmetric.MetricTypeHistogram:
 					for _, point := range metric.Histogram().DataPoints().All() {
