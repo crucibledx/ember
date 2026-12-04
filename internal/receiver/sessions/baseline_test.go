@@ -330,3 +330,28 @@ func TestBaselineDoesNotGoBelowAcceptedSums(t *testing.T) {
 		}
 	}
 }
+
+// Neither resume of a run reached the consumer before the second one, so both count from the sums before the first.
+func TestRejectedResumeFollowedByAnother(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		t.Run(map[bool]string{false: "same process", true: "restart"}[restart], func(t *testing.T) {
+			f := newResumeFixture(t, time.Hour)
+			from := f.now
+			f.now = f.now.Add(5 * time.Second)
+			f.resume(t, f.now)
+			f.core.metrics = consumertest.NewErr(errors.New("retry"))
+			if err := f.core.Poll(context.Background()); err == nil {
+				t.Fatal("want consumer error")
+			}
+			f.now = f.now.Add(35 * time.Minute)
+			f.resume(t, f.now)
+			if restart {
+				f.core = f.newCore()
+				f.core.now = func() time.Time { return f.now }
+			}
+			f.core.metrics = f.metrics
+			f.poll(t)
+			assertWindowed(t, f.metrics, from, 24, 60, 4)
+		})
+	}
+}
