@@ -311,8 +311,13 @@ func TestBaselineDoesNotGoBelowAcceptedSums(t *testing.T) {
 	f.resume(t, f.now)
 	f.poll(t)
 	assertWindowed(t, f.metrics, from, 8, 20, 2)
+	assertNoDecrease(t, f.metrics)
+}
+
+func assertNoDecrease(t *testing.T, sink *consumertest.MetricsSink) {
+	t.Helper()
 	last := map[string]float64{}
-	for _, batch := range f.metrics.AllMetrics() {
+	for _, batch := range sink.AllMetrics() {
 		for _, resource := range batch.ResourceMetrics().All() {
 			for _, metric := range resource.ScopeMetrics().At(0).Metrics().All() {
 				if metric.Type() != pmetric.MetricTypeSum {
@@ -329,4 +334,49 @@ func TestBaselineDoesNotGoBelowAcceptedSums(t *testing.T) {
 			}
 		}
 	}
+}
+
+// Neither resume of a run reached the consumer before the second one, so both count from the sums before the first.
+func TestRejectedResumeFollowedByAnother(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		t.Run(map[bool]string{false: "same process", true: "restart"}[restart], func(t *testing.T) {
+			f := newResumeFixture(t, time.Hour)
+			from := f.now
+			f.now = f.now.Add(5 * time.Second)
+			f.resume(t, f.now)
+			f.core.metrics = consumertest.NewErr(errors.New("retry"))
+			if err := f.core.Poll(context.Background()); err == nil {
+				t.Fatal("want consumer error")
+			}
+			f.now = f.now.Add(35 * time.Minute)
+			f.resume(t, f.now)
+			if restart {
+				f.core = f.newCore()
+				f.core.now = func() time.Time { return f.now }
+			}
+			f.core.metrics = f.metrics
+			f.poll(t)
+			assertWindowed(t, f.metrics, from, 24, 60, 4)
+		})
+	}
+}
+
+// A run accepted at 52 credits that Ember stopped before its final metrics, and that reopens corrected down to 48
+// after a restart, stays at 52.
+func TestReopenedRunCorrectedDownAfterRestart(t *testing.T) {
+	f := newResumeFixture(t, time.Hour)
+	f.now = f.now.Add(5 * time.Second)
+	f.resume(t, f.now)
+	f.poll(t)
+	f.now = f.now.Add(time.Hour)
+	f.reopen(t, f.now)
+	f.adapter.run.Usage = map[string]harness.Usage{"unknown": {Input: 120, Credits: 48}}
+	f.core = f.newCore()
+	f.core.now = func() time.Time { return f.now }
+	f.core.metrics = f.metrics
+	f.poll(t)
+	f.now = f.now.Add(5 * time.Second)
+	f.poll(t)
+	assertNoDecrease(t, f.metrics)
+	assertWindowed(t, f.metrics, f.now.Add(-time.Minute), 0, 0, 0)
 }
