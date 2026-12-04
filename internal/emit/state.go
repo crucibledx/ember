@@ -18,8 +18,8 @@ type MetricsState struct {
 	high map[string]highWater
 }
 
-// Metrics builds the forest's metrics like Metrics, with the sums of each run in baselines (keyed by
-// tree.RootRunID) set to its baseline, and keeps every sum series from going below the highest value it sent.
+// Metrics builds the forest's metrics like Metrics, adds the baseline points each run in baselines (keyed by
+// tree.RootRunID) has not sent yet, and keeps every sum series from going below the highest value it sent.
 func (s *MetricsState) Metrics(forest *tree.Forest, config Config, now time.Time, baselines map[string]Baseline) pmetric.Metrics {
 	out := metrics(forest, config, now, baselines)
 	if s.high == nil {
@@ -28,19 +28,26 @@ func (s *MetricsState) Metrics(forest *tree.Forest, config Config, now time.Time
 	for _, resource := range out.ResourceMetrics().All() {
 		for _, scope := range resource.ScopeMetrics().All() {
 			for _, metric := range scope.Metrics().All() {
-				s.clampMetric(metric)
+				s.clampMetric(metric, timestamp(now))
 			}
 		}
 	}
 	return out
 }
-func (s *MetricsState) clampMetric(metric pmetric.Metric) {
+
+// clampMetric raises each sum point stamped at now to the highest value its series was built with. Baseline points,
+// stamped before now, hold a value from before the run reopened, which a rejected export may already have passed,
+// so they are left as they are.
+func (s *MetricsState) clampMetric(metric pmetric.Metric, now pcommon.Timestamp) {
 	if metric.Type() != pmetric.MetricTypeSum {
 		return
 	}
 	points := metric.Sum().DataPoints()
 	for i := 0; i < points.Len(); i++ {
 		point := points.At(i)
+		if point.Timestamp() < now {
+			continue
+		}
 		key := metric.Name() + seriesKey(point.Attributes())
 		high := s.high[key]
 		if point.ValueType() == pmetric.NumberDataPointValueTypeInt {

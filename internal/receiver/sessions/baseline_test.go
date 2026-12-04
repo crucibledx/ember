@@ -11,6 +11,7 @@ import (
 	"go.opentelemetry.io/collector/consumer/consumertest"
 	"go.opentelemetry.io/collector/pdata/pmetric"
 
+	"github.com/crucibledx/ember/internal/extension/registry"
 	"github.com/crucibledx/ember/internal/harness"
 )
 
@@ -33,12 +34,19 @@ func newResumeFixture(t *testing.T, firstPoll time.Duration) *resumeFixture {
 	return f
 }
 
-// resume adds a turn at the current time, 30 input tokens, 12 credits and two tool calls, one under a new tool name.
-func (f *resumeFixture) resume(t *testing.T, at time.Time) {
+// reopen adds a turn at at and opens the run again, without new usage or tool calls.
+func (f *resumeFixture) reopen(t *testing.T, at time.Time) {
 	t.Helper()
 	run := &f.adapter.run
 	run.Status, run.EndedAt = harness.StatusRunning, time.Time{}
 	run.TurnTimes = append(run.TurnTimes, at)
+	f.touch(t)
+}
+
+// grow adds 30 input tokens, 12 credits and two tool calls started at at, one under a new tool name.
+func (f *resumeFixture) grow(t *testing.T, at time.Time) {
+	t.Helper()
+	run := &f.adapter.run
 	usage := run.Usage["unknown"]
 	usage.Input += 30
 	usage.Credits += 12
@@ -47,6 +55,12 @@ func (f *resumeFixture) resume(t *testing.T, at time.Time) {
 		harness.ToolCall{ID: at.String() + "a", Name: "tool", StartedAt: at, EndedAt: at.Add(time.Second)},
 		harness.ToolCall{ID: at.String() + "b", Name: "other", StartedAt: at, EndedAt: at.Add(time.Second)})
 	f.touch(t)
+}
+
+func (f *resumeFixture) resume(t *testing.T, at time.Time) {
+	t.Helper()
+	f.reopen(t, at)
+	f.grow(t, at)
 }
 
 func (f *resumeFixture) touch(t *testing.T) {
@@ -66,6 +80,8 @@ func (f *resumeFixture) close(t *testing.T) {
 	f.adapter.run.Status, f.adapter.run.EndedAt = harness.StatusCompleted, f.now
 	f.touch(t)
 }
+
+func (f *resumeFixture) state() *runState { return f.core.state.Runs[stateKey("fake", "run")] }
 
 // windowed is what a range query starting at from measures for the sum name: per series, its last value minus its
 // first value at or after from, summed over the series.
@@ -133,14 +149,15 @@ func TestResumedRunSumsAreWindowed(t *testing.T) {
 			f := newResumeFixture(t, tc.firstPoll)
 			f.resetCounts()
 			from := f.now
-			f.resume(t, from)
+			f.now = f.now.Add(5 * time.Second)
+			f.resume(t, f.now)
 			f.poll(t)
-			baseline := f.metrics.AllMetrics()
-			if len(baseline) != 1 || windowed(f.metrics, "ember.usage.credits", from) != 0 {
-				t.Fatal("the resume poll did not send one batch holding the sums from before the resume")
+			if len(f.metrics.AllMetrics()) != 1 {
+				t.Fatal("the resume poll did not send one batch")
 			}
-			if got := f.core.state.Runs[stateKey("fake", "run")]; got.MetricBaseline != nil || got.FinalMetrics {
-				t.Fatalf("baseline=%v final=%v after the baseline went out", got.MetricBaseline, got.FinalMetrics)
+			assertWindowed(t, f.metrics, from, 12, 30, 2)
+			if got := f.state(); got.MetricBaseline == nil || len(got.MetricBaseline.Sent) == 0 || got.FinalMetrics {
+				t.Fatalf("baseline=%v final=%v after the baseline points went out", got.MetricBaseline, got.FinalMetrics)
 			}
 			f.now = f.now.Add(5 * time.Second)
 			f.poll(t)
@@ -148,8 +165,8 @@ func TestResumedRunSumsAreWindowed(t *testing.T) {
 			f.close(t)
 			f.poll(t)
 			assertWindowed(t, f.metrics, from, 12, 30, 2)
-			if !f.core.state.Runs[stateKey("fake", "run")].FinalMetrics {
-				t.Fatal("resumed run did not checkpoint its final metrics")
+			if got := f.state(); !got.FinalMetrics || got.MetricBaseline != nil {
+				t.Fatalf("final=%v baseline=%v after the resumed run closed", got.FinalMetrics, got.MetricBaseline)
 			}
 			f.resetCounts()
 			f.poll(t)
@@ -160,10 +177,77 @@ func TestResumedRunSumsAreWindowed(t *testing.T) {
 	}
 }
 
+// A resumed run seen first by a poll whose next poll finds it outside the lookback still sends its growth.
+func TestResumedRunSendsItsGrowthBeforeLeavingTheLookback(t *testing.T) {
+	f := newResumeFixture(t, time.Hour)
+	f.core.config.Lookback = 10 * time.Second
+	from := f.now
+	f.resume(t, f.now.Add(time.Second))
+	f.now = f.now.Add(time.Minute)
+	f.close(t)
+	f.now = f.adapter.run.EndedAt.Add(9 * time.Second)
+	f.poll(t)
+	f.now = f.now.Add(5 * time.Second)
+	f.poll(t)
+	assertWindowed(t, f.metrics, from, 12, 30, 2)
+}
+
+// A run can reopen with a new record before its usage grows, and that parse can reach the state through Resolve or
+// a poll whose export fails; the sums from before the reopen still precede the growth.
+func TestRunReopenedBeforeItsSumsGrow(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		reopen func(t *testing.T, f *resumeFixture)
+	}{
+		{"poll accepted", func(t *testing.T, f *resumeFixture) { f.poll(t) }},
+		{"poll rejected", func(t *testing.T, f *resumeFixture) {
+			f.core.metrics = consumertest.NewErr(errors.New("retry"))
+			if err := f.core.Poll(context.Background()); err == nil {
+				t.Fatal("want consumer error")
+			}
+			f.core.metrics = f.metrics
+		}},
+		{"resolve", func(t *testing.T, f *resumeFixture) {
+			if _, err := f.core.Resolve(context.Background(), registry.Key{Harness: "fake", RunID: "run"}, f.now); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newResumeFixture(t, time.Hour)
+			from := f.now
+			f.now = f.now.Add(5 * time.Second)
+			f.reopen(t, f.now)
+			tc.reopen(t, f)
+			f.now = f.now.Add(5 * time.Second)
+			f.grow(t, f.now)
+			f.poll(t)
+			assertWindowed(t, f.metrics, from, 12, 30, 2)
+		})
+	}
+}
+
+// A tool call that is still running at the resume poll counts once it ends, under its outcome, from a zero point.
+func TestResumedToolCallEndingLater(t *testing.T) {
+	f := newResumeFixture(t, time.Hour)
+	from := f.now
+	f.now = f.now.Add(5 * time.Second)
+	f.reopen(t, f.now)
+	f.adapter.run.ToolCalls = append(f.adapter.run.ToolCalls, harness.ToolCall{ID: "late", Name: "late", StartedAt: f.now})
+	f.poll(t)
+	f.now = f.now.Add(5 * time.Second)
+	calls := f.adapter.run.ToolCalls
+	calls[len(calls)-1].EndedAt, calls[len(calls)-1].IsError = f.now, true
+	f.touch(t)
+	f.poll(t)
+	assertWindowed(t, f.metrics, from, 0, 0, 1)
+}
+
 func TestMetricBaselineWaitsThroughRejectionAndRestart(t *testing.T) {
 	f := newResumeFixture(t, time.Hour)
 	from := f.now
-	f.resume(t, from)
+	f.now = f.now.Add(5 * time.Second)
+	f.resume(t, f.now)
 	f.core.metrics = nil
 	f.poll(t)
 	f.core = f.newCore()
@@ -172,13 +256,11 @@ func TestMetricBaselineWaitsThroughRejectionAndRestart(t *testing.T) {
 	if err := f.core.Poll(context.Background()); err == nil {
 		t.Fatal("want consumer error")
 	}
-	if f.core.state.Runs[stateKey("fake", "run")].MetricBaseline == nil {
+	if f.state().MetricBaseline == nil {
 		t.Fatal("rejected baseline was dropped")
 	}
 	f.core.metrics = f.metrics
 	f.resetCounts()
-	f.poll(t)
-	f.now = f.now.Add(5 * time.Second)
 	f.poll(t)
 	assertWindowed(t, f.metrics, from, 12, 30, 2)
 }
@@ -190,13 +272,12 @@ func TestMetricBaselineOfRunNotDueIsTakenAgain(t *testing.T) {
 	f.now = stale.Add(8 * 24 * time.Hour)
 	f.resetCounts()
 	f.poll(t)
-	if f.metrics.DataPointCount() != 0 || f.core.state.Runs[stateKey("fake", "run")].MetricBaseline != nil {
+	if f.metrics.DataPointCount() != 0 || f.state().MetricBaseline != nil {
 		t.Fatal("a resume seen only after it left the lookback sent metrics or kept its baseline")
 	}
 	from := f.now
-	f.resume(t, from)
-	f.poll(t)
 	f.now = f.now.Add(5 * time.Second)
+	f.resume(t, f.now)
 	f.poll(t)
 	assertWindowed(t, f.metrics, from, 12, 30, 2)
 }

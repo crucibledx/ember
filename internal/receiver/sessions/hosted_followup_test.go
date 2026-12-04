@@ -51,8 +51,6 @@ func TestUsageOnlyChangeInvalidatesFinalMetrics(t *testing.T) {
 	if f.metrics.DataPointCount() == 0 {
 		t.Fatal("usage-only change was suppressed by the old final checkpoint")
 	}
-	// The first poll sends the closed run's baseline, the next one the corrected usage.
-	f.poll(t)
 	found := false
 	for _, batch := range f.metrics.AllMetrics() {
 		for _, resource := range batch.ResourceMetrics().All() {

@@ -245,7 +245,7 @@ func (c *core) updateRun(run harness.Run, files map[string]fileState, now time.T
 		if state.FinalMetrics && runSupersedes(state.Run, run) {
 			state.FinalMetrics = false
 		}
-		// A baseline still waiting holds the last sums sent, so it is kept until it goes out.
+		// An open baseline holds the sums from before the run reopened, so a later reparse keeps it.
 		if state.MetricBaseline == nil {
 			if baseline, ok := emit.NewBaseline(state.Run, run, now, c.config.Idle); ok {
 				state.MetricBaseline = &baseline

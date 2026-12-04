@@ -29,7 +29,7 @@ type runState struct {
 	AcceptedLogs         []string             `json:"accepted_logs,omitempty"`
 	FinalMetrics         bool                 `json:"final_metrics"`
 	FinalMetricSignature string               `json:"final_metric_signature,omitempty"`
-	// MetricBaseline is the baseline still to send before the run's grown sums.
+	// MetricBaseline is where the run's sums stood when it reopened, kept until its final metrics are sent.
 	MetricBaseline *emit.Baseline    `json:"metric_baseline,omitempty"`
 	NativeTools    map[string]string `json:"native_tools,omitempty"`
 	NativeWorkID   string            `json:"native_work_id,omitempty"`
