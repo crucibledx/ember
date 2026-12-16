@@ -61,6 +61,7 @@ Never edit `cmd/ember/components.go` by hand; it comes from [`builder-config.yam
 | `make fmt` | `golangci-lint fmt` (gofmt and goimports) |
 | `make e2e` | `go test -count=1 -tags e2e ./e2e/...` |
 | `make generate` | ocb from `builder-config.yaml`, then `components.go`, `go.mod` and `go.sum` |
+| `make dashboards` | the Grafana JSON in `dashboards/` from `internal/dashboards` (CI fails when it differs) |
 | `make dist [VERSION=x.y.z]` | five stripped release binaries with the size gate, plus a reproducible darwin-arm64 tarball and its SHA-256 checksum in `dist/` |
 | `make clean` | removes `dist/` and `build/` |
 

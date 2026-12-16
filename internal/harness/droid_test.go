@@ -394,6 +394,7 @@ func TestDroidSetup(t *testing.T) {
 			ToolSpanName: "execute_tool ",
 			MCP:          mapping.MCP,
 			OwnerKeys:    []string{"user.id"},
+			WaitTools:    []string{"AskUser", "ExitSpecMode"},
 			NativeAllow: []string{
 				"user.id", "organization.id", "model.id", "parent_session.id",
 				"gen_ai.operation.name", "gen_ai.request.model", "gen_ai.response.model", "gen_ai.provider.name",

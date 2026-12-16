@@ -1,0 +1,625 @@
+{
+  "uid": "ember-agent-tree",
+  "title": "Ember · Agent tree",
+  "description": "Runs as a tree: work item, workstream, orchestrator, agents and subagents.",
+  "tags": [
+    "ember"
+  ],
+  "timezone": "browser",
+  "editable": true,
+  "graphTooltip": 1,
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "fiscalYearStartMonth": 0,
+  "refresh": "1m",
+  "schemaVersion": 42,
+  "panels": [
+    {
+      "type": "text",
+      "title": "How to read",
+      "transparent": false,
+      "gridPos": {
+        "h": 4,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "repeatDirection": "h",
+      "options": {
+        "mode": "markdown",
+        "content": "A run counts in the range when it used tokens or called a tool in it. Counts and sums are growth\ninside the range, so a run reopened after a pause counts only its new work. An empty panel shows No data, not zero. A\nrun's status is `unknown` when its harness does not report how it ended. The tree shows work items, then workstreams, then each run under the run that started\nit; a run whose parent did not work in the range hangs from its workstream or work item. Inside a node: tokens (top) and\ntool calls (bottom). Click a node or a session for its logs and spans."
+      }
+    },
+    {
+      "type": "row",
+      "collapsed": false,
+      "title": "Runs",
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 4
+      },
+      "id": 0,
+      "panels": []
+    },
+    {
+      "type": "stat",
+      "targets": [
+        {
+          "expr": "count((sum by (session_id) (increase(ember_usage_tokens_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range])) \u003e 0 or sum by (session_id) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range])) \u003e 0) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\"}[$__range]))))",
+          "instant": true,
+          "legendFormat": "",
+          "range": false
+        }
+      ],
+      "title": "Runs",
+      "description": "Runs that used tokens or called a tool in the range.",
+      "transparent": false,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 0,
+        "y": 5
+      },
+      "repeatDirection": "h",
+      "options": {
+        "graphMode": "none",
+        "colorMode": "none",
+        "justifyMode": "auto",
+        "textMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "percentChangeColorMode": "standard",
+        "orientation": ""
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "decimals": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "stat",
+      "targets": [
+        {
+          "expr": "count((sum by (session_id) (increase(ember_usage_tokens_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[5m])) \u003e 0 or sum by (session_id) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[5m])) \u003e 0) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\"}[5m]))))",
+          "instant": true,
+          "legendFormat": "",
+          "range": false
+        }
+      ],
+      "title": "Working now",
+      "description": "Runs that used tokens or called a tool in the last 5 minutes of the range.",
+      "transparent": false,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 4,
+        "y": 5
+      },
+      "repeatDirection": "h",
+      "options": {
+        "graphMode": "none",
+        "colorMode": "none",
+        "justifyMode": "auto",
+        "textMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "percentChangeColorMode": "standard",
+        "orientation": ""
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "decimals": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "stat",
+      "targets": [
+        {
+          "expr": "count(count by (ember_workstream_id) ((sum by (session_id) (increase(ember_usage_tokens_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range])) \u003e 0 or sum by (session_id) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range])) \u003e 0) * on (session_id) group_left (ember_workstream_id) topk by (session_id) (1, max by (session_id, ember_workstream_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\",ember_workstream_id!=\"\"}[$__range])))))",
+          "instant": true,
+          "legendFormat": "",
+          "range": false
+        }
+      ],
+      "title": "Workstreams",
+      "description": "Workstreams with a run that worked in the range.",
+      "transparent": false,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 8,
+        "y": 5
+      },
+      "repeatDirection": "h",
+      "options": {
+        "graphMode": "none",
+        "colorMode": "none",
+        "justifyMode": "auto",
+        "textMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "percentChangeColorMode": "standard",
+        "orientation": ""
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "decimals": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "stat",
+      "targets": [
+        {
+          "expr": "count((sum by (session_id) (increase(ember_usage_tokens_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range])) \u003e 0 or sum by (session_id) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range])) \u003e 0) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\",ember_agent_status=\"failed\"}[$__range]))))",
+          "instant": true,
+          "legendFormat": "",
+          "range": false
+        }
+      ],
+      "title": "Failed runs",
+      "description": "Runs that worked in the range and ended failed.",
+      "transparent": false,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 12,
+        "y": 5
+      },
+      "repeatDirection": "h",
+      "options": {
+        "graphMode": "none",
+        "colorMode": "none",
+        "justifyMode": "auto",
+        "textMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "percentChangeColorMode": "standard",
+        "orientation": ""
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "decimals": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "row",
+      "collapsed": false,
+      "title": "Tree",
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 9
+      },
+      "id": 0,
+      "panels": []
+    },
+    {
+      "type": "nodeGraph",
+      "targets": [
+        {
+          "expr": "max by (id, title, subtitle, detail__status) (label_replace(label_replace(label_replace(label_replace((sum by (session_id) (increase(ember_usage_tokens_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range])) \u003e 0 or sum by (session_id) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range])) \u003e 0) * on (session_id) group_left (gen_ai_agent_name, ember_agent_kind, ember_agent_status) topk by (session_id) (1, max by (session_id, gen_ai_agent_name, ember_agent_kind, ember_agent_status) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\"}[$__range]))), \"id\", \"$1\", \"session_id\", \"(.*)\"), \"title\", \"$1\", \"gen_ai_agent_name\", \"(.*)\"), \"subtitle\", \"$1\", \"ember_agent_kind\", \"(.*)\"), \"detail__status\", \"$1\", \"ember_agent_status\", \"(.*)\") or label_replace(label_replace(label_replace((sum by (session_id) (increase(ember_usage_tokens_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range])) \u003e 0 or sum by (session_id) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range])) \u003e 0) * on (session_id) group_left (ember_workstream_id) topk by (session_id) (1, max by (session_id, ember_workstream_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\",ember_workstream_id!=\"\"}[$__range]))), \"id\", \"workstream:$1\", \"ember_workstream_id\", \"(.+)\"), \"title\", \"$1\", \"ember_workstream_id\", \"(.*)\"), \"subtitle\", \"workstream\", \"\", \"\") or label_replace(label_replace(label_replace((sum by (session_id) (increase(ember_usage_tokens_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range])) \u003e 0 or sum by (session_id) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range])) \u003e 0) * on (session_id) group_left (ember_work_id) topk by (session_id) (1, max by (session_id, ember_work_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\",ember_work_id!=\"\"}[$__range]))), \"id\", \"work:$1\", \"ember_work_id\", \"(.+)\"), \"title\", \"$1\", \"ember_work_id\", \"(.*)\"), \"subtitle\", \"work item\", \"\", \"\"))",
+          "format": "table",
+          "instant": true,
+          "range": false,
+          "refId": "nodes"
+        },
+        {
+          "expr": "sum by (id) (label_replace(sum by (session_id) (increase(ember_usage_tokens_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range]) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\"}[$__range])))) \u003e 0, \"id\", \"$1\", \"session_id\", \"(.*)\"))",
+          "format": "table",
+          "instant": true,
+          "range": false,
+          "refId": "tokens"
+        },
+        {
+          "expr": "sum by (id) (label_replace(sum by (session_id) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range]) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\"}[$__range])))) \u003e 0, \"id\", \"$1\", \"session_id\", \"(.*)\"))",
+          "format": "table",
+          "instant": true,
+          "range": false,
+          "refId": "calls"
+        },
+        {
+          "expr": "sum by (id) (label_replace(sum by (session_id) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",error_type!=\"\"}[$__range]) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\"}[$__range])))) \u003e 0, \"id\", \"$1\", \"session_id\", \"(.*)\"))",
+          "format": "table",
+          "instant": true,
+          "range": false,
+          "refId": "errors"
+        },
+        {
+          "expr": "max by (id, source, target) (label_join(label_replace(label_replace(((sum by (session_id) (increase(ember_usage_tokens_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range])) \u003e 0 or sum by (session_id) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range])) \u003e 0) * on (session_id) group_left (ember_parent_session_id) topk by (session_id) (1, max by (session_id, ember_parent_session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\"}[$__range]))) and on (ember_parent_session_id) label_replace((sum by (session_id) (increase(ember_usage_tokens_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range])) \u003e 0 or sum by (session_id) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range])) \u003e 0) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\"}[$__range]))), \"ember_parent_session_id\", \"$1\", \"session_id\", \"(.*)\")), \"source\", \"$1\", \"ember_parent_session_id\", \"(.*)\"), \"target\", \"$1\", \"session_id\", \"(.*)\") or label_replace(label_replace(((sum by (session_id) (increase(ember_usage_tokens_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range])) \u003e 0 or sum by (session_id) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range])) \u003e 0) * on (session_id) group_left (ember_parent_session_id, ember_workstream_id, ember_work_id) topk by (session_id) (1, max by (session_id, ember_parent_session_id, ember_workstream_id, ember_work_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\",ember_workstream_id!=\"\"}[$__range]))) unless on (ember_parent_session_id) label_replace((sum by (session_id) (increase(ember_usage_tokens_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range])) \u003e 0 or sum by (session_id) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range])) \u003e 0) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\"}[$__range]))), \"ember_parent_session_id\", \"$1\", \"session_id\", \"(.*)\")), \"source\", \"workstream:$1\", \"ember_workstream_id\", \"(.+)\"), \"target\", \"$1\", \"session_id\", \"(.*)\") or label_replace(label_replace(((sum by (session_id) (increase(ember_usage_tokens_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range])) \u003e 0 or sum by (session_id) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range])) \u003e 0) * on (session_id) group_left (ember_parent_session_id, ember_workstream_id, ember_work_id) topk by (session_id) (1, max by (session_id, ember_parent_session_id, ember_workstream_id, ember_work_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\",ember_workstream_id=\"\",ember_work_id!=\"\"}[$__range]))) unless on (ember_parent_session_id) label_replace((sum by (session_id) (increase(ember_usage_tokens_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range])) \u003e 0 or sum by (session_id) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range])) \u003e 0) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\"}[$__range]))), \"ember_parent_session_id\", \"$1\", \"session_id\", \"(.*)\")), \"source\", \"work:$1\", \"ember_work_id\", \"(.+)\"), \"target\", \"$1\", \"session_id\", \"(.*)\") or label_replace(label_replace((sum by (session_id) (increase(ember_usage_tokens_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range])) \u003e 0 or sum by (session_id) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range])) \u003e 0) * on (session_id) group_left (ember_workstream_id, ember_work_id) topk by (session_id) (1, max by (session_id, ember_workstream_id, ember_work_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\",ember_workstream_id!=\"\",ember_work_id!=\"\"}[$__range]))), \"source\", \"work:$1\", \"ember_work_id\", \"(.+)\"), \"target\", \"workstream:$1\", \"ember_workstream_id\", \"(.+)\"), \"id\", \"-\u003e\", \"source\", \"target\"))",
+          "format": "table",
+          "instant": true,
+          "range": false,
+          "refId": "edges"
+        }
+      ],
+      "title": "Agent tree",
+      "description": "Runs that worked in the range, under their work item and workstream.",
+      "transparent": false,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "gridPos": {
+        "h": 20,
+        "w": 24,
+        "x": 0,
+        "y": 10
+      },
+      "repeatDirection": "h",
+      "transformations": [
+        {
+          "id": "merge",
+          "filter": {
+            "id": "byRefId",
+            "options": "/^(nodes|tokens|calls|errors)$/"
+          },
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "Value #edges": true,
+              "Value #nodes": true
+            },
+            "renameByName": {
+              "Value #calls": "secondarystat",
+              "Value #errors": "detail__tool errors",
+              "Value #tokens": "mainstat"
+            }
+          }
+        }
+      ],
+      "options": {
+        "zoomMode": "cooperative"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "decimals": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "id"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Logs of this run",
+                    "url": "/explore?schemaVersion=1\u0026panes=%7B%22a%22%3A%7B%22datasource%22%3A%22${ds_loki}%22%2C%22queries%22%3A%5B%7B%22datasource%22%3A%7B%22type%22%3A%22loki%22%2C%22uid%22%3A%22${ds_loki}%22%7D%2C%22expr%22%3A%22%7Bservice_name%3D%5C%22ember%5C%22%7D+%7C+session_id%3D%5C%22${__data.fields.id:percentencode}%5C%22%22%2C%22queryType%22%3A%22range%22%2C%22refId%22%3A%22A%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D"
+                  },
+                  {
+                    "title": "Spans of this run",
+                    "url": "/explore?schemaVersion=1\u0026panes=%7B%22a%22%3A%7B%22datasource%22%3A%22${ds_tempo}%22%2C%22queries%22%3A%5B%7B%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22${ds_tempo}%22%7D%2C%22limit%22%3A20%2C%22query%22%3A%22%7B+span.session.id+%3D+%5C%22${__data.fields.id:percentencode}%5C%22+%7D%22%2C%22queryType%22%3A%22traceql%22%2C%22refId%22%3A%22A%22%2C%22tableType%22%3A%22spans%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "type": "table",
+      "targets": [
+        {
+          "expr": "(sum by (session_id) (increase(ember_usage_tokens_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range])) \u003e 0 or sum by (session_id) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range])) \u003e 0) * on (session_id) group_left (gen_ai_agent_name, ember_agent_kind, ember_harness, ember_work_id, ember_workstream_id, ember_parent_session_id, ember_human_started_by, ember_agent_status) topk by (session_id) (1, max by (session_id, gen_ai_agent_name, ember_agent_kind, ember_harness, ember_work_id, ember_workstream_id, ember_parent_session_id, ember_human_started_by, ember_agent_status) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\"}[$__range])))",
+          "format": "table",
+          "instant": true,
+          "range": false,
+          "refId": "runs"
+        },
+        {
+          "expr": "sum by (session_id) (increase(ember_usage_tokens_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range]) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\"}[$__range])))) \u003e 0",
+          "format": "table",
+          "instant": true,
+          "range": false,
+          "refId": "tokens"
+        },
+        {
+          "expr": "sum by (session_id) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range]) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\"}[$__range])))) \u003e 0",
+          "format": "table",
+          "instant": true,
+          "range": false,
+          "refId": "calls"
+        },
+        {
+          "expr": "sum by (session_id) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",error_type!=\"\"}[$__range]) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\"}[$__range])))) \u003e 0",
+          "format": "table",
+          "instant": true,
+          "range": false,
+          "refId": "errors"
+        }
+      ],
+      "title": "Runs",
+      "description": "Runs that worked in the range; tokens, tool calls and errors are growth inside it.",
+      "transparent": false,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "gridPos": {
+        "h": 12,
+        "w": 24,
+        "x": 0,
+        "y": 30
+      },
+      "repeatDirection": "h",
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": {
+              "Value #calls": 10,
+              "Value #errors": 11,
+              "Value #tokens": 9,
+              "ember_agent_kind": 2,
+              "ember_agent_status": 8,
+              "ember_harness": 3,
+              "ember_human_started_by": 7,
+              "ember_parent_session_id": 6,
+              "ember_work_id": 4,
+              "ember_workstream_id": 5,
+              "gen_ai_agent_name": 1,
+              "session_id": 0
+            },
+            "renameByName": {
+              "Value #calls": "Tool calls",
+              "Value #errors": "Errors",
+              "Value #tokens": "Tokens",
+              "ember_agent_kind": "Kind",
+              "ember_agent_status": "Status",
+              "ember_harness": "Harness",
+              "ember_human_started_by": "Started by",
+              "ember_parent_session_id": "Parent",
+              "ember_work_id": "Work item",
+              "ember_workstream_id": "Workstream",
+              "gen_ai_agent_name": "Agent",
+              "session_id": "Session"
+            }
+          }
+        },
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "include": {
+              "names": [
+                "Session",
+                "Agent",
+                "Kind",
+                "Harness",
+                "Work item",
+                "Workstream",
+                "Parent",
+                "Started by",
+                "Status",
+                "Tokens",
+                "Tool calls",
+                "Errors"
+              ]
+            }
+          }
+        }
+      ],
+      "options": {
+        "frameIndex": 0,
+        "showHeader": true,
+        "showTypeIcons": false,
+        "sortBy": [
+          {
+            "displayName": "Tokens",
+            "desc": true
+          }
+        ],
+        "footer": {
+          "show": false,
+          "reducer": null,
+          "countRows": false
+        },
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "decimals": 0,
+          "custom": {
+            "align": "auto",
+            "inspect": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Session"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Logs of this run",
+                    "url": "/explore?schemaVersion=1\u0026panes=%7B%22a%22%3A%7B%22datasource%22%3A%22${ds_loki}%22%2C%22queries%22%3A%5B%7B%22datasource%22%3A%7B%22type%22%3A%22loki%22%2C%22uid%22%3A%22${ds_loki}%22%7D%2C%22expr%22%3A%22%7Bservice_name%3D%5C%22ember%5C%22%7D+%7C+session_id%3D%5C%22${__value.raw:percentencode}%5C%22%22%2C%22queryType%22%3A%22range%22%2C%22refId%22%3A%22A%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D"
+                  },
+                  {
+                    "title": "Spans of this run",
+                    "url": "/explore?schemaVersion=1\u0026panes=%7B%22a%22%3A%7B%22datasource%22%3A%22${ds_tempo}%22%2C%22queries%22%3A%5B%7B%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22${ds_tempo}%22%7D%2C%22limit%22%3A20%2C%22query%22%3A%22%7B+span.session.id+%3D+%5C%22${__value.raw:percentencode}%5C%22+%7D%22%2C%22queryType%22%3A%22traceql%22%2C%22refId%22%3A%22A%22%2C%22tableType%22%3A%22spans%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "templating": {
+    "list": [
+      {
+        "type": "datasource",
+        "name": "ds_prom",
+        "label": "Prometheus",
+        "skipUrlSync": false,
+        "query": "prometheus",
+        "multi": false,
+        "allowCustomValue": true,
+        "includeAll": false,
+        "auto": false,
+        "auto_min": "10s",
+        "auto_count": 30
+      },
+      {
+        "type": "datasource",
+        "name": "ds_loki",
+        "label": "Loki",
+        "skipUrlSync": false,
+        "query": "loki",
+        "multi": false,
+        "allowCustomValue": true,
+        "includeAll": false,
+        "auto": false,
+        "auto_min": "10s",
+        "auto_count": 30
+      },
+      {
+        "type": "datasource",
+        "name": "ds_tempo",
+        "label": "Tempo",
+        "skipUrlSync": false,
+        "query": "tempo",
+        "multi": false,
+        "allowCustomValue": true,
+        "includeAll": false,
+        "auto": false,
+        "auto_min": "10s",
+        "auto_count": 30
+      },
+      {
+        "type": "query",
+        "name": "harness",
+        "label": "Harness",
+        "skipUrlSync": false,
+        "query": "label_values(ember_lineage, ember_harness)",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${ds_prom}"
+        },
+        "multi": true,
+        "allowCustomValue": true,
+        "refresh": 2,
+        "sort": 1,
+        "includeAll": true,
+        "allValue": ".*",
+        "auto": false,
+        "auto_min": "10s",
+        "auto_count": 30,
+        "definition": "label_values(ember_lineage, ember_harness)"
+      },
+      {
+        "type": "query",
+        "name": "work_id",
+        "label": "Work item",
+        "skipUrlSync": false,
+        "query": "label_values(ember_lineage, ember_work_id)",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${ds_prom}"
+        },
+        "multi": true,
+        "allowCustomValue": true,
+        "refresh": 2,
+        "sort": 1,
+        "includeAll": true,
+        "allValue": ".*",
+        "auto": false,
+        "auto_min": "10s",
+        "auto_count": 30,
+        "definition": "label_values(ember_lineage, ember_work_id)"
+      },
+      {
+        "type": "query",
+        "name": "human",
+        "label": "Started by",
+        "skipUrlSync": false,
+        "query": "label_values(ember_lineage, ember_human_started_by)",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${ds_prom}"
+        },
+        "multi": true,
+        "allowCustomValue": true,
+        "refresh": 2,
+        "sort": 1,
+        "includeAll": true,
+        "allValue": ".*",
+        "auto": false,
+        "auto_min": "10s",
+        "auto_count": 30,
+        "definition": "label_values(ember_lineage, ember_human_started_by)"
+      }
+    ]
+  },
+  "annotations": {}
+}

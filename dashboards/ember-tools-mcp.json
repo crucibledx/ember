@@ -1,0 +1,1123 @@
+{
+  "uid": "ember-tools-mcp",
+  "title": "Ember · Tools and MCP",
+  "description": "Tool and MCP calls, error rates and durations.",
+  "tags": [
+    "ember"
+  ],
+  "timezone": "browser",
+  "editable": true,
+  "graphTooltip": 1,
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "fiscalYearStartMonth": 0,
+  "refresh": "5m",
+  "schemaVersion": 42,
+  "panels": [
+    {
+      "type": "text",
+      "title": "How to read",
+      "transparent": false,
+      "gridPos": {
+        "h": 4,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "repeatDirection": "h",
+      "options": {
+        "mode": "markdown",
+        "content": "A run counts in the range when it used tokens or called a tool in it. Counts and sums are growth\ninside the range, so a run reopened after a pause counts only its new work. An empty panel shows No data, not zero. A\nrun's status is `unknown` when its harness does not report how it ended. Durations come from Ember's tool call log records in Loki and leave out tools that wait\nfor a person, so a question left open overnight does not count as a slow tool. Every panel honours the harness, work\nitem and kind filters; this dashboard has no person filter because the log records do not name one."
+      }
+    },
+    {
+      "type": "row",
+      "collapsed": false,
+      "title": "In the range",
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 4
+      },
+      "id": 0,
+      "panels": []
+    },
+    {
+      "type": "stat",
+      "targets": [
+        {
+          "expr": "sum(increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range]) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__range]))))",
+          "instant": true,
+          "legendFormat": "",
+          "range": false
+        }
+      ],
+      "title": "Tool calls",
+      "description": "Tool calls made in the range.",
+      "transparent": false,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 0,
+        "y": 5
+      },
+      "repeatDirection": "h",
+      "options": {
+        "graphMode": "none",
+        "colorMode": "none",
+        "justifyMode": "auto",
+        "textMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "percentChangeColorMode": "standard",
+        "orientation": ""
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "decimals": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "stat",
+      "targets": [
+        {
+          "expr": "sum(increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",error_type!=\"\"}[$__range]) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__range]))))",
+          "instant": true,
+          "legendFormat": "",
+          "range": false
+        }
+      ],
+      "title": "Tool errors",
+      "description": "Tool calls in the range that returned an error.",
+      "transparent": false,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 4,
+        "y": 5
+      },
+      "repeatDirection": "h",
+      "options": {
+        "graphMode": "none",
+        "colorMode": "none",
+        "justifyMode": "auto",
+        "textMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "percentChangeColorMode": "standard",
+        "orientation": ""
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "decimals": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "stat",
+      "targets": [
+        {
+          "expr": "((sum(increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",error_type!=\"\"}[$__range]) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__range]))))) or (sum(increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range]) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__range]))))) * 0) / ((sum(increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range]) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__range]))))) \u003e 0)",
+          "instant": true,
+          "legendFormat": "",
+          "range": false
+        }
+      ],
+      "title": "Tool error rate",
+      "description": "Tool errors divided by tool calls.",
+      "transparent": false,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 8,
+        "y": 5
+      },
+      "repeatDirection": "h",
+      "options": {
+        "graphMode": "none",
+        "colorMode": "none",
+        "justifyMode": "auto",
+        "textMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "percentChangeColorMode": "standard",
+        "orientation": ""
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "decimals": 2
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "stat",
+      "targets": [
+        {
+          "expr": "sum(increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_mcp_server!=\"\"}[$__range]) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__range]))))",
+          "instant": true,
+          "legendFormat": "",
+          "range": false
+        }
+      ],
+      "title": "MCP calls",
+      "description": "Calls to MCP server tools in the range.",
+      "transparent": false,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 12,
+        "y": 5
+      },
+      "repeatDirection": "h",
+      "options": {
+        "graphMode": "none",
+        "colorMode": "none",
+        "justifyMode": "auto",
+        "textMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "percentChangeColorMode": "standard",
+        "orientation": ""
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "decimals": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "stat",
+      "targets": [
+        {
+          "expr": "sum(increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_mcp_server!=\"\",error_type!=\"\"}[$__range]) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__range]))))",
+          "instant": true,
+          "legendFormat": "",
+          "range": false
+        }
+      ],
+      "title": "MCP errors",
+      "description": "MCP tool calls in the range that returned an error.",
+      "transparent": false,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 16,
+        "y": 5
+      },
+      "repeatDirection": "h",
+      "options": {
+        "graphMode": "none",
+        "colorMode": "none",
+        "justifyMode": "auto",
+        "textMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "percentChangeColorMode": "standard",
+        "orientation": ""
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "decimals": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "row",
+      "collapsed": false,
+      "title": "Tools",
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 9
+      },
+      "id": 0,
+      "panels": []
+    },
+    {
+      "type": "bargauge",
+      "targets": [
+        {
+          "expr": "topk(15, sum by (gen_ai_tool_name) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range]) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__range])))) \u003e 0)",
+          "instant": true,
+          "legendFormat": "{{gen_ai_tool_name}}",
+          "range": false
+        }
+      ],
+      "title": "Calls by tool",
+      "description": "The 15 most called tools.",
+      "transparent": false,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 8,
+        "x": 0,
+        "y": 10
+      },
+      "repeatDirection": "h",
+      "options": {
+        "displayMode": "basic",
+        "valueMode": "text",
+        "namePlacement": "left",
+        "showUnfilled": true,
+        "sizing": "manual",
+        "minVizWidth": 8,
+        "minVizHeight": 16,
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false,
+          "calcs": []
+        },
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "maxVizHeight": 24,
+        "orientation": "horizontal"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "bargauge",
+      "targets": [
+        {
+          "expr": "topk(15, ((sum by (gen_ai_tool_name) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",error_type!=\"\"}[$__range]) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__range]))))) or (sum by (gen_ai_tool_name) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range]) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__range]))))) * 0) / ((sum by (gen_ai_tool_name) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range]) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__range]))))) \u003e 0))",
+          "instant": true,
+          "legendFormat": "{{gen_ai_tool_name}}",
+          "range": false
+        }
+      ],
+      "title": "Error rate by tool",
+      "description": "The 15 tools with the highest share of failed calls.",
+      "transparent": false,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 8,
+        "x": 8,
+        "y": 10
+      },
+      "repeatDirection": "h",
+      "options": {
+        "displayMode": "basic",
+        "valueMode": "text",
+        "namePlacement": "left",
+        "showUnfilled": true,
+        "sizing": "manual",
+        "minVizWidth": 8,
+        "minVizHeight": 16,
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false,
+          "calcs": []
+        },
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "maxVizHeight": 24,
+        "orientation": "horizontal"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "decimals": 2,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "bargauge",
+      "targets": [
+        {
+          "expr": "topk(15, quantile_over_time(0.95, {service_name=\"ember\"} | event_name=\"ember.tool.call\" | ember_harness=~\"$harness\" | ember_work_id=~\"$work_id\" | ember_agent_kind=~\"$kind\" | ember_tool_duration_ms!=\"\" | gen_ai_tool_name!~`AskUser|ExitSpecMode` | unwrap ember_tool_duration_ms [$__range]) by (gen_ai_tool_name))",
+          "legendFormat": "{{gen_ai_tool_name}}",
+          "instant": true,
+          "refId": "A",
+          "queryType": "instant"
+        }
+      ],
+      "title": "Slowest tools (p95)",
+      "description": "95th percentile duration of finished calls, from log records.",
+      "transparent": false,
+      "datasource": {
+        "type": "loki",
+        "uid": "${ds_loki}"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 8,
+        "x": 16,
+        "y": 10
+      },
+      "repeatDirection": "h",
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {
+            "mode": "columns"
+          }
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "desc": true,
+                "field": "Value"
+              }
+            ]
+          }
+        }
+      ],
+      "options": {
+        "displayMode": "basic",
+        "valueMode": "text",
+        "namePlacement": "left",
+        "showUnfilled": true,
+        "sizing": "manual",
+        "minVizWidth": 8,
+        "minVizHeight": 16,
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false,
+          "calcs": []
+        },
+        "reduceOptions": {
+          "values": true,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^Value/"
+        },
+        "maxVizHeight": 24,
+        "orientation": "horizontal"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "decimals": 2,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum by (gen_ai_tool_name) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__interval]) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__interval]))))",
+          "instant": false,
+          "legendFormat": "{{gen_ai_tool_name}}",
+          "range": true
+        }
+      ],
+      "title": "Tool calls by tool",
+      "description": "Tool calls in each interval.",
+      "transparent": false,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 19
+      },
+      "repeatDirection": "h",
+      "interval": "5m",
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "decimals": 0,
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "stacking": {
+              "mode": "normal"
+            }
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "row",
+      "collapsed": false,
+      "title": "MCP",
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 27
+      },
+      "id": 0,
+      "panels": []
+    },
+    {
+      "type": "bargauge",
+      "targets": [
+        {
+          "expr": "sum by (ember_mcp_server) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_mcp_server!=\"\"}[$__range]) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__range])))) \u003e 0",
+          "instant": true,
+          "legendFormat": "{{ember_mcp_server}}",
+          "range": false
+        }
+      ],
+      "title": "Calls by MCP server",
+      "description": "Calls to each MCP server's tools.",
+      "transparent": false,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 8,
+        "x": 0,
+        "y": 28
+      },
+      "repeatDirection": "h",
+      "options": {
+        "displayMode": "basic",
+        "valueMode": "text",
+        "namePlacement": "left",
+        "showUnfilled": true,
+        "sizing": "manual",
+        "minVizWidth": 8,
+        "minVizHeight": 16,
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false,
+          "calcs": []
+        },
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "maxVizHeight": 24,
+        "orientation": "horizontal"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "bargauge",
+      "targets": [
+        {
+          "expr": "topk(15, sum by (ember_mcp_server, ember_mcp_tool) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_mcp_server!=\"\"}[$__range]) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__range])))) \u003e 0)",
+          "instant": true,
+          "legendFormat": "{{ember_mcp_server}} / {{ember_mcp_tool}}",
+          "range": false
+        }
+      ],
+      "title": "Calls by MCP tool",
+      "description": "The 15 most called MCP tools.",
+      "transparent": false,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 8,
+        "x": 8,
+        "y": 28
+      },
+      "repeatDirection": "h",
+      "options": {
+        "displayMode": "basic",
+        "valueMode": "text",
+        "namePlacement": "left",
+        "showUnfilled": true,
+        "sizing": "manual",
+        "minVizWidth": 8,
+        "minVizHeight": 16,
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false,
+          "calcs": []
+        },
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "maxVizHeight": 24,
+        "orientation": "horizontal"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "bargauge",
+      "targets": [
+        {
+          "expr": "topk(15, ((sum by (ember_mcp_server, ember_mcp_tool) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_mcp_server!=\"\",error_type!=\"\"}[$__range]) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__range]))))) or (sum by (ember_mcp_server, ember_mcp_tool) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_mcp_server!=\"\"}[$__range]) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__range]))))) * 0) / ((sum by (ember_mcp_server, ember_mcp_tool) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_mcp_server!=\"\"}[$__range]) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__range]))))) \u003e 0))",
+          "instant": true,
+          "legendFormat": "{{ember_mcp_server}} / {{ember_mcp_tool}}",
+          "range": false
+        }
+      ],
+      "title": "Error rate by MCP tool",
+      "description": "The 15 MCP tools with the highest share of failed calls.",
+      "transparent": false,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 8,
+        "x": 16,
+        "y": 28
+      },
+      "repeatDirection": "h",
+      "options": {
+        "displayMode": "basic",
+        "valueMode": "text",
+        "namePlacement": "left",
+        "showUnfilled": true,
+        "sizing": "manual",
+        "minVizWidth": 8,
+        "minVizHeight": 16,
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false,
+          "calcs": []
+        },
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "maxVizHeight": 24,
+        "orientation": "horizontal"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "decimals": 2,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "row",
+      "collapsed": false,
+      "title": "Failed and slow calls",
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 37
+      },
+      "id": 0,
+      "panels": []
+    },
+    {
+      "type": "table",
+      "targets": [
+        {
+          "expr": "topk(50, sum by (session_id, gen_ai_tool_name, gen_ai_tool_call_id, error_type, trace_id) (count_over_time({service_name=\"ember\"} | event_name=\"ember.tool.call\" | ember_harness=~\"$harness\" | ember_work_id=~\"$work_id\" | ember_agent_kind=~\"$kind\" | error_type!=\"\" [$__range])))",
+          "legendFormat": "",
+          "instant": true,
+          "refId": "failed",
+          "queryType": "instant"
+        }
+      ],
+      "title": "Failed tool calls",
+      "description": "Tool calls in the range that returned an error.",
+      "transparent": false,
+      "datasource": {
+        "type": "loki",
+        "uid": "${ds_loki}"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 12,
+        "x": 0,
+        "y": 38
+      },
+      "repeatDirection": "h",
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {
+            "mode": "columns"
+          }
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": {
+              "error_type": 2,
+              "gen_ai_tool_name": 1,
+              "session_id": 0,
+              "trace_id": 3
+            },
+            "renameByName": {
+              "error_type": "Error",
+              "gen_ai_tool_name": "Tool",
+              "session_id": "Session",
+              "trace_id": "Trace"
+            }
+          }
+        },
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "include": {
+              "names": [
+                "Session",
+                "Tool",
+                "Error",
+                "Trace"
+              ]
+            }
+          }
+        }
+      ],
+      "options": {
+        "frameIndex": 0,
+        "showHeader": true,
+        "showTypeIcons": false,
+        "sortBy": [
+          {
+            "displayName": "Session",
+            "desc": true
+          }
+        ],
+        "footer": {
+          "show": false,
+          "reducer": null,
+          "countRows": false
+        },
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "decimals": 0,
+          "custom": {
+            "align": "auto",
+            "inspect": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Session"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Logs of this run",
+                    "url": "/explore?schemaVersion=1\u0026panes=%7B%22a%22%3A%7B%22datasource%22%3A%22${ds_loki}%22%2C%22queries%22%3A%5B%7B%22datasource%22%3A%7B%22type%22%3A%22loki%22%2C%22uid%22%3A%22${ds_loki}%22%7D%2C%22expr%22%3A%22%7Bservice_name%3D%5C%22ember%5C%22%7D+%7C+session_id%3D%5C%22${__value.raw:percentencode}%5C%22%22%2C%22queryType%22%3A%22range%22%2C%22refId%22%3A%22A%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Trace"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Trace",
+                    "url": "/explore?schemaVersion=1\u0026panes=%7B%22a%22%3A%7B%22datasource%22%3A%22${ds_tempo}%22%2C%22queries%22%3A%5B%7B%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22${ds_tempo}%22%7D%2C%22query%22%3A%22${__data.fields.trace_id:percentencode}%22%2C%22queryType%22%3A%22traceql%22%2C%22refId%22%3A%22A%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "type": "table",
+      "targets": [
+        {
+          "expr": "topk(20, max_over_time({service_name=\"ember\"} | event_name=\"ember.tool.call\" | ember_harness=~\"$harness\" | ember_work_id=~\"$work_id\" | ember_agent_kind=~\"$kind\" | ember_tool_duration_ms!=\"\" | gen_ai_tool_name!~`AskUser|ExitSpecMode` | unwrap ember_tool_duration_ms [$__range]) by (session_id, gen_ai_tool_name, gen_ai_tool_call_id, trace_id))",
+          "legendFormat": "",
+          "instant": true,
+          "refId": "slow",
+          "queryType": "instant"
+        }
+      ],
+      "title": "Slowest tool calls",
+      "description": "The 20 longest finished tool calls in the range.",
+      "transparent": false,
+      "datasource": {
+        "type": "loki",
+        "uid": "${ds_loki}"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 12,
+        "x": 12,
+        "y": 38
+      },
+      "repeatDirection": "h",
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {
+            "mode": "columns"
+          }
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": {
+              "Value #slow": 2,
+              "gen_ai_tool_name": 1,
+              "session_id": 0,
+              "trace_id": 3
+            },
+            "renameByName": {
+              "Value #slow": "Duration",
+              "gen_ai_tool_name": "Tool",
+              "session_id": "Session",
+              "trace_id": "Trace"
+            }
+          }
+        },
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "include": {
+              "names": [
+                "Session",
+                "Tool",
+                "Duration",
+                "Trace"
+              ]
+            }
+          }
+        }
+      ],
+      "options": {
+        "frameIndex": 0,
+        "showHeader": true,
+        "showTypeIcons": false,
+        "sortBy": [
+          {
+            "displayName": "Duration",
+            "desc": true
+          }
+        ],
+        "footer": {
+          "show": false,
+          "reducer": null,
+          "countRows": false
+        },
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "decimals": 0,
+          "custom": {
+            "align": "auto",
+            "inspect": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Session"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Logs of this run",
+                    "url": "/explore?schemaVersion=1\u0026panes=%7B%22a%22%3A%7B%22datasource%22%3A%22${ds_loki}%22%2C%22queries%22%3A%5B%7B%22datasource%22%3A%7B%22type%22%3A%22loki%22%2C%22uid%22%3A%22${ds_loki}%22%7D%2C%22expr%22%3A%22%7Bservice_name%3D%5C%22ember%5C%22%7D+%7C+session_id%3D%5C%22${__value.raw:percentencode}%5C%22%22%2C%22queryType%22%3A%22range%22%2C%22refId%22%3A%22A%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Trace"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Trace",
+                    "url": "/explore?schemaVersion=1\u0026panes=%7B%22a%22%3A%7B%22datasource%22%3A%22${ds_tempo}%22%2C%22queries%22%3A%5B%7B%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22${ds_tempo}%22%7D%2C%22query%22%3A%22${__data.fields.trace_id:percentencode}%22%2C%22queryType%22%3A%22traceql%22%2C%22refId%22%3A%22A%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "templating": {
+    "list": [
+      {
+        "type": "datasource",
+        "name": "ds_prom",
+        "label": "Prometheus",
+        "skipUrlSync": false,
+        "query": "prometheus",
+        "multi": false,
+        "allowCustomValue": true,
+        "includeAll": false,
+        "auto": false,
+        "auto_min": "10s",
+        "auto_count": 30
+      },
+      {
+        "type": "datasource",
+        "name": "ds_loki",
+        "label": "Loki",
+        "skipUrlSync": false,
+        "query": "loki",
+        "multi": false,
+        "allowCustomValue": true,
+        "includeAll": false,
+        "auto": false,
+        "auto_min": "10s",
+        "auto_count": 30
+      },
+      {
+        "type": "datasource",
+        "name": "ds_tempo",
+        "label": "Tempo",
+        "skipUrlSync": false,
+        "query": "tempo",
+        "multi": false,
+        "allowCustomValue": true,
+        "includeAll": false,
+        "auto": false,
+        "auto_min": "10s",
+        "auto_count": 30
+      },
+      {
+        "type": "query",
+        "name": "harness",
+        "label": "Harness",
+        "skipUrlSync": false,
+        "query": "label_values(ember_lineage, ember_harness)",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${ds_prom}"
+        },
+        "multi": true,
+        "allowCustomValue": true,
+        "refresh": 2,
+        "sort": 1,
+        "includeAll": true,
+        "allValue": ".*",
+        "auto": false,
+        "auto_min": "10s",
+        "auto_count": 30,
+        "definition": "label_values(ember_lineage, ember_harness)"
+      },
+      {
+        "type": "query",
+        "name": "work_id",
+        "label": "Work item",
+        "skipUrlSync": false,
+        "query": "label_values(ember_lineage, ember_work_id)",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${ds_prom}"
+        },
+        "multi": true,
+        "allowCustomValue": true,
+        "refresh": 2,
+        "sort": 1,
+        "includeAll": true,
+        "allValue": ".*",
+        "auto": false,
+        "auto_min": "10s",
+        "auto_count": 30,
+        "definition": "label_values(ember_lineage, ember_work_id)"
+      },
+      {
+        "type": "query",
+        "name": "kind",
+        "label": "Kind",
+        "skipUrlSync": false,
+        "query": "label_values(ember_lineage, ember_agent_kind)",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${ds_prom}"
+        },
+        "multi": true,
+        "allowCustomValue": true,
+        "refresh": 2,
+        "sort": 1,
+        "includeAll": true,
+        "allValue": ".*",
+        "auto": false,
+        "auto_min": "10s",
+        "auto_count": 30,
+        "definition": "label_values(ember_lineage, ember_agent_kind)"
+      }
+    ]
+  },
+  "annotations": {}
+}

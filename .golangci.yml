@@ -104,6 +104,12 @@ linters:
       - path: _test\.go
         linters:
           - funlen
+      # The dashboards stay on Grafana's classic JSON model, which every Grafana version provisions from files. The
+      # SDK marks its builders deprecated in favour of the v2 schema, which only recent Grafana versions read.
+      - path: internal/dashboards/
+        linters:
+          - staticcheck
+        text: "SA1019: github.com/grafana/grafana-foundation-sdk/go/dashboard\\."
 
 formatters:
   enable:

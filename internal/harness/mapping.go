@@ -20,7 +20,9 @@ type Mapping struct {
 	NativeAllow []string
 	ContentKeys []string
 	OwnerKeys   []string
-	Metrics     NativeMetrics
+	// WaitTools are native tool names that wait for a person; dashboards leave them out of tool durations.
+	WaitTools []string
+	Metrics   NativeMetrics
 }
 
 // NativeMetrics identifies native metrics used by Ember's dashboards.
