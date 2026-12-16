@@ -342,6 +342,7 @@
       },
       "fieldConfig": {
         "defaults": {
+          "displayName": "${__series.name}",
           "unit": "locale",
           "decimals": 0,
           "color": {
@@ -401,6 +402,7 @@
       },
       "fieldConfig": {
         "defaults": {
+          "displayName": "${__series.name}",
           "unit": "percentunit",
           "decimals": 2,
           "color": {
@@ -485,6 +487,7 @@
       },
       "fieldConfig": {
         "defaults": {
+          "displayName": "${__data.fields.gen_ai_tool_name}",
           "unit": "ms",
           "decimals": 2,
           "color": {
@@ -499,7 +502,7 @@
       "type": "timeseries",
       "targets": [
         {
-          "expr": "sum by (gen_ai_tool_name) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__interval]) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__interval]))))",
+          "expr": "sum by (gen_ai_tool_name) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__interval]) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__interval])))) \u003e 0",
           "instant": false,
           "legendFormat": "{{gen_ai_tool_name}}",
           "range": true
@@ -609,6 +612,7 @@
       },
       "fieldConfig": {
         "defaults": {
+          "displayName": "${__series.name}",
           "unit": "locale",
           "decimals": 0,
           "color": {
@@ -668,6 +672,7 @@
       },
       "fieldConfig": {
         "defaults": {
+          "displayName": "${__series.name}",
           "unit": "locale",
           "decimals": 0,
           "color": {
@@ -727,6 +732,7 @@
       },
       "fieldConfig": {
         "defaults": {
+          "displayName": "${__series.name}",
           "unit": "percentunit",
           "decimals": 2,
           "color": {

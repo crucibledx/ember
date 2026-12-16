@@ -150,6 +150,36 @@ func TestDashboardsFollowAdapters(t *testing.T) {
 	}
 }
 
+// Grafana drops the name of a lone bar unless the panel sets a display name, and its node graph finds its stats by
+// field name, which organize's renaming does not change.
+func TestPanelsGiveGrafanaWhatItShows(t *testing.T) {
+	for name, board := range generate(t, harness.Adapters()) {
+		var walk func([]panel)
+		walk = func(panels []panel) {
+			for _, p := range panels {
+				switch p.Type {
+				case "bargauge":
+					if p.FieldConfig.Defaults.DisplayName == "" {
+						t.Errorf("%s %q: a lone bar would show no name", name, p.Title)
+					}
+				case "nodeGraph":
+					var stats []string
+					for _, step := range p.Transformations {
+						if step.ID == "calculateField" && step.Options["timeSeries"] == false {
+							stats = append(stats, step.Options["alias"].(string))
+						}
+					}
+					if !slices.Contains(stats, "mainstat") || !slices.Contains(stats, "secondarystat") {
+						t.Errorf("%s %q: node stats come from fields %v, want mainstat and secondarystat", name, p.Title, stats)
+					}
+				}
+				walk(p.Panels)
+			}
+		}
+		walk(board.model.Panels)
+	}
+}
+
 // costly is an adapter with a money metric and wait tools.
 type costly struct{ harness.Adapter }
 
@@ -246,7 +276,17 @@ type board struct {
 }
 
 type panel struct {
-	Title      string     `json:"title"`
+	Type        string `json:"type"`
+	Title       string `json:"title"`
+	FieldConfig struct {
+		Defaults struct {
+			DisplayName string `json:"displayName"`
+		} `json:"defaults"`
+	} `json:"fieldConfig"`
+	Transformations []struct {
+		ID      string         `json:"id"`
+		Options map[string]any `json:"options"`
+	} `json:"transformations"`
 	Datasource dataSource `json:"datasource"`
 	Targets    []struct {
 		Expr       string      `json:"expr"`

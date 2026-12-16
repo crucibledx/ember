@@ -84,9 +84,11 @@ func seriesPanel(title, description, unit string, targets ...query) *timeseries.
 		Tooltip(common.NewVizTooltipOptionsBuilder().Mode(common.TooltipDisplayModeMulti).Sort(common.SortOrderDescending))
 }
 
+// barsPanel shows one bar per series, named by the query's legend. Grafana drops the name of a lone bar unless the
+// panel sets a display name, so a range with a single harness or person would show a bar without saying whose.
 func barsPanel(title, description, unit string, target query) *bargauge.PanelBuilder {
 	return bargauge.NewPanelBuilder().Title(title).Description(description).Datasource(promDS).Unit(unit).
-		Decimals(decimals(unit)).
+		Decimals(decimals(unit)).DisplayName("${__series.name}").
 		Height(9).Span(8).WithTarget(target).Orientation(common.VizOrientationHorizontal).
 		DisplayMode(common.BarGaugeDisplayModeBasic).ValueMode(common.BarGaugeValueModeText).
 		NamePlacement(common.BarGaugeNamePlacementLeft).Sizing(common.BarGaugeSizingManual).
@@ -95,9 +97,10 @@ func barsPanel(title, description, unit string, target query) *bargauge.PanelBui
 		ReduceOptions(common.NewReduceDataOptionsBuilder().Calcs([]string{"lastNotNull"}).Values(false))
 }
 
-// lokiBarsPanel is barsPanel for an instant Loki query: its series become rows named by their labels, one bar each.
-func lokiBarsPanel(title, description, unit string, target query) *bargauge.PanelBuilder {
+// lokiBarsPanel is barsPanel for an instant Loki query: its series become rows, one bar each, named by nameLabel.
+func lokiBarsPanel(title, description, unit, nameLabel string, target query) *bargauge.PanelBuilder {
 	return barsPanel(title, description, unit, target).Datasource(lokiDS).
+		DisplayName("${__data.fields." + nameLabel + "}").
 		WithTransformation(dashboard.DataTransformerConfig{Id: "labelsToFields", Options: map[string]any{"mode": "columns"}}).
 		WithTransformation(dashboard.DataTransformerConfig{Id: "merge", Options: map[string]any{}}).
 		WithTransformation(dashboard.DataTransformerConfig{Id: "sortBy", Options: map[string]any{

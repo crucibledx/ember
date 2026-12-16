@@ -29,7 +29,7 @@
       "repeatDirection": "h",
       "options": {
         "mode": "markdown",
-        "content": "A run counts in the range when it used tokens or called a tool in it. Counts and sums are growth\ninside the range, so a run reopened after a pause counts only its new work. An empty panel shows No data, not zero. A\nrun's status is `unknown` when its harness does not report how it ended. The tree shows work items, then workstreams, then each run under the run that started\nit; a run whose parent did not work in the range hangs from its workstream or work item. Inside a node: tokens (top) and\ntool calls (bottom). Click a node or a session for its logs and spans."
+        "content": "A run counts in the range when it used tokens or called a tool in it. Counts and sums are growth\ninside the range, so a run reopened after a pause counts only its new work. An empty panel shows No data, not zero. A\nrun's status is `unknown` when its harness does not report how it ended. The tree shows work items, then workstreams, then each run under the run that started\nit; a run whose parent did not work in the range hangs from its workstream or work item. Inside a node: tokens (top) and\ntool calls (bottom), for a work item or workstream those of its runs. Click a node or a session for its logs and spans."
       }
     },
     {
@@ -257,21 +257,21 @@
           "refId": "nodes"
         },
         {
-          "expr": "sum by (id) (label_replace(sum by (session_id) (increase(ember_usage_tokens_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range]) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\"}[$__range])))) \u003e 0, \"id\", \"$1\", \"session_id\", \"(.*)\"))",
+          "expr": "round(sum by (id) (label_replace(sum by (session_id) (increase(ember_usage_tokens_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range]) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\"}[$__range])))) \u003e 0, \"id\", \"$1\", \"session_id\", \"(.*)\") or label_replace(sum by (ember_workstream_id) (increase(ember_usage_tokens_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range]) * on (session_id) group_left (ember_workstream_id) topk by (session_id) (1, max by (session_id, ember_workstream_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\",ember_workstream_id!=\"\"}[$__range])))) \u003e 0, \"id\", \"workstream:$1\", \"ember_workstream_id\", \"(.+)\") or label_replace(sum by (ember_work_id) (increase(ember_usage_tokens_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range]) * on (session_id) group_left (ember_work_id) topk by (session_id) (1, max by (session_id, ember_work_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\",ember_work_id!=\"\"}[$__range])))) \u003e 0, \"id\", \"work:$1\", \"ember_work_id\", \"(.+)\")))",
           "format": "table",
           "instant": true,
           "range": false,
           "refId": "tokens"
         },
         {
-          "expr": "sum by (id) (label_replace(sum by (session_id) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range]) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\"}[$__range])))) \u003e 0, \"id\", \"$1\", \"session_id\", \"(.*)\"))",
+          "expr": "round(sum by (id) (label_replace(sum by (session_id) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range]) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\"}[$__range])))) \u003e 0, \"id\", \"$1\", \"session_id\", \"(.*)\") or label_replace(sum by (ember_workstream_id) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range]) * on (session_id) group_left (ember_workstream_id) topk by (session_id) (1, max by (session_id, ember_workstream_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\",ember_workstream_id!=\"\"}[$__range])))) \u003e 0, \"id\", \"workstream:$1\", \"ember_workstream_id\", \"(.+)\") or label_replace(sum by (ember_work_id) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range]) * on (session_id) group_left (ember_work_id) topk by (session_id) (1, max by (session_id, ember_work_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\",ember_work_id!=\"\"}[$__range])))) \u003e 0, \"id\", \"work:$1\", \"ember_work_id\", \"(.+)\")))",
           "format": "table",
           "instant": true,
           "range": false,
           "refId": "calls"
         },
         {
-          "expr": "sum by (id) (label_replace(sum by (session_id) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",error_type!=\"\"}[$__range]) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\"}[$__range])))) \u003e 0, \"id\", \"$1\", \"session_id\", \"(.*)\"))",
+          "expr": "round(sum by (id) (label_replace(sum by (session_id) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",error_type!=\"\"}[$__range]) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\"}[$__range])))) \u003e 0, \"id\", \"$1\", \"session_id\", \"(.*)\") or label_replace(sum by (ember_workstream_id) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",error_type!=\"\"}[$__range]) * on (session_id) group_left (ember_workstream_id) topk by (session_id) (1, max by (session_id, ember_workstream_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\",ember_workstream_id!=\"\"}[$__range])))) \u003e 0, \"id\", \"workstream:$1\", \"ember_workstream_id\", \"(.+)\") or label_replace(sum by (ember_work_id) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",error_type!=\"\"}[$__range]) * on (session_id) group_left (ember_work_id) topk by (session_id) (1, max by (session_id, ember_work_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\",ember_work_id!=\"\"}[$__range])))) \u003e 0, \"id\", \"work:$1\", \"ember_work_id\", \"(.+)\")))",
           "format": "table",
           "instant": true,
           "range": false,
@@ -309,17 +309,79 @@
           "options": {}
         },
         {
+          "id": "calculateField",
+          "options": {
+            "alias": "mainstat",
+            "mode": "reduceRow",
+            "reduce": {
+              "include": [
+                "Value #tokens"
+              ],
+              "reducer": "lastNotNull"
+            },
+            "replaceFields": false,
+            "timeSeries": false
+          }
+        },
+        {
+          "id": "calculateField",
+          "options": {
+            "alias": "secondarystat",
+            "mode": "reduceRow",
+            "reduce": {
+              "include": [
+                "Value #calls"
+              ],
+              "reducer": "lastNotNull"
+            },
+            "replaceFields": false,
+            "timeSeries": false
+          }
+        },
+        {
+          "id": "calculateField",
+          "options": {
+            "alias": "detail__tool errors",
+            "mode": "reduceRow",
+            "reduce": {
+              "include": [
+                "Value #errors"
+              ],
+              "reducer": "lastNotNull"
+            },
+            "replaceFields": false,
+            "timeSeries": false
+          }
+        },
+        {
+          "id": "convertFieldType",
+          "options": {
+            "conversions": [
+              {
+                "destinationType": "string",
+                "targetField": "mainstat"
+              },
+              {
+                "destinationType": "string",
+                "targetField": "secondarystat"
+              },
+              {
+                "destinationType": "string",
+                "targetField": "detail__tool errors"
+              }
+            ]
+          }
+        },
+        {
           "id": "organize",
           "options": {
             "excludeByName": {
               "Time": true,
+              "Value #calls": true,
               "Value #edges": true,
-              "Value #nodes": true
-            },
-            "renameByName": {
-              "Value #calls": "secondarystat",
-              "Value #errors": "detail__tool errors",
-              "Value #tokens": "mainstat"
+              "Value #errors": true,
+              "Value #nodes": true,
+              "Value #tokens": true
             }
           }
         }
@@ -328,10 +390,7 @@
         "zoomMode": "cooperative"
       },
       "fieldConfig": {
-        "defaults": {
-          "unit": "locale",
-          "decimals": 0
-        },
+        "defaults": {},
         "overrides": [
           {
             "matcher": {
@@ -485,6 +544,7 @@
           "unit": "locale",
           "decimals": 0,
           "custom": {
+            "minWidth": 90,
             "align": "auto",
             "inspect": false
           }

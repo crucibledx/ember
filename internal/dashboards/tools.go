@@ -38,9 +38,9 @@ func toolsAndMCP(h harnesses) *dashboard.DashboardBuilder {
 			instant(topk(15, ratio(q.growth(toolCallsMetric, rangeWindow, byTool, failed),
 				q.growth(toolCallsMetric, rangeWindow, byTool))), "{{"+labelTool+"}}"))).
 		WithPanel(lokiBarsPanel("Slowest tools (p95)", "95th percentile duration of finished calls, from log records.",
-			"ms", lokiInstant("A", topk(15, l.quantile("0.95", rangeWindow)), "{{"+labelTool+"}}"))).
+			"ms", labelTool, lokiInstant("A", topk(15, l.quantile("0.95", rangeWindow)), "{{"+labelTool+"}}"))).
 		WithPanel(seriesPanel("Tool calls by tool", "Tool calls in each interval.", countUnit,
-			series(q.growth(toolCallsMetric, intervalWindow, byTool), "{{"+labelTool+"}}")).Span(24)).
+			series(positive(q.growth(toolCallsMetric, intervalWindow, byTool)), "{{"+labelTool+"}}")).Span(24)).
 		WithRow(row("MCP")).
 		WithPanel(barsPanel("Calls by MCP server", "Calls to each MCP server's tools.", countUnit,
 			instant(positive(q.growth(toolCallsMetric, rangeWindow, []string{labelMCPServer}, viaMCP)),

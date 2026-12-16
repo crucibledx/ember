@@ -512,6 +512,7 @@
       },
       "fieldConfig": {
         "defaults": {
+          "displayName": "${__series.name}",
           "unit": "locale",
           "decimals": 0,
           "color": {
@@ -571,6 +572,7 @@
       },
       "fieldConfig": {
         "defaults": {
+          "displayName": "${__series.name}",
           "unit": "locale",
           "decimals": 0,
           "color": {
@@ -630,6 +632,7 @@
       },
       "fieldConfig": {
         "defaults": {
+          "displayName": "${__series.name}",
           "unit": "locale",
           "decimals": 0,
           "color": {
