@@ -56,24 +56,33 @@ func toolsAndMCP(h harnesses) *dashboard.DashboardBuilder {
 		WithPanel(slowCalls(l))
 }
 
-// failedCalls lists the failed tool calls of the range from their log records, linked to their traces.
+// The tables of single tool calls show at most this many of the range's newest log records.
+const (
+	failedLimit = 100
+	slowLimit   = 500
+	// slowCall is the shortest duration, in milliseconds, of a call in the slow calls table.
+	slowCall = 10000
+)
+
+// failedCalls lists the newest failed tool calls of the range from their log records, linked to their traces.
 func failedCalls(l logQL) *table.PanelBuilder {
-	by := fmt.Sprintf("%s, %s, %s, %s, %s", labelSession, labelTool, toolCallIDName, labelErrorType, traceIDName)
-	expr := fmt.Sprintf("sum by (%s) (count_over_time(%s [%s]))", by, l.toolCalls(failed), rangeWindow)
-	return lokiTablePanel("Failed tool calls", "Tool calls in the range that returned an error.", "Session",
+	return logTablePanel("Failed tool calls",
+		fmt.Sprintf("The %d most recent tool calls in the range that returned an error.", failedLimit), "Time",
 		[]column{
-			label(labelSession, "Session", logsOfRun(clickedValue)), label(labelTool, "Tool"),
+			label("Time", "Time"), label(labelSession, "Session", logsOfRun(clickedValue)), label(labelTool, "Tool"),
 			label(labelErrorType, "Error"), label(traceIDName, "Trace", traceOf()),
-		}, lokiInstant("failed", topk(50, expr), ""))
+		}, nil, logLines("failed", l.toolCalls(failed), failedLimit))
 }
 
-// slowCalls lists the slowest finished tool calls of the range, without tools that wait for a person.
+// slowCalls lists the newest finished tool calls of the range that took at least slowCall, slowest first, without
+// tools that wait for a person.
 func slowCalls(l logQL) *table.PanelBuilder {
-	by := fmt.Sprintf("%s, %s, %s, %s", labelSession, labelTool, toolCallIDName, traceIDName)
-	expr := fmt.Sprintf("max_over_time(%s [%s]) by (%s)", l.durations(), rangeWindow, by)
-	return lokiTablePanel("Slowest tool calls", "The 20 longest finished tool calls in the range.", "Duration",
+	return logTablePanel("Slow tool calls",
+		fmt.Sprintf("Finished tool calls of %d s or more in the range, slowest first (the %d most recent).",
+			slowCall/1000, slowLimit), "Duration",
 		[]column{
 			label(labelSession, "Session", logsOfRun(clickedValue)), label(labelTool, "Tool"),
-			value("slow", "Duration"), label(traceIDName, "Trace", traceOf()),
-		}, lokiInstant("slow", topk(20, expr), "")).Unit("ms")
+			label(durationField, "Duration"), label(traceIDName, "Trace", traceOf()),
+		}, []string{durationField},
+		logLines("slow", l.finished(fmt.Sprintf("%s >= %d", durationField, slowCall)), slowLimit)).Unit("ms")
 }

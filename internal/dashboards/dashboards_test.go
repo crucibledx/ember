@@ -180,6 +180,36 @@ func TestPanelsGiveGrafanaWhatItShows(t *testing.T) {
 	}
 }
 
+// A table of single tool calls built from a metric query grouped by a per-call label makes one series per call and
+// stops at Loki's series limit; a log query of a bounded number of lines does not.
+func TestLokiTablesAreBoundedLogQueries(t *testing.T) {
+	tables := 0
+	for name, board := range generate(t, harness.Adapters()) {
+		var walk func([]panel)
+		walk = func(panels []panel) {
+			for _, p := range panels {
+				if p.Type == "table" && p.Datasource.Type == "loki" {
+					tables++
+					for _, target := range p.Targets {
+						if !strings.HasPrefix(target.Expr, "{") || target.QueryType != "range" || target.MaxLines <= 0 {
+							t.Errorf("%s %q: %q (%s, %d lines) is not a log query of a bounded number of lines",
+								name, p.Title, target.Expr, target.QueryType, target.MaxLines)
+						}
+						if strings.Contains(target.Expr, "gen_ai_tool_call_id") {
+							t.Errorf("%s %q: %q names a per-call id", name, p.Title, target.Expr)
+						}
+					}
+				}
+				walk(p.Panels)
+			}
+		}
+		walk(board.model.Panels)
+	}
+	if tables != 2 {
+		t.Errorf("found %d Loki tables, want the failed and slow tool calls", tables)
+	}
+}
+
 // costly is an adapter with a money metric and wait tools.
 type costly struct{ harness.Adapter }
 
@@ -290,6 +320,8 @@ type panel struct {
 	Datasource dataSource `json:"datasource"`
 	Targets    []struct {
 		Expr       string      `json:"expr"`
+		QueryType  string      `json:"queryType"`
+		MaxLines   int         `json:"maxLines"`
 		Datasource *dataSource `json:"datasource"`
 	} `json:"targets"`
 	Panels []panel `json:"panels"`

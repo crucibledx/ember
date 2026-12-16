@@ -8,11 +8,10 @@ import (
 // Ember's log records in Loki: OTLP ingestion indexes service.name and keeps the other attributes as structured
 // metadata, with dots turned into underscores.
 const (
-	emberStream    = `{service_name="ember"}`
-	toolCallEvent  = `event_name="ember.tool.call"`
-	durationField  = "ember_tool_duration_ms"
-	toolCallIDName = "gen_ai_tool_call_id"
-	traceIDName    = "trace_id"
+	emberStream   = `{service_name="ember"}`
+	toolCallEvent = `event_name="ember.tool.call"`
+	durationField = "ember_tool_duration_ms"
+	traceIDName   = "trace_id"
 )
 
 // logQL builds a dashboard's Loki queries over §7's ember.tool.call records, under the dashboard's filters.
@@ -30,13 +29,18 @@ func (l logQL) toolCalls(extra ...string) string {
 	return strings.Join(append(parts, extra...), " | ")
 }
 
+// finished selects the records of finished tool calls that do not wait for a person, plus extra filters.
+func (l logQL) finished(extra ...string) string {
+	filters := []string{durationField + `!=""`}
+	if l.waitTools != "" {
+		filters = append(filters, fmt.Sprintf("%s!~`%s`", labelTool, l.waitTools))
+	}
+	return l.toolCalls(append(filters, extra...)...)
+}
+
 // durations unwraps the duration of every finished tool call that does not wait for a person.
 func (l logQL) durations() string {
-	extra := []string{durationField + `!=""`}
-	if l.waitTools != "" {
-		extra = append(extra, fmt.Sprintf("%s!~`%s`", labelTool, l.waitTools))
-	}
-	return l.toolCalls(extra...) + " | unwrap " + durationField
+	return l.finished() + " | unwrap " + durationField
 }
 
 // quantile is the q-quantile of tool call durations in window by tool.

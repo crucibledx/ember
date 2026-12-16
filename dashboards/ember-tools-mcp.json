@@ -748,15 +748,15 @@
       "type": "table",
       "targets": [
         {
-          "expr": "topk(50, sum by (session_id, gen_ai_tool_name, gen_ai_tool_call_id, error_type, trace_id) (count_over_time({service_name=\"ember\"} | event_name=\"ember.tool.call\" | ember_harness=~\"$harness\" | ember_work_id=~\"$work_id\" | ember_agent_kind=~\"$kind\" | error_type!=\"\" [$__range])))",
-          "legendFormat": "",
-          "instant": true,
+          "expr": "{service_name=\"ember\"} | event_name=\"ember.tool.call\" | ember_harness=~\"$harness\" | ember_work_id=~\"$work_id\" | ember_agent_kind=~\"$kind\" | error_type!=\"\"",
+          "maxLines": 100,
           "refId": "failed",
-          "queryType": "instant"
+          "queryType": "range",
+          "direction": "backward"
         }
       ],
       "title": "Failed tool calls",
-      "description": "Tool calls in the range that returned an error.",
+      "description": "The 100 most recent tool calls in the range that returned an error.",
       "transparent": false,
       "datasource": {
         "type": "loki",
@@ -771,9 +771,18 @@
       "repeatDirection": "h",
       "transformations": [
         {
-          "id": "labelsToFields",
+          "id": "extractFields",
           "options": {
-            "mode": "columns"
+            "format": "auto",
+            "keepTime": false,
+            "replace": false,
+            "source": "labels"
+          }
+        },
+        {
+          "id": "convertFieldType",
+          "options": {
+            "conversions": []
           }
         },
         {
@@ -784,12 +793,14 @@
           "id": "organize",
           "options": {
             "indexByName": {
-              "error_type": 2,
-              "gen_ai_tool_name": 1,
-              "session_id": 0,
-              "trace_id": 3
+              "Time": 0,
+              "error_type": 3,
+              "gen_ai_tool_name": 2,
+              "session_id": 1,
+              "trace_id": 4
             },
             "renameByName": {
+              "Time": "Time",
               "error_type": "Error",
               "gen_ai_tool_name": "Tool",
               "session_id": "Session",
@@ -802,6 +813,7 @@
           "options": {
             "include": {
               "names": [
+                "Time",
                 "Session",
                 "Tool",
                 "Error",
@@ -817,7 +829,7 @@
         "showTypeIcons": false,
         "sortBy": [
           {
-            "displayName": "Session",
+            "displayName": "Time",
             "desc": true
           }
         ],
@@ -879,15 +891,15 @@
       "type": "table",
       "targets": [
         {
-          "expr": "topk(20, max_over_time({service_name=\"ember\"} | event_name=\"ember.tool.call\" | ember_harness=~\"$harness\" | ember_work_id=~\"$work_id\" | ember_agent_kind=~\"$kind\" | ember_tool_duration_ms!=\"\" | gen_ai_tool_name!~`AskUser|ExitSpecMode` | unwrap ember_tool_duration_ms [$__range]) by (session_id, gen_ai_tool_name, gen_ai_tool_call_id, trace_id))",
-          "legendFormat": "",
-          "instant": true,
+          "expr": "{service_name=\"ember\"} | event_name=\"ember.tool.call\" | ember_harness=~\"$harness\" | ember_work_id=~\"$work_id\" | ember_agent_kind=~\"$kind\" | ember_tool_duration_ms!=\"\" | gen_ai_tool_name!~`AskUser|ExitSpecMode` | ember_tool_duration_ms \u003e= 10000",
+          "maxLines": 500,
           "refId": "slow",
-          "queryType": "instant"
+          "queryType": "range",
+          "direction": "backward"
         }
       ],
-      "title": "Slowest tool calls",
-      "description": "The 20 longest finished tool calls in the range.",
+      "title": "Slow tool calls",
+      "description": "Finished tool calls of 10 s or more in the range, slowest first (the 500 most recent).",
       "transparent": false,
       "datasource": {
         "type": "loki",
@@ -902,9 +914,23 @@
       "repeatDirection": "h",
       "transformations": [
         {
-          "id": "labelsToFields",
+          "id": "extractFields",
           "options": {
-            "mode": "columns"
+            "format": "auto",
+            "keepTime": false,
+            "replace": false,
+            "source": "labels"
+          }
+        },
+        {
+          "id": "convertFieldType",
+          "options": {
+            "conversions": [
+              {
+                "destinationType": "number",
+                "targetField": "ember_tool_duration_ms"
+              }
+            ]
           }
         },
         {
@@ -915,13 +941,13 @@
           "id": "organize",
           "options": {
             "indexByName": {
-              "Value #slow": 2,
+              "ember_tool_duration_ms": 2,
               "gen_ai_tool_name": 1,
               "session_id": 0,
               "trace_id": 3
             },
             "renameByName": {
-              "Value #slow": "Duration",
+              "ember_tool_duration_ms": "Duration",
               "gen_ai_tool_name": "Tool",
               "session_id": "Session",
               "trace_id": "Trace"

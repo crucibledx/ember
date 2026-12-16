@@ -123,12 +123,29 @@ func tablePanel(title, description, sortBy string, columns []column, targets ...
 		})
 }
 
-// lokiTablePanel is tablePanel for instant Loki queries, whose labels arrive as series labels rather than columns.
-func lokiTablePanel(title, description, sortBy string, columns []column, targets ...query) *table.PanelBuilder {
+// logLines is a Loki log query for the newest limit records of the range.
+func logLines(refID, expr string, limit int64) *loki.DataqueryBuilder {
+	return loki.NewDataqueryBuilder().RefId(refID).Expr(expr).QueryType("range").MaxLines(limit).
+		Direction(loki.LokiQueryDirectionBackward)
+}
+
+// logTablePanel lists log records one per row, their labels and structured metadata as columns, sorted by the column
+// titled sortBy, largest first. Unlike a metric query grouped by a per-call label, a log query has no series limit
+// to run into. The fields in numeric arrive as text and are turned into numbers, so they sort as numbers.
+func logTablePanel(title, description, sortBy string, columns []column, numeric []string, target query) *table.PanelBuilder {
+	conversions := make([]map[string]string, 0, len(numeric))
+	for _, field := range numeric {
+		conversions = append(conversions, map[string]string{"targetField": field, "destinationType": "number"})
+	}
 	panel := table.NewPanelBuilder().
-		WithTransformation(dashboard.DataTransformerConfig{Id: "labelsToFields", Options: map[string]any{"mode": "columns"}})
+		WithTransformation(dashboard.DataTransformerConfig{Id: "extractFields", Options: map[string]any{
+			"source": "labels", "format": "auto", "replace": false, "keepTime": false,
+		}}).
+		WithTransformation(dashboard.DataTransformerConfig{Id: "convertFieldType", Options: map[string]any{
+			"conversions": conversions,
+		}})
 	return tableOf(panel, columns).Title(title).Description(description).Datasource(lokiDS).Height(10).Span(12).
-		Targets(targets).
+		WithTarget(target).
 		SortBy([]cog.Builder[common.TableSortByFieldState]{
 			common.NewTableSortByFieldStateBuilder().DisplayName(sortBy).Desc(true),
 		})
