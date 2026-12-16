@@ -417,7 +417,7 @@
       "type": "bargauge",
       "targets": [
         {
-          "expr": "topk(15, quantile_over_time(0.95, {service_name=\"ember\"} | event_name=\"ember.tool.call\" | ember_harness=~\"$harness\" | ember_work_id=~\"$work_id\" | ember_agent_kind=~\"$kind\" | ember_tool_duration_ms!=\"\" | gen_ai_tool_name!~`AskUser|ExitSpecMode` | unwrap ember_tool_duration_ms [$__range]) by (gen_ai_tool_name))",
+          "expr": "sort_desc(topk(15, quantile_over_time(0.95, {service_name=\"ember\"} | event_name=\"ember.tool.call\" | ember_harness=~\"$harness\" | ember_work_id=~\"$work_id\" | ember_agent_kind=~\"$kind\" | ember_tool_duration_ms!=\"\" | gen_ai_tool_name!~`AskUser|ExitSpecMode` | unwrap ember_tool_duration_ms [$__range]) by (gen_ai_tool_name)))",
           "legendFormat": "{{gen_ai_tool_name}}",
           "instant": true,
           "refId": "A",
@@ -448,17 +448,6 @@
         {
           "id": "merge",
           "options": {}
-        },
-        {
-          "id": "sortBy",
-          "options": {
-            "sort": [
-              {
-                "desc": true,
-                "field": "Value"
-              }
-            ]
-          }
         }
       ],
       "options": {
@@ -479,8 +468,7 @@
           "values": true,
           "calcs": [
             "lastNotNull"
-          ],
-          "fields": "/^Value/"
+          ]
         },
         "maxVizHeight": 24,
         "orientation": "horizontal"

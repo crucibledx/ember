@@ -97,16 +97,15 @@ func barsPanel(title, description, unit string, target query) *bargauge.PanelBui
 		ReduceOptions(common.NewReduceDataOptionsBuilder().Calcs([]string{"lastNotNull"}).Values(false))
 }
 
-// lokiBarsPanel is barsPanel for an instant Loki query: its series become rows, one bar each, named by nameLabel.
+// lokiBarsPanel is barsPanel for an instant Loki query: its series become rows, one bar each in the query's order,
+// named by nameLabel. Grafana matches field patterns and sort fields by display name, which the bar names replace,
+// so the query sorts its own result.
 func lokiBarsPanel(title, description, unit, nameLabel string, target query) *bargauge.PanelBuilder {
 	return barsPanel(title, description, unit, target).Datasource(lokiDS).
 		DisplayName("${__data.fields." + nameLabel + "}").
 		WithTransformation(dashboard.DataTransformerConfig{Id: "labelsToFields", Options: map[string]any{"mode": "columns"}}).
 		WithTransformation(dashboard.DataTransformerConfig{Id: "merge", Options: map[string]any{}}).
-		WithTransformation(dashboard.DataTransformerConfig{Id: "sortBy", Options: map[string]any{
-			"sort": []map[string]any{{"field": "Value", "desc": true}},
-		}}).
-		ReduceOptions(common.NewReduceDataOptionsBuilder().Calcs([]string{"lastNotNull"}).Values(true).Fields("/^Value/"))
+		ReduceOptions(common.NewReduceDataOptionsBuilder().Calcs([]string{"lastNotNull"}).Values(true))
 }
 
 func textPanel(title, content string) *text.PanelBuilder {
