@@ -6,6 +6,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
+	"reflect"
+	"slices"
 	"time"
 
 	"go.opentelemetry.io/collector/consumer/consumererror"
@@ -73,7 +76,6 @@ func (c *core) emitMetrics(ctx context.Context, forest *tree.Forest, keys map[st
 	if out.MetricCount() == 0 {
 		return nil
 	}
-	c.dirty = true
 	checkpoint := pmetric.NewMetrics()
 	out.CopyTo(checkpoint)
 	err = c.metrics.ConsumeMetrics(ctx, out)
@@ -115,7 +117,8 @@ func (c *core) metricBaselines(forest *tree.Forest) map[string]emit.Baseline {
 }
 
 // checkpointMetrics records what the consumer accepted. A run's baseline points are sent once per series, and its
-// baseline ends with its final metrics.
+// baseline ends with its final metrics. Sending an open run's sums again changes none of this, so only a changed
+// checkpoint marks the state dirty.
 func (c *core) checkpointMetrics(sent pmetric.Metrics, due, failed map[string]bool, signatures map[string]string,
 	baselines map[string]emit.Baseline, now time.Time,
 ) {
@@ -125,20 +128,33 @@ func (c *core) checkpointMetrics(sent pmetric.Metrics, due, failed map[string]bo
 			continue
 		}
 		state := c.state.Runs[id]
+		before := metricCheckpoint(state)
 		if failed[id] {
 			state.invalidateFinalMetrics()
-			continue
+		} else {
+			c.metricState.Accept(resource)
+			if _, ok := baselines[id]; ok && state.MetricBaseline != nil {
+				state.MetricBaseline.Accept(resource)
+			}
+			if tree.RunClosedAt(state.Run, c.lastRecord(state.Run), now, c.config.Idle) {
+				state.FinalMetrics = true
+				state.FinalMetricSignature = signatures[id]
+				state.MetricBaseline = nil
+			}
 		}
-		c.metricState.Accept(resource)
-		if _, ok := baselines[id]; ok && state.MetricBaseline != nil {
-			state.MetricBaseline.Accept(resource)
-		}
-		if tree.RunClosedAt(state.Run, c.lastRecord(state.Run), now, c.config.Idle) {
-			state.FinalMetrics = true
-			state.FinalMetricSignature = signatures[id]
-			state.MetricBaseline = nil
-		}
+		c.dirty = c.dirty || !reflect.DeepEqual(before, metricCheckpoint(state))
 	}
+}
+
+// metricCheckpoint is the part of a run's state that records which of its metrics the consumer accepted.
+func metricCheckpoint(state *runState) []any {
+	var baseline *emit.Baseline
+	if state.MetricBaseline != nil {
+		copied := *state.MetricBaseline
+		copied.Sent, copied.Accepted = slices.Clone(copied.Sent), maps.Clone(copied.Accepted)
+		baseline = &copied
+	}
+	return []any{state.FinalMetrics, state.FinalMetricSignature, baseline}
 }
 
 // checkFinalMetrics compares each closed run's metrics with the signature of the final metrics it already sent and
