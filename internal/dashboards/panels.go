@@ -28,8 +28,7 @@ func dataSource(kind, variable string) dashboard.DataSourceRef {
 
 type query = cog.Builder[variants.Dataquery]
 
-// countUnit shows counts in full with thousands separators. increase() extrapolates to the window's edges, so counts
-// come back with fractions that would read as partial runs or calls; count panels round them.
+// countUnit shows counts in full with thousands separators and no decimals.
 const countUnit = "locale"
 
 func decimals(unit string) float64 {
@@ -70,8 +69,7 @@ func statPanel(title, description, unit string, target query) *stat.PanelBuilder
 		ReduceOptions(common.NewReduceDataOptionsBuilder().Calcs([]string{"lastNotNull"}))
 }
 
-// seriesStep is the shortest bar of a time series. Ember sends a run's points once per poll, so increase() over a
-// shorter window would often see a single point and return nothing.
+// seriesStep is the shortest bar of a time series, so a bar spans several of a run's polls.
 const seriesStep = "5m"
 
 func seriesPanel(title, description, unit string, targets ...query) *timeseries.PanelBuilder {

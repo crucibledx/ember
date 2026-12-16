@@ -90,8 +90,9 @@ func (q promQL) native(metric string) string {
 	return q.sel(metric, q.lineageOnly()...)
 }
 
-// lineageStep is the resolution at which runs finds each lineage label set's newest sample. It is below Prometheus's
-// five-minute lookback, so every sample is seen, and a label set that just replaced another wins within a step.
+// lineageStep is the resolution at which runs finds each lineage label set's newest sample before the last minute. It
+// is below Prometheus's five-minute lookback, so every sample is seen; the newest samples come from an instant
+// selector at the window's end, which a subquery's steps, aligned to whole minutes, can miss.
 const lineageStep = "1m"
 
 // runs is one series of value 1 per run seen in window, carrying the given labels of the run's newest lineage and
@@ -107,8 +108,9 @@ func (q promQL) runs(window string, where []string, labels ...string) string {
 		}
 	}
 	by := strings.Join(keep, ", ")
-	newest := fmt.Sprintf("topk by (%s) (1, max by (%s) (max_over_time(timestamp(%s)[%s:%s])))",
-		labelSession, by, q.sel(lineageMetric), window, lineageStep)
+	lineage := q.sel(lineageMetric)
+	newest := fmt.Sprintf("topk by (%s) (1, max by (%s) (timestamp(%s) or max_over_time(timestamp(%s)[%s:%s])))",
+		labelSession, by, lineage, lineage, window, lineageStep)
 	if len(matchers) > 0 {
 		newest = fmt.Sprintf("(%s and on (%s) last_over_time(%s[%s]))", newest, by, q.sel(lineageMetric, matchers...), window)
 	}
@@ -125,12 +127,20 @@ func (q promQL) joined(expr, window string, join ...string) string {
 		expr, labelSession, strings.Join(join, ", "), q.runs(window, nil, join...))
 }
 
-// increase is how much metric grew inside window, per series. Ember sends a baseline point before a reopened run's
-// grown sums, and a zero point before a new series of a run it is counting (a tool's first failed call, a model's
-// first tokens), so only growth inside the window counts and a backfilled run's history, which arrives without one,
-// does not.
+// before is how far back growth looks for a series' last point before a window. Ember sends an open run's sums every
+// poll, well within it, and a closed run that reopens gets a baseline point instead.
+const before = "5m"
+
+// increase is how much metric grew inside window, per series: its last value in the window less its last value
+// before the window, or less its first value in the window for a series that starts there. Unlike increase(),
+// nothing is extrapolated to the window's edges, so a count stays whole and growth split into bars adds up to the
+// whole range's. Ember sends a baseline point before a reopened run's grown sums, and a zero point before a new
+// series of a run it is counting (a tool's first failed call, a model's first tokens), so only growth inside the
+// window counts and a backfilled run's history, which arrives without one, does not.
 func (q promQL) increase(metric, window string, extra ...string) string {
-	return fmt.Sprintf("increase(%s[%s])", q.sel(metric, extra...), window)
+	s := q.sel(metric, extra...)
+	return fmt.Sprintf("clamp_min(max_over_time(%[1]s[%[2]s]) - (last_over_time(%[1]s[%[3]s] offset %[2]s) or "+
+		"min_over_time(%[1]s[%[2]s])), 0)", s, window, before)
 }
 
 // growth is how much metric grew inside window under the dashboard's filters, summed by the given labels.

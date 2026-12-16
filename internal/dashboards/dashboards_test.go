@@ -213,7 +213,7 @@ func TestLokiTablesAreBoundedLogQueries(t *testing.T) {
 // ember_lineage is always 1, so a run's current labels are those of its newest sample, and lineage matchers such as a
 // failed status must apply to that label set rather than select among the run's past ones.
 func TestRunsUseNewestLineage(t *testing.T) {
-	newest := regexp.MustCompile(`max_over_time\(timestamp\(ember_lineage\{([^}]*)\}\)\[[^:\]]+:[^\]]+\]\)`)
+	newest := regexp.MustCompile(`timestamp\(ember_lineage\{([^}]*)\}\) or max_over_time\(timestamp\(ember_lineage\{([^}]*)\}\)\[[^:\]]+:[^\]]+\]\)`)
 	filter := regexp.MustCompile(`and on \([^)]*\) last_over_time\(ember_lineage\{`)
 	for name, board := range generate(t, harness.Adapters()) {
 		for _, q := range board.queries() {
@@ -222,13 +222,26 @@ func TestRunsUseNewestLineage(t *testing.T) {
 			}
 			reads := strings.Count(q.expr, "ember_lineage{")
 			picks := newest.FindAllStringSubmatch(q.expr, -1)
-			if len(picks) == 0 || reads != len(picks)+len(filter.FindAllString(q.expr, -1)) {
+			if len(picks) == 0 || reads != 2*len(picks)+len(filter.FindAllString(q.expr, -1)) {
 				t.Errorf("%s %q reads lineage other than by its newest sample: %s", name, q.panel, q.expr)
 			}
 			for _, pick := range picks {
-				if strings.Count(pick[1], "=") != 2 {
+				if strings.Count(pick[1], "=") != 2 || pick[1] != pick[2] {
 					t.Errorf("%s %q filters lineage before taking its newest sample: {%s}", name, q.panel, pick[1])
 				}
+			}
+		}
+	}
+}
+
+// increase() and rate() extrapolate to the window's edges, so a run's last poll or a zero point just before a new
+// series' value would count up to half again; growth is measured between samples instead.
+func TestGrowthIsNotExtrapolated(t *testing.T) {
+	extrapolating := regexp.MustCompile(`\b(increase|rate|irate|delta)\(`)
+	for name, board := range generate(t, harness.Adapters()) {
+		for _, q := range board.queries() {
+			if q.source == "prometheus" && extrapolating.MatchString(q.expr) {
+				t.Errorf("%s %q extrapolates growth: %s", name, q.panel, q.expr)
 			}
 		}
 	}

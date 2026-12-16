@@ -100,7 +100,7 @@ func treeNodes(q promQL) string {
 }
 
 // perNode is metric's growth in the range per node, keyed by node id: each run's, and each work item's and
-// workstream's as the sum of its runs. Rounded, since increase() extrapolates counts to fractions.
+// workstream's as the sum of its runs.
 func perNode(q promQL, metric string, extra ...string) string {
 	growth := q.increase(metric, rangeWindow, extra...)
 	runs := relabel(positive(q.growth(metric, rangeWindow, []string{labelSession}, extra...)), "id", labelSession)
@@ -109,7 +109,7 @@ func perNode(q promQL, metric string, extra ...string) string {
 			q.runs(rangeWindow, []string{where}, src))
 		return prefixed(positive(fmt.Sprintf("sum by (%s) (%s)", src, joined)), "id", prefix, src)
 	}
-	return fmt.Sprintf("round(sum by (id) (%s or %s or %s))", runs,
+	return fmt.Sprintf("sum by (id) (%s or %s or %s)", runs,
 		group(inWorkstr, "workstream:", labelWorkstr), group(inWorkItem, "work:", labelWorkID))
 }
 
