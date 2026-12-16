@@ -210,6 +210,30 @@ func TestLokiTablesAreBoundedLogQueries(t *testing.T) {
 	}
 }
 
+// ember_lineage is always 1, so a run's current labels are those of its newest sample, and lineage matchers such as a
+// failed status must apply to that label set rather than select among the run's past ones.
+func TestRunsUseNewestLineage(t *testing.T) {
+	newest := regexp.MustCompile(`max_over_time\(timestamp\(ember_lineage\{([^}]*)\}\)\[[^:\]]+:[^\]]+\]\)`)
+	filter := regexp.MustCompile(`and on \([^)]*\) last_over_time\(ember_lineage\{`)
+	for name, board := range generate(t, harness.Adapters()) {
+		for _, q := range board.queries() {
+			if q.variable || !strings.Contains(q.expr, "ember_lineage") {
+				continue
+			}
+			reads := strings.Count(q.expr, "ember_lineage{")
+			picks := newest.FindAllStringSubmatch(q.expr, -1)
+			if len(picks) == 0 || reads != len(picks)+len(filter.FindAllString(q.expr, -1)) {
+				t.Errorf("%s %q reads lineage other than by its newest sample: %s", name, q.panel, q.expr)
+			}
+			for _, pick := range picks {
+				if strings.Count(pick[1], "=") != 2 {
+					t.Errorf("%s %q filters lineage before taking its newest sample: {%s}", name, q.panel, pick[1])
+				}
+			}
+		}
+	}
+}
+
 // costly is an adapter with a money metric and wait tools.
 type costly struct{ harness.Adapter }
 

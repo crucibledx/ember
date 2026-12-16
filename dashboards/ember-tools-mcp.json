@@ -49,7 +49,7 @@
       "type": "stat",
       "targets": [
         {
-          "expr": "sum(increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range]) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__range]))))",
+          "expr": "sum(increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range]) * on (session_id) group_left () ((topk by (session_id) (1, max by (session_id, ember_agent_kind) (max_over_time(timestamp(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"})[$__range:1m]))) and on (session_id, ember_agent_kind) last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__range])) * 0 + 1))",
           "instant": true,
           "legendFormat": "",
           "range": false
@@ -96,7 +96,7 @@
       "type": "stat",
       "targets": [
         {
-          "expr": "sum(increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",error_type!=\"\"}[$__range]) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__range]))))",
+          "expr": "sum(increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",error_type!=\"\"}[$__range]) * on (session_id) group_left () ((topk by (session_id) (1, max by (session_id, ember_agent_kind) (max_over_time(timestamp(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"})[$__range:1m]))) and on (session_id, ember_agent_kind) last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__range])) * 0 + 1))",
           "instant": true,
           "legendFormat": "",
           "range": false
@@ -143,7 +143,7 @@
       "type": "stat",
       "targets": [
         {
-          "expr": "((sum(increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",error_type!=\"\"}[$__range]) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__range]))))) or (sum(increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range]) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__range]))))) * 0) / ((sum(increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range]) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__range]))))) \u003e 0)",
+          "expr": "((sum(increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",error_type!=\"\"}[$__range]) * on (session_id) group_left () ((topk by (session_id) (1, max by (session_id, ember_agent_kind) (max_over_time(timestamp(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"})[$__range:1m]))) and on (session_id, ember_agent_kind) last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__range])) * 0 + 1))) or (sum(increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range]) * on (session_id) group_left () ((topk by (session_id) (1, max by (session_id, ember_agent_kind) (max_over_time(timestamp(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"})[$__range:1m]))) and on (session_id, ember_agent_kind) last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__range])) * 0 + 1))) * 0) / ((sum(increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range]) * on (session_id) group_left () ((topk by (session_id) (1, max by (session_id, ember_agent_kind) (max_over_time(timestamp(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"})[$__range:1m]))) and on (session_id, ember_agent_kind) last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__range])) * 0 + 1))) \u003e 0)",
           "instant": true,
           "legendFormat": "",
           "range": false
@@ -190,7 +190,7 @@
       "type": "stat",
       "targets": [
         {
-          "expr": "sum(increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_mcp_server!=\"\"}[$__range]) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__range]))))",
+          "expr": "sum(increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_mcp_server!=\"\"}[$__range]) * on (session_id) group_left () ((topk by (session_id) (1, max by (session_id, ember_agent_kind) (max_over_time(timestamp(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"})[$__range:1m]))) and on (session_id, ember_agent_kind) last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__range])) * 0 + 1))",
           "instant": true,
           "legendFormat": "",
           "range": false
@@ -237,7 +237,7 @@
       "type": "stat",
       "targets": [
         {
-          "expr": "sum(increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_mcp_server!=\"\",error_type!=\"\"}[$__range]) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__range]))))",
+          "expr": "sum(increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_mcp_server!=\"\",error_type!=\"\"}[$__range]) * on (session_id) group_left () ((topk by (session_id) (1, max by (session_id, ember_agent_kind) (max_over_time(timestamp(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"})[$__range:1m]))) and on (session_id, ember_agent_kind) last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__range])) * 0 + 1))",
           "instant": true,
           "legendFormat": "",
           "range": false
@@ -297,7 +297,7 @@
       "type": "bargauge",
       "targets": [
         {
-          "expr": "topk(15, sum by (gen_ai_tool_name) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range]) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__range])))) \u003e 0)",
+          "expr": "topk(15, sum by (gen_ai_tool_name) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range]) * on (session_id) group_left () ((topk by (session_id) (1, max by (session_id, ember_agent_kind) (max_over_time(timestamp(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"})[$__range:1m]))) and on (session_id, ember_agent_kind) last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__range])) * 0 + 1)) \u003e 0)",
           "instant": true,
           "legendFormat": "{{gen_ai_tool_name}}",
           "range": false
@@ -357,7 +357,7 @@
       "type": "bargauge",
       "targets": [
         {
-          "expr": "topk(15, ((sum by (gen_ai_tool_name) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",error_type!=\"\"}[$__range]) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__range]))))) or (sum by (gen_ai_tool_name) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range]) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__range]))))) * 0) / ((sum by (gen_ai_tool_name) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range]) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__range]))))) \u003e 0))",
+          "expr": "topk(15, ((sum by (gen_ai_tool_name) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",error_type!=\"\"}[$__range]) * on (session_id) group_left () ((topk by (session_id) (1, max by (session_id, ember_agent_kind) (max_over_time(timestamp(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"})[$__range:1m]))) and on (session_id, ember_agent_kind) last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__range])) * 0 + 1))) or (sum by (gen_ai_tool_name) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range]) * on (session_id) group_left () ((topk by (session_id) (1, max by (session_id, ember_agent_kind) (max_over_time(timestamp(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"})[$__range:1m]))) and on (session_id, ember_agent_kind) last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__range])) * 0 + 1))) * 0) / ((sum by (gen_ai_tool_name) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range]) * on (session_id) group_left () ((topk by (session_id) (1, max by (session_id, ember_agent_kind) (max_over_time(timestamp(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"})[$__range:1m]))) and on (session_id, ember_agent_kind) last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__range])) * 0 + 1))) \u003e 0))",
           "instant": true,
           "legendFormat": "{{gen_ai_tool_name}}",
           "range": false
@@ -490,7 +490,7 @@
       "type": "timeseries",
       "targets": [
         {
-          "expr": "sum by (gen_ai_tool_name) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__interval]) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__interval])))) \u003e 0",
+          "expr": "sum by (gen_ai_tool_name) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__interval]) * on (session_id) group_left () ((topk by (session_id) (1, max by (session_id, ember_agent_kind) (max_over_time(timestamp(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"})[$__interval:1m]))) and on (session_id, ember_agent_kind) last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__interval])) * 0 + 1)) \u003e 0",
           "instant": false,
           "legendFormat": "{{gen_ai_tool_name}}",
           "range": true
@@ -555,7 +555,7 @@
       "type": "bargauge",
       "targets": [
         {
-          "expr": "sum by (ember_mcp_server) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_mcp_server!=\"\"}[$__range]) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__range])))) \u003e 0",
+          "expr": "sum by (ember_mcp_server) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_mcp_server!=\"\"}[$__range]) * on (session_id) group_left () ((topk by (session_id) (1, max by (session_id, ember_agent_kind) (max_over_time(timestamp(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"})[$__range:1m]))) and on (session_id, ember_agent_kind) last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__range])) * 0 + 1)) \u003e 0",
           "instant": true,
           "legendFormat": "{{ember_mcp_server}}",
           "range": false
@@ -615,7 +615,7 @@
       "type": "bargauge",
       "targets": [
         {
-          "expr": "topk(15, sum by (ember_mcp_server, ember_mcp_tool) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_mcp_server!=\"\"}[$__range]) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__range])))) \u003e 0)",
+          "expr": "topk(15, sum by (ember_mcp_server, ember_mcp_tool) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_mcp_server!=\"\"}[$__range]) * on (session_id) group_left () ((topk by (session_id) (1, max by (session_id, ember_agent_kind) (max_over_time(timestamp(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"})[$__range:1m]))) and on (session_id, ember_agent_kind) last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__range])) * 0 + 1)) \u003e 0)",
           "instant": true,
           "legendFormat": "{{ember_mcp_server}} / {{ember_mcp_tool}}",
           "range": false
@@ -675,7 +675,7 @@
       "type": "bargauge",
       "targets": [
         {
-          "expr": "topk(15, ((sum by (ember_mcp_server, ember_mcp_tool) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_mcp_server!=\"\",error_type!=\"\"}[$__range]) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__range]))))) or (sum by (ember_mcp_server, ember_mcp_tool) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_mcp_server!=\"\"}[$__range]) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__range]))))) * 0) / ((sum by (ember_mcp_server, ember_mcp_tool) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_mcp_server!=\"\"}[$__range]) * on (session_id) group_left () topk by (session_id) (1, max by (session_id) (last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__range]))))) \u003e 0))",
+          "expr": "topk(15, ((sum by (ember_mcp_server, ember_mcp_tool) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_mcp_server!=\"\",error_type!=\"\"}[$__range]) * on (session_id) group_left () ((topk by (session_id) (1, max by (session_id, ember_agent_kind) (max_over_time(timestamp(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"})[$__range:1m]))) and on (session_id, ember_agent_kind) last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__range])) * 0 + 1))) or (sum by (ember_mcp_server, ember_mcp_tool) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_mcp_server!=\"\"}[$__range]) * on (session_id) group_left () ((topk by (session_id) (1, max by (session_id, ember_agent_kind) (max_over_time(timestamp(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"})[$__range:1m]))) and on (session_id, ember_agent_kind) last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__range])) * 0 + 1))) * 0) / ((sum by (ember_mcp_server, ember_mcp_tool) (increase(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_mcp_server!=\"\"}[$__range]) * on (session_id) group_left () ((topk by (session_id) (1, max by (session_id, ember_agent_kind) (max_over_time(timestamp(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"})[$__range:1m]))) and on (session_id, ember_agent_kind) last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_agent_kind=~\"$kind\"}[$__range])) * 0 + 1))) \u003e 0))",
           "instant": true,
           "legendFormat": "{{ember_mcp_server}} / {{ember_mcp_tool}}",
           "range": false

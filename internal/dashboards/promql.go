@@ -2,6 +2,7 @@ package dashboards
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/crucibledx/ember/internal/harness"
@@ -89,13 +90,29 @@ func (q promQL) native(metric string) string {
 	return q.sel(metric, q.lineageOnly()...)
 }
 
-// runs is one series per run seen in window, restricted by the lineage matchers in where and carrying the given
-// lineage labels. A run's lineage changes labels over its life (status, children), so topk keeps exactly one series
-// per session for a many-to-one join.
+// lineageStep is the resolution at which runs finds each lineage label set's newest sample. It is below Prometheus's
+// five-minute lookback, so every sample is seen, and a label set that just replaced another wins within a step.
+const lineageStep = "1m"
+
+// runs is one series of value 1 per run seen in window, carrying the given labels of the run's newest lineage and
+// kept only when that lineage matches the lineage matchers in where. A run's lineage changes labels over its life
+// (status, children) while its value stays 1, so the newest label set is the one with the latest sample, and the
+// matchers apply to it alone: a failed run that resumed and completed is no longer failed.
 func (q promQL) runs(window string, where []string, labels ...string) string {
-	by := strings.Join(append([]string{labelSession}, labels...), ", ")
-	selector := q.sel(lineageMetric, append(q.lineageOnly(), where...)...)
-	return fmt.Sprintf("topk by (%s) (1, max by (%s) (last_over_time(%s[%s])))", labelSession, by, selector, window)
+	matchers := append(q.lineageOnly(), where...)
+	keep := append([]string{labelSession}, labels...)
+	for _, m := range matchers {
+		if name := m[:strings.IndexAny(m, "=!")]; !slices.Contains(keep, name) {
+			keep = append(keep, name)
+		}
+	}
+	by := strings.Join(keep, ", ")
+	newest := fmt.Sprintf("topk by (%s) (1, max by (%s) (max_over_time(timestamp(%s)[%s:%s])))",
+		labelSession, by, q.sel(lineageMetric), window, lineageStep)
+	if len(matchers) > 0 {
+		newest = fmt.Sprintf("(%s and on (%s) last_over_time(%s[%s]))", newest, by, q.sel(lineageMetric, matchers...), window)
+	}
+	return fmt.Sprintf("(%s * 0 + 1)", newest)
 }
 
 // joined restricts per-run series to the dashboard's filters and copies the labels in join from the run's lineage.
@@ -109,8 +126,9 @@ func (q promQL) joined(expr, window string, join ...string) string {
 }
 
 // increase is how much metric grew inside window, per series. Ember sends a baseline point before a reopened run's
-// grown sums, so only growth inside the window counts and a backfilled run's history, which arrives without one, does
-// not.
+// grown sums, and a zero point before a new series of a run it is counting (a tool's first failed call, a model's
+// first tokens), so only growth inside the window counts and a backfilled run's history, which arrives without one,
+// does not.
 func (q promQL) increase(metric, window string, extra ...string) string {
 	return fmt.Sprintf("increase(%s[%s])", q.sel(metric, extra...), window)
 }
