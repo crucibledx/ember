@@ -79,8 +79,8 @@ promql:
 	"$(PROMTOOL)" test rules build/promql/tests.yaml
 
 # ocb creates only the last element of output_path, hence the mkdir. It resolves the collector's module graph in
-# build/ocb; the go list line pins the same versions here so this module builds exactly what the manifest names, then
-# tidy drops what Ember does not import.
+# build/ocb; the go list line pins the same versions here, and the manifest's versioned replaces, so this module builds
+# exactly what the manifest names, then tidy drops what Ember does not import.
 generate:
 	rm -rf build/ocb build/mdatagen
 	mkdir -p build/mdatagen
@@ -89,7 +89,7 @@ generate:
 	$(GO) run go.opentelemetry.io/collector/cmd/builder@$(OCB_VERSION) --config builder-config.yaml --skip-compilation
 	cp build/ocb/components.go cmd/ember/components.go
 	gofmt -w cmd/ember/components.go
-	cd build/ocb && $(GO) list -m -f '{{if and .Version (not .Main) (ne .Path "$(MODULE)")}}-require={{.Path}}@{{.Version}}{{end}}' all >../requirements.txt
+	cd build/ocb && $(GO) list -m -f '{{if and .Version (not .Main) (ne .Path "$(MODULE)")}}-require={{.Path}}@{{.Version}}{{with .Replace}}{{if .Version}} -replace={{$$.Path}}={{.Path}}@{{.Version}}{{end}}{{end}}{{end}}' all >../requirements.txt
 	xargs $(GO) mod edit <build/requirements.txt
 	$(GO) mod tidy
 
