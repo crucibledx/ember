@@ -1,13 +1,15 @@
 package sessions
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
 
 func TestConfigProblemsFile(t *testing.T) {
+	home := t.TempDir()
 	for path, valid := range map[string]bool{
-		"": true, "~/crucible-agents/.workstream/problems.jsonl": true, "/var/problems.jsonl": true,
+		"": true, "~/crucible-agents/.workstream/problems.jsonl": true, filepath.Join(home, "problems.jsonl"): true,
 		"problems.jsonl": false, "~problems.jsonl": false,
 	} {
 		cfg := createDefaultConfig().(*Config)
@@ -20,7 +22,13 @@ func TestConfigProblemsFile(t *testing.T) {
 			t.Errorf("problems_file %q: err %v", path, err)
 		}
 	}
-	if got, want := problemsPath("~/a/b.jsonl", "/home/u"), "/home/u/a/b.jsonl"; got != want && !strings.HasSuffix(got, `a\b.jsonl`) {
-		t.Errorf("problemsPath = %q, want %q", got, want)
+	paths := []string{"~/a/b.jsonl"}
+	if filepath.Separator == '\\' {
+		paths = append(paths, `~\a\b.jsonl`)
+	}
+	for _, path := range paths {
+		if got, want := problemsPath(path, home), filepath.Join(home, "a", "b.jsonl"); got != want {
+			t.Errorf("problemsPath(%q) = %q, want %q", path, got, want)
+		}
 	}
 }
