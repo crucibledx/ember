@@ -13,6 +13,7 @@ import (
 	"github.com/crucibledx/ember/internal/emit"
 	"github.com/crucibledx/ember/internal/harness"
 	"github.com/crucibledx/ember/internal/privacy"
+	"github.com/crucibledx/ember/internal/problems"
 	"github.com/crucibledx/ember/internal/tree"
 )
 
@@ -128,6 +129,34 @@ func TestPrivacy(t *testing.T) {
 		}
 	})
 
+	t.Run("a problem report keeps its summary as the body; other Ember logs do not", func(t *testing.T) {
+		p := newTestProcessor(syntheticMapping())
+		startRegistry(t, p)
+		report := problems.Report{At: time.Now(), Workstream: "ember", Agent: "run", Kind: "tool", Name: "n",
+			Summary: "the summary", Fix: "f"}
+		logs := problems.Logs([]problems.Report{report}, emit.Resource{Version: "test"}, func(string) (problems.Run, bool) {
+			return problems.Run{}, false
+		}, time.Now())
+		records := logs.ResourceLogs().At(0).ScopeLogs().At(0).LogRecords()
+		other := records.AppendEmpty()
+		other.Attributes().PutStr("event.name", "ember.other")
+		other.Body().SetStr(secret)
+		if err := p.processLogs(context.Background(), logs); err != nil {
+			t.Fatal(err)
+		}
+		if got := records.At(0).Body().Str(); got != "the summary" {
+			t.Errorf("problem report body = %q, want its summary", got)
+		}
+		if got := records.At(1).Body().Str(); got != "ember.other" {
+			t.Errorf("other Ember log body = %q, want its event name", got)
+		}
+		for _, key := range []string{"ember.problem.workstream", "ember.problem.kind", "ember.problem.name", "ember.problem.fix", "ember.problem.fixed"} {
+			if _, ok := records.At(0).Attributes().Get(key); !ok {
+				t.Errorf("%s was dropped", key)
+			}
+		}
+	})
+
 	for _, identity := range []privacy.HumanIdentity{privacy.HumanPlain, privacy.HumanHash, privacy.HumanOff} {
 		t.Run("human "+string(identity), func(t *testing.T) {
 			mapping := syntheticMapping()
@@ -188,7 +217,8 @@ ember.harness ember.agent.kind ember.workstream.id ember.work.id ember.parent.se
 ember.human.started_by ember.human.active ember.session.segment ember.agent.llm_turns ember.agent.tool_calls
 gen_ai.tool.name gen_ai.tool.call.id error.type ember.tool.incomplete ember.mcp.server ember.mcp.tool ember.spawned.session_ids
 event.name ember.agent.status ember.tool.duration_ms ember.llm.turn ember.root.session.id ember.agent.children
-gen_ai.token.type ember.original_trace_id ember.link.type`
+gen_ai.token.type ember.original_trace_id ember.link.type ember.problem.workstream ember.problem.kind
+ember.problem.name ember.problem.fixed ember.problem.fix ember.problem.link`
 
 func testEmberKeyContract(t *testing.T) {
 	expected := map[string]bool{}

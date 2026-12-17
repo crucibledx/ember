@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -29,6 +30,7 @@ func Validate(cfg Config, lookup Lookup) error {
 	v.address("listen.status", cfg.Listen.Status)
 	v.export(cfg.Export)
 	v.sessions(cfg.Sessions)
+	v.problems(cfg.Problems)
 	for i, p := range cfg.WorkID.BranchPatterns {
 		key := fmt.Sprintf("work_id.branch_patterns[%d]", i)
 		if _, err := regexp.Compile(p.Match); err != nil {
@@ -217,6 +219,13 @@ func (v *validator) headers(key string, headers map[string]string) {
 			continue
 		}
 		v.value(key+"."+name, value)
+	}
+}
+
+func (v *validator) problems(p Problems) {
+	homeRelative := strings.HasPrefix(p.File, "~/") || strings.HasPrefix(p.File, `~\`)
+	if p.File != "" && !filepath.IsAbs(p.File) && !homeRelative {
+		v.fail("problems.file", "%q is not an absolute path or one starting with ~/, e.g. ~/crucible-agents/.workstream/problems.jsonl", p.File)
 	}
 }
 

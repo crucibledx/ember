@@ -142,4 +142,5 @@ ember.parent.tool_call.id ember.human.started_by ember.human.active ember.sessio
 ember.agent.llm_turns ember.agent.tool_calls gen_ai.tool.name gen_ai.tool.call.id error.type
 ember.tool.incomplete ember.mcp.server ember.mcp.tool ember.spawned.session_ids ember.link.type
 event.name ember.agent.status ember.tool.duration_ms ember.llm.turn ember.root.session.id
-ember.agent.children gen_ai.token.type ember.original_trace_id`
+ember.agent.children gen_ai.token.type ember.original_trace_id ember.problem.workstream ember.problem.kind
+ember.problem.name ember.problem.fixed ember.problem.fix ember.problem.link`

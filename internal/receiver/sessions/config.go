@@ -2,6 +2,7 @@ package sessions
 
 import (
 	"fmt"
+	"path/filepath"
 	"time"
 
 	"go.opentelemetry.io/collector/component"
@@ -15,6 +16,8 @@ type Config struct {
 	NativeGrace time.Duration `mapstructure:"native_grace"`
 	Rescan      time.Duration `mapstructure:"rescan"`
 	Registry    component.ID  `mapstructure:"registry"`
+	// ProblemsFile is the workstream problem reports file to send as logs; empty sends none.
+	ProblemsFile string `mapstructure:"problems_file"`
 }
 
 func createDefaultConfig() component.Config {
@@ -34,6 +37,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Idle == 0 {
 		return fmt.Errorf("idle must be greater than zero")
+	}
+	if _, relative := homeRelative(c.ProblemsFile); c.ProblemsFile != "" && !filepath.IsAbs(c.ProblemsFile) && !relative {
+		return fmt.Errorf("problems_file must be an absolute path or start with ~/")
 	}
 	return nil
 }

@@ -29,6 +29,7 @@ type Config struct {
 	Privacy     Privacy     `mapstructure:"privacy" yaml:"privacy"`
 	Attribution Attribution `mapstructure:"attribution" yaml:"attribution"`
 	Gateway     Gateway     `mapstructure:"gateway" yaml:"gateway"`
+	Problems    Problems    `mapstructure:"problems" yaml:"problems"`
 }
 
 // Listen holds the local addresses Ember serves on.
@@ -90,6 +91,12 @@ type Privacy struct {
 	Deny             []string `mapstructure:"deny" yaml:"deny"`
 	HumanIdentity    string   `mapstructure:"human_identity" yaml:"human_identity"`
 	RestoreToolNames bool     `mapstructure:"restore_tool_names" yaml:"restore_tool_names"`
+}
+
+// Problems names the workstream problem reports file (one JSON report per line) that agent mode sends as logs.
+// Empty, the default, sends none.
+type Problems struct {
+	File string `mapstructure:"file" yaml:"file"`
 }
 
 // Attribution names the files that say which human started or joined a run.

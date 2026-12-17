@@ -10,6 +10,7 @@ import (
 
 	"github.com/crucibledx/ember/internal/harness"
 	"github.com/crucibledx/ember/internal/privacy"
+	"github.com/crucibledx/ember/internal/problems"
 )
 
 func (p *emberProcessor) policy(adapter harness.Adapter, matched bool) (*privacy.Policy, error) {
@@ -75,7 +76,11 @@ func (p *emberProcessor) privacyLogs(resource plog.ResourceLogs, adapter harness
 		for j := 0; j < scope.LogRecords().Len(); j++ {
 			record := scope.LogRecords().At(j)
 			p.filter(policy, record.Attributes())
-			policy.FilterLogBody(record.Body(), record.Attributes())
+			// A problem report's body is its summary, which the user opted in to send by configuring the reports
+			// file; the reports carry no harness content.
+			if !problems.IsReport(resource.Resource(), record) {
+				policy.FilterLogBody(record.Body(), record.Attributes())
+			}
 		}
 	}
 	return nil

@@ -190,6 +190,12 @@ func TestValidate(t *testing.T) {
 			errors: []string{"privacy.human_identity: hash needs EMBER_HASH_KEY; run ember setup"},
 		},
 		{name: "no hash key is needed with human_identity off", edit: func(c *Config) { c.Privacy.HumanIdentity = "off" }, env: empty},
+		{name: "a problems file under home or absolute is valid", edit: func(c *Config) { c.Problems.File = "~/.workstream/problems.jsonl" }},
+		{
+			name:   "a relative problems file names the key",
+			edit:   func(c *Config) { c.Problems.File = "problems.jsonl" },
+			errors: []string{`problems.file: "problems.jsonl" is not an absolute path or one starting with ~/`},
+		},
 	}
 	tests = append(tests, gatewayCases()...)
 	for _, tc := range tests {

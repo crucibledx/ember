@@ -22,10 +22,12 @@ type sessionReceiver struct {
 	metrics consumer.Metrics
 	logs    consumer.Logs
 	core    *core
-	mu      sync.Mutex
-	started int
-	cancel  context.CancelFunc
-	done    chan struct{}
+	// problems is nil unless a problem reports file is configured and the receiver is in a logs pipeline.
+	problems *problemTail
+	mu       sync.Mutex
+	started  int
+	cancel   context.CancelFunc
+	done     chan struct{}
 	// shutdownWait bounds how long Shutdown waits for a running poll to stop. The collector's own shutdown has no
 	// deadline, so a consumer that ignores cancellation would otherwise keep the process from exiting.
 	shutdownWait time.Duration
@@ -69,6 +71,7 @@ func (r *sessionReceiver) Start(ctx context.Context, host component.Host) error 
 		return err
 	}
 	reg.SetSource(r.core)
+	r.problems = r.newProblemTail(reg, userHome)
 	pollCtx, cancel := context.WithCancel(context.Background())
 	r.cancel = cancel
 	r.done = make(chan struct{})
@@ -81,13 +84,13 @@ func (r *sessionReceiver) Start(ctx context.Context, host component.Host) error 
 // startup.
 func (r *sessionReceiver) loop(ctx context.Context) {
 	defer close(r.done)
-	r.reportPoll(r.core.Poll(ctx))
+	r.poll(ctx)
 	ticker := time.NewTicker(r.config.Poll)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ticker.C:
-			r.reportPoll(r.core.Poll(ctx))
+			r.poll(ctx)
 		case <-ctx.Done():
 			return
 		}
@@ -109,10 +112,32 @@ func (r *sessionReceiver) waitPreviousPoll() error {
 		return errors.New("the previous session poll is still running")
 	}
 }
+
+// poll reads the problem reports after the sessions, so a report finds its agent's run in the registry.
+func (r *sessionReceiver) poll(ctx context.Context) {
+	r.reportPoll(r.core.Poll(ctx))
+	if r.problems != nil {
+		if err := r.problems.Poll(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			r.core.logger().Error("problem reports poll failed", zap.Error(err))
+		}
+	}
+}
 func (r *sessionReceiver) reportPoll(err error) {
 	if err != nil && !errors.Is(err, context.Canceled) {
 		r.core.logger().Error("session poll failed", zap.Error(err))
 	}
+}
+func (r *sessionReceiver) newProblemTail(reg *registry.Registry, userHome string) *problemTail {
+	if r.config.ProblemsFile == "" || r.logs == nil {
+		return nil
+	}
+	harnesses := make([]string, 0, len(r.core.adapters))
+	for _, adapter := range r.core.adapters {
+		harnesses = append(harnesses, adapter.Name())
+	}
+	return &problemTail{path: problemsPath(r.config.ProblemsFile, userHome), home: r.config.Home,
+		lookback: r.config.Lookback, logs: r.logs, registry: reg, harnesses: harnesses, resource: r.core.resource,
+		now: time.Now, log: r.core.logger()}
 }
 func (r *sessionReceiver) Shutdown(ctx context.Context) error {
 	r.mu.Lock()

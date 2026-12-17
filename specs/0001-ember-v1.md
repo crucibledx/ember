@@ -115,6 +115,7 @@ internal/harness/             Adapter interface, registry, harness-neutral model
 internal/harness/<name>.go    an adapter; fixtures in internal/harness/testdata/<name>/
 internal/tree/                deterministic ids, forest (hierarchy), work id, attribution (pure)
 internal/emit/                tree → OTLP spans, logs, metrics (pure)
+internal/problems/            workstream problem reports → OTLP logs (pure)
 internal/receiver/sessions/   collector receiver `ember_sessions`: polls adapters, feeds the registry, emits
 internal/extension/registry/  collector extension `ember`: session registry shared by receiver and processor, status
 internal/processor/ember/     collector processor `ember`
@@ -175,7 +176,7 @@ readable if configured; with `stack: true`, stack binaries present and the stack
 
 `EMBER_HOME` (env var; default `~/.ember` from `os.UserHomeDir`) holds `config.yaml`, `export.env` (0600, secrets
 referenced from the config), `env.sh`/`env.fish`/`env.ps1` (harness env for shells), `state/sessions.json`,
-`logs/ember.log`, `run/ember.pid`, `backups/<UTC timestamp>/manifest.json`, and `stack/`.
+`state/problems.json`, `logs/ember.log`, `run/ember.pid`, `backups/<UTC timestamp>/manifest.json`, and `stack/`.
 
 ```yaml
 mode: agent                         # agent | gateway; `ember run --mode` overrides
@@ -195,6 +196,7 @@ work_id: {branch_patterns: [{match: '(?:^|/)([A-Z][A-Z0-9]+-\d+)', id: '$1'}]}  
 privacy: {content: false, allow: [], deny: [], human_identity: hash, restore_tool_names: true}
 attribution: {files: [], default_human: ""}   # files: [{path, format: ember | ledger}]
 gateway: {token: "${env:EMBER_GATEWAY_TOKEN}", tls: {cert_file: "", key_file: ""}, insecure: false}
+problems: {file: ""}                # agent mode: workstream problem reports (JSON lines) sent as logs (§7); "" is off
 ```
 
 Validation (one function over typed structs) names the key and the fix (`export.endpoint: not a URL, e.g.
@@ -380,6 +382,17 @@ within `lookback`; dashboards use `last_over_time`. Prometheus names assume the 
 translation (Prometheus, Mimir, Grafana Cloud); the local stack pins it. Cost in money stays native (Claude Code
 `claude_code.cost.usage`, USD), enriched in §6.4.
 
+**Problem reports.** With `problems.file` set (an absolute path or one under `~/`; off by default), `ember_sessions`
+reads the file after each session poll: one JSON object per line with `at` (RFC 3339), `ws`, `agent` (a session id),
+`kind`, `name` (≤ 100 characters), `summary` (≤ 500), `fixed`, `fix` (≤ 500) and `link` (an https URL or null);
+unknown fields are ignored. Each valid line made within `lookback` becomes one `ember.problem` log record on Ember's
+resource: body the summary, time `at`, `WARN` (`INFO` once `fixed`), keys of §8.1. `ws` is the reporter's own label,
+not a root session id, so it goes in `ember.problem.workstream`; when `agent` is a run Ember knows, the record also
+gets that run's `ember.harness`, `ember.workstream.id` and `ember.work.id`. Credentials and email addresses in the text
+become `[redacted]`. Invalid lines are skipped and counted in the log, never echoed. Only complete lines are read;
+`state/problems.json` keeps the offset, saved after the records are accepted, and the file's first-line hash, so a
+truncated or replaced file is read again from the start.
+
 ### 8. Privacy
 
 - `privacy.content: false` by default, and `setup` writes each harness's content switches off. With `content: true`,
@@ -389,6 +402,9 @@ translation (Prometheus, Mimir, Grafana Cloud); the local stack pins it. Cost in
   matches), and `privacy.allow`; minus `privacy.deny` (deny wins). `user.email` is never on it.
 - With content off, native log bodies become their `event.name` value (or empty) and span status messages are
   removed (codes stay). Span, event and scope names pass unchanged; neither harness documents content in them.
+- The exception is a problem report (§7), whose body is its summary whatever `privacy.content` says: the user opts in
+  by setting `problems.file`, the reports are written to be shared and hold no prompts or tool content, and the
+  summary is redacted before it is sent.
 - Human ids follow `privacy.human_identity`: `hash` (default, `h1:` + `hex(hmac_sha256(key, id))[:16]`), `plain`, or
   `off`. The key is one per deployment, shared by every agent and gateway sending to one backend: `setup` takes it,
   first found, from `EMBER_HASH_KEY` in the environment, `--hash-key-file FILE`, or the key already in `export.env`, and
@@ -410,6 +426,7 @@ translation (Prometheus, Mimir, Grafana Cloud); the local stack pins it. Cost in
 | Ember's resource | `service.name` (`ember`), `service.version`, `service.instance.id` (run id), `host.name`, `os.type`, `host.arch`, `ember.hash_key.id` |
 | Segment span | `session.id`, `gen_ai.operation.name`, `gen_ai.conversation.id`, `gen_ai.agent.name`, `gen_ai.request.model`, `ember.harness`, `ember.agent.kind`, `ember.workstream.id`, `ember.work.id`, `ember.parent.session.id`, `ember.parent.tool_call.id`, `ember.human.started_by`, `ember.human.active`, `ember.session.segment`, `ember.agent.llm_turns`, `ember.agent.tool_calls` |
 | Tool span | `session.id`, `gen_ai.operation.name`, `gen_ai.tool.name`, `gen_ai.tool.call.id`, `error.type`, `ember.harness`, `ember.work.id`, `ember.tool.incomplete`, `ember.mcp.server`, `ember.mcp.tool`, `ember.spawned.session_ids`; on links `ember.link.type` |
+| Problem log record (§7) | `event.name` (`ember.problem`), `session.id`, `ember.problem.workstream`, `ember.problem.kind`, `ember.problem.name`, `ember.problem.fixed`, `ember.problem.fix`, `ember.problem.link`, `ember.harness`, `ember.workstream.id`, `ember.work.id` |
 | Log record | `event.name`, `session.id`, `gen_ai.agent.name`, `gen_ai.request.model`, `gen_ai.tool.name`, `gen_ai.tool.call.id`, `error.type`, `ember.harness`, `ember.agent.kind`, `ember.agent.status`, `ember.workstream.id`, `ember.work.id`, `ember.tool.duration_ms`, `ember.tool.incomplete`, `ember.llm.turn` |
 | Metric point | the attributes of §7's table |
 | Added to native data (§6) | `ember.harness`, `ember.agent.kind`, `ember.workstream.id`, `ember.work.id`, `ember.human.started_by`, `ember.original_trace_id`, `ember.mcp.server`, `ember.mcp.tool`, `ember.spawned.session_ids`; on resources `ember.hash_key.id`; on links `ember.link.type` |

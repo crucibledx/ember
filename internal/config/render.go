@@ -56,7 +56,7 @@ func Render(cfg Config, opts RenderOptions) map[string]any {
 	receivers := map[string]any{otlpID: otlpReceiver(cfg, auth)}
 	inputs := []any{otlpID}
 	if !gateway {
-		receivers[sessionsID] = sessionsReceiver(cfg.Sessions, opts)
+		receivers[sessionsID] = sessionsReceiver(cfg.Sessions, cfg.Problems.File, opts)
 		inputs = append(inputs, sessionsID)
 	}
 	exporters := map[string]any{}
@@ -99,13 +99,16 @@ func otlpReceiver(cfg Config, auth bool) map[string]any {
 	return map[string]any{"protocols": protocols}
 }
 
-func sessionsReceiver(s Sessions, opts RenderOptions) map[string]any {
+func sessionsReceiver(s Sessions, problems string, opts RenderOptions) map[string]any {
 	receiver := map[string]any{
 		"home": opts.EmberHome, "poll": s.Poll.String(), "lookback": s.Lookback.String(), "idle": s.Idle.String(),
 		"native_grace": s.NativeGrace.String(), "registry": registryID,
 	}
 	if opts.Rescan > 0 {
 		receiver["rescan"] = opts.Rescan.String()
+	}
+	if problems != "" {
+		receiver["problems_file"] = problems
 	}
 	return receiver
 }

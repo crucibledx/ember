@@ -32,6 +32,8 @@ func TestEveryEmberKeySurvives(t *testing.T) {
 		"log": {"event.name", "session.id", "gen_ai.agent.name", "gen_ai.request.model", "gen_ai.tool.name", "gen_ai.tool.call.id",
 			"error.type", "ember.harness", "ember.agent.kind", "ember.agent.status", "ember.workstream.id", "ember.work.id",
 			"ember.tool.duration_ms", "ember.tool.incomplete", "ember.llm.turn"},
+		"problem log": {"event.name", "session.id", "ember.harness", "ember.workstream.id", "ember.work.id", "ember.problem.workstream",
+			"ember.problem.kind", "ember.problem.name", "ember.problem.fixed", "ember.problem.fix", "ember.problem.link"},
 		"lineage": {"session.id", "ember.parent.session.id", "ember.root.session.id", "ember.agent.kind", "gen_ai.agent.name",
 			"ember.harness", "ember.workstream.id", "ember.work.id", "ember.human.started_by", "ember.human.active", "ember.agent.status", "ember.agent.children"},
 		"usage":       {"session.id", "ember.harness", "gen_ai.request.model", "gen_ai.token.type", "ember.workstream.id", "ember.work.id"},
