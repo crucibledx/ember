@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"time"
 )
 
@@ -26,12 +27,22 @@ type Stopped struct {
 // reports the same pid and the current user, so a reused pid or another program is never stopped. A pid file whose
 // process has exited, or whose status address refuses connections (after a reboot, say), is removed without
 // signalling anything. After SIGTERM it waits grace (zero means DefaultTimeout), then kills; on Windows it kills at
-// once.
+// once. It holds the lifecycle lock from reading the pid file to removing it.
 func Down(ctx context.Context, paths Paths, grace time.Duration) (Stopped, error) {
 	if grace <= 0 {
 		grace = DefaultTimeout
 	}
 	stopped := Stopped{Grace: grace}
+	// Without a pid file there is nothing to settle, and no reason to create the lock; an up that writes one now comes
+	// after this down.
+	if _, err := os.Stat(paths.PID); errors.Is(err, fs.ErrNotExist) {
+		return stopped, nil
+	}
+	unlock, err := lockLifecycle(ctx, paths.Lock, "down", lifecycleWait(grace))
+	if err != nil {
+		return stopped, err
+	}
+	defer unlock()
 	rec, err := readPID(paths.PID)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):

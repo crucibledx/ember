@@ -38,7 +38,7 @@ not marked context below is an adapter or tooling. No `util`, `common`, `helpers
 | `internal/config` | Ember config types, decode from an `io.Reader`, one validate function, collector config render | context | #10 |
 | `internal/setup` | plan `Change`s, backup manifest, undo rules; file writes through its own interface | context | #10 |
 | `internal/doctor` | doctor checks as data (status, message, fix); probes through its own interfaces | context | #10 |
-| `internal/daemon` | `up` and `down`: pid file, log file, waiting for `/status` | adapter | #10 |
+| `internal/daemon` | `up` and `down`: pid file, lifecycle lock, log file, waiting for `/status` | adapter | #10 |
 | `internal/dashboards`, `dashboards/` | build-time dashboard generator and its generated JSON | tooling | #11 |
 | `internal/problems` | workstream problem reports to log records | context | #16 |
 | `internal/stack` | local Docker-free backend for `ember up` | adapter | M3 |
