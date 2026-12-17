@@ -358,5 +358,6 @@ func (droidAdapter) Mapping() Mapping {
 		MCP:          droidMCPPattern,
 		NativeAllow:  strings.Fields("user.id organization.id model.id parent_session.id gen_ai.operation.name gen_ai.request.model gen_ai.response.model gen_ai.provider.name gen_ai.tool.type gen_ai.agent.name tool.category tool.runtime tool.succeeded session.autonomy_mode environment.type skill.location hook.event_name mcp.server terminal.type"),
 		OwnerKeys:    []string{"user.id"},
+		WaitTools:    []string{"AskUser", "ExitSpecMode"},
 	}
 }

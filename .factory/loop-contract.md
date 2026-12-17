@@ -13,6 +13,8 @@ Read by the Crucible loop agents (`implement-spec`, `verifier`). Keep it accurat
   cgo), `make lint` (`golangci-lint run`) and `make e2e` (`go test -count=1 -tags e2e ./e2e/...`). `make fmt` formats.
   When `builder-config.yaml` or a collector dependency changes: `make generate`, then commit the changed
   `cmd/ember/components.go`, `go.mod` and `go.sum` (CI fails if they differ from the generator output).
+  When `internal/dashboards` or an adapter's `Mapping` changes: `make dashboards`, then commit `dashboards/` (the
+  `internal/dashboards` tests and CI fail if it differs).
   Release targets and the 80 MiB size gate: `make dist` (five stripped binaries, a reproducible darwin-arm64 tarball
   and its SHA-256 checksum into `dist/`). Cross-builds
   fill the Go build cache by several GB; run `go clean -cache` afterwards on machines short of disk.

@@ -253,6 +253,7 @@ type Mapping struct {
     NativeAllow   []string            // native attribute keys that may leave the machine
     ContentKeys   []string            // native keys allowed only when privacy.content is true
     OwnerKeys     []string            // attributes naming the human or account that owns the run
+    WaitTools     []string            // native tool names that wait for a person; left out of tool durations
     Metrics       NativeMetrics       // native metric names the dashboards use
 }
 type NativeMetrics struct{ Cost, CostUnit string } // money cost metric and its unit, e.g. "USD"; empty if none
@@ -460,7 +461,7 @@ before the spawn span stays under the orchestrator's session span. The gateway n
   `model_usage_exhausted` failed, any other reason unknown, and no outcome after the last message completed. The POC
   fixture moves to `testdata/droid/`.
 - Mapping: `service.name` `cli`; `session.id`; tool call `gen_ai.tool.call.id`; tool name `gen_ai.tool.name`; tool span
-  `execute_tool `; owner `user.id`; MCP `^(.+?)___(.+)$` (Droid's hooks docs name MCP tools `<server>___<tool>`; the
+  `execute_tool `; owner `user.id`; wait tools `AskUser`, `ExitSpecMode` (both wait for the user's answer); MCP `^(.+?)___(.+)$` (Droid's hooks docs name MCP tools `<server>___<tool>`; the
   same form was observed in 197 `genai` executions); `NativeAllow`: `user.id`, `organization.id`, `model.id`,
   `parent_session.id`, `gen_ai.operation.name`, `gen_ai.request.model`, `gen_ai.response.model`, `gen_ai.provider.name`,
   `gen_ai.tool.type`, `gen_ai.agent.name`, `tool.category`, `tool.runtime`, `tool.succeeded`, `session.autonomy_mode`,
@@ -515,10 +516,13 @@ Generated Grafana JSON in `dashboards/` from `internal/dashboards/` (a build-tim
 - **Agent tree:** node graph from `ember_lineage` (work → workstream → orchestrator → agents → subagents), filterable
   by work id, harness and human; click-through to Tempo by TraceQL on `session.id`.
 - **Overview:** runs by kind, tool calls, errors, active humans, per harness and work id.
-- **Tools and MCP:** calls and error rate by tool and by MCP server and tool; durations from spans; log → trace links.
+- **Tools and MCP:** calls and error rate by tool and by MCP server and tool; durations from the `ember.tool.duration_ms`
+  of `ember.tool.call` log records (Tempo answers TraceQL metrics only over short windows), without adapters'
+  `WaitTools`; log → trace links.
 - **Cost:** tokens by type and model; credits and each adapter's money metric side by side, never converted.
 
-Queries use only §7's Prometheus names and adapters' `Mapping.Metrics`.
+Queries use only §7's Prometheus names and adapters' `Mapping.Metrics`, and Loki queries only §7's log events. A
+run counts in a range when its token or tool call sums grew in it. Every panel honours every filter its dashboard offers.
 
 ### 14. Local stack, install and release
 

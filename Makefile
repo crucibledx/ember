@@ -3,6 +3,7 @@
 #   make e2e                     end-to-end tests of the real binary (e2e/, build tag e2e)
 #   make fmt                     gofmt and goimports through golangci-lint
 #   make generate                regenerate cmd/ember/components.go, go.mod and go.sum from builder-config.yaml
+#   make dashboards              regenerate the Grafana dashboards in dashboards/ from internal/dashboards
 #   make dist [VERSION=x.y.z]    five binaries, a darwin-arm64 tarball and checksum, and the size gate
 #   make clean                   remove dist/ and build/
 
@@ -31,7 +32,7 @@ export MAX_BINARY_MIB VERSION
 BINARIES := $(foreach target,$(TARGETS),dist/ember_$(subst /,_,$(target))$(if $(filter windows/%,$(target)),.exe))
 
 .DEFAULT_GOAL := check
-.PHONY: check build vet test lint fmt e2e golangci-lint-version generate dist release-inputs clean FORCE
+.PHONY: check build vet test lint fmt e2e golangci-lint-version generate dashboards dist release-inputs clean FORCE
 
 check: build vet test lint e2e
 
@@ -73,6 +74,9 @@ generate:
 	cd build/ocb && $(GO) list -m -f '{{if and .Version (not .Main) (ne .Path "$(MODULE)")}}-require={{.Path}}@{{.Version}}{{end}}' all >../requirements.txt
 	xargs $(GO) mod edit <build/requirements.txt
 	$(GO) mod tidy
+
+dashboards:
+	$(GO) run ./internal/tools/dashboards dashboards
 
 dist: $(BINARIES)
 	$(GO) run ./internal/tools/binarysize "$$MAX_BINARY_MIB" $(BINARIES)
