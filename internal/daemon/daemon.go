@@ -22,14 +22,19 @@ const (
 	tailBytes = 64 << 10
 )
 
-// Paths are the files up writes under EMBER_HOME.
+// Paths are the files up writes under EMBER_HOME. Lock is the lifecycle lock that up and down hold while they read
+// and change the pid file.
 type Paths struct {
-	PID, Log string
+	PID, Log, Lock string
 }
 
-// PathsIn returns run/ember.pid and logs/ember.log under emberHome.
+// PathsIn returns run/ember.pid, logs/ember.log and run/ember.lock under emberHome.
 func PathsIn(emberHome string) Paths {
-	return Paths{PID: filepath.Join(emberHome, "run", "ember.pid"), Log: filepath.Join(emberHome, "logs", "ember.log")}
+	return Paths{
+		PID:  filepath.Join(emberHome, "run", "ember.pid"),
+		Log:  filepath.Join(emberHome, "logs", "ember.log"),
+		Lock: filepath.Join(emberHome, "run", "ember.lock"),
+	}
 }
 
 // Start is the command up runs and where it answers once it is ready.
@@ -67,8 +72,13 @@ func (e *StartError) Error() string {
 
 // Up starts s detached, logging to paths.Log, and returns once its status endpoint reports its pid. An Ember already
 // answering, whether up started it or not, is left running when it is the current user's; anything else holding
-// the status address is an error. A start that fails is stopped again.
+// the status address is an error. A start that fails is stopped again. It holds the lifecycle lock throughout.
 func Up(ctx context.Context, paths Paths, s Start) (Started, error) {
+	unlock, err := lockLifecycle(ctx, paths.Lock, "up", lifecycleWait(s.wait()))
+	if err != nil {
+		return Started{}, err
+	}
+	defer unlock()
 	if started, done, err := recorded(ctx, paths, s.wait()); done || err != nil {
 		return started, err
 	}
