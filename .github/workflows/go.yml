@@ -84,6 +84,39 @@ jobs:
       - name: gofmt
         run: test -z "$(git ls-files -z '*.go' | xargs -0 gofmt -l | tee /dev/stderr)"
 
+  promql:
+    name: dashboard queries (promtool)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - name: Prometheus version and tarball SHA-256 from the Makefile
+        id: prometheus
+        run: make -s prometheus-pin >> "$GITHUB_OUTPUT"
+      - name: Cache the Prometheus tarball
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/prometheus
+          key: prometheus-${{ steps.prometheus.outputs.version }}-linux-amd64-${{ steps.prometheus.outputs.sha256 }}
+      - name: Download, verify and unpack promtool
+        env:
+          VERSION: ${{ steps.prometheus.outputs.version }}
+          SHA256: ${{ steps.prometheus.outputs.sha256 }}
+        run: |
+          name="prometheus-$VERSION.linux-amd64"
+          tarball="$RUNNER_TEMP/prometheus/$name.tar.gz"
+          if [ ! -f "$tarball" ]; then
+            mkdir -p "$RUNNER_TEMP/prometheus"
+            curl -fsSL --retry 3 -o "$tarball" "https://github.com/prometheus/prometheus/releases/download/v$VERSION/$name.tar.gz"
+          fi
+          # Checked after a cache restore too: the pin, not the cache, decides what runs.
+          echo "$SHA256  $tarball" | sha256sum -c -
+          tar -xzf "$tarball" -C "$RUNNER_TEMP" --strip-components=1 "$name/promtool"
+      - name: make promql
+        run: make promql PROMTOOL="$RUNNER_TEMP/promtool"
+
   build:
     name: build release targets
     runs-on: ubuntu-latest

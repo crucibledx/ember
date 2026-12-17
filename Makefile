@@ -4,6 +4,7 @@
 #   make fmt                     gofmt and goimports through golangci-lint
 #   make generate                regenerate cmd/ember/components.go, go.mod and go.sum from builder-config.yaml
 #   make dashboards              regenerate the Grafana dashboards in dashboards/ from internal/dashboards
+#   make promql [PROMTOOL=path]  run the dashboard query scenarios with promtool (not part of check)
 #   make dist [VERSION=x.y.z]    five binaries, a darwin-arm64 tarball and checksum, and the size gate
 #   make clean                   remove dist/ and build/
 
@@ -11,6 +12,11 @@ GO ?= go
 GOLANGCI_LINT ?= golangci-lint
 # The one pin for golangci-lint: CI installs this version (make golangci-lint-version); use the same one locally.
 GOLANGCI_LINT_VERSION := v2.15.0
+# The one pin for promtool, which make promql runs: CI downloads this Prometheus release's linux-amd64 tarball and
+# checks it against this SHA-256 (make prometheus-pin). Locally, point PROMTOOL at the same version.
+PROMETHEUS_VERSION := 3.17.0
+PROMETHEUS_SHA256 := 9a73a05033c76ccec9dba2285eabdd897d347186908fa79417356f915fdb9427
+PROMTOOL ?= promtool
 
 MODULE := github.com/crucibledx/ember
 # The ocb release matching the component versions in builder-config.yaml.
@@ -32,7 +38,8 @@ export MAX_BINARY_MIB VERSION
 BINARIES := $(foreach target,$(TARGETS),dist/ember_$(subst /,_,$(target))$(if $(filter windows/%,$(target)),.exe))
 
 .DEFAULT_GOAL := check
-.PHONY: check build vet test lint fmt e2e golangci-lint-version generate dashboards dist release-inputs clean FORCE
+.PHONY: check build vet test lint fmt e2e golangci-lint-version prometheus-pin promql generate dashboards dist \
+	release-inputs clean FORCE
 
 check: build vet test lint e2e
 
@@ -59,6 +66,17 @@ e2e:
 
 golangci-lint-version:
 	@echo $(GOLANGCI_LINT_VERSION)
+
+# Lines for $GITHUB_OUTPUT.
+prometheus-pin:
+	@echo version=$(PROMETHEUS_VERSION)
+	@echo sha256=$(PROMETHEUS_SHA256)
+
+# Not part of check: it needs promtool, which is not a Go module. The scenarios run the committed dashboards' queries.
+promql:
+	$(GO) run ./internal/tools/promql dashboards internal/tools/promql/testdata/scenarios.yaml build/promql/tests.yaml
+	"$(PROMTOOL)" --version
+	"$(PROMTOOL)" test rules build/promql/tests.yaml
 
 # ocb creates only the last element of output_path, hence the mkdir. It resolves the collector's module graph in
 # build/ocb; the go list line pins the same versions here so this module builds exactly what the manifest names, then
