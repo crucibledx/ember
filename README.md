@@ -9,7 +9,7 @@ It works next to the harness's own telemetry and your observability backend and 
 off by default.
 
 > [!IMPORTANT]
-> Ember is a pre-release. [v0.1.0-alpha.2](https://github.com/crucibledx/ember/releases/tag/v0.1.0-alpha.2) is a
+> Ember is a pre-release. [v0.1.0-alpha.4](https://github.com/crucibledx/ember/releases/tag/v0.1.0-alpha.4) is a
 > preview for macOS on Apple silicon (darwin-arm64) only, and Droid is its only harness adapter. Commands, config keys
 > and emitted attributes can still change.
 
@@ -18,14 +18,14 @@ off by default.
   <img alt="Ember v1 architecture: harnesses on each machine send native OTLP and session files to an ember agent, which exports to your backend; other machines join through an optional gateway" src="https://github.com/crucibledx/assets/raw/main/ember/diagrams/light/ember-v1-architecture.svg">
 </picture>
 
-The diagram shows the full v1 design. Parts of it, such as the Claude Code adapter, the gateway and the dashboards,
+The diagram shows the full v1 design. Parts of it, such as the Claude Code adapter, the gateway and the local stack,
 are not released yet; see [Planned](#planned).
 
 ## What you get
 
-Four Grafana dashboards, generated into [`dashboards/`](dashboards/). They are on `main` and not in a release yet.
-Import the JSON into a Grafana that has your Prometheus data source; Agent tree and Tools and MCP also use Tempo and
-Loki. The screenshots below show a test workstream.
+Four Grafana dashboards, generated into [`dashboards/`](dashboards/). As of v0.1.0-alpha.4 they ship in the
+repository at the release tag, not in the release tarball. Import the JSON into a Grafana that has your Prometheus data
+source; Agent tree and Tools and MCP also use Tempo and Loki. The screenshots below show a test workstream.
 
 **Overview:** how many runs, tool calls, tool errors and tokens, per harness, kind of run, person and work item.
 
@@ -46,7 +46,7 @@ between units.
 
 ![Ember Cost dashboard: tokens and credits in the range, tokens by type and credits by harness over time, and tokens and credits by model and run](docs/images/dashboards/ember-cost.png)
 
-## What v0.1.0-alpha.2 includes
+## What v0.1.0-alpha.4 includes
 
 | Command | What it does |
 |---|---|
@@ -63,11 +63,11 @@ stack's loopback ports, so pass `--endpoint URL` with your own OTLP/HTTP backend
 
 ## Install
 
-Download `ember_0.1.0-alpha.2_darwin_arm64.tar.gz` and its `.sha256` file from the
-[release page](https://github.com/crucibledx/ember/releases/tag/v0.1.0-alpha.2), then:
+Download `ember_0.1.0-alpha.4_darwin_arm64.tar.gz` and its `.sha256` file from the
+[release page](https://github.com/crucibledx/ember/releases/tag/v0.1.0-alpha.4), then:
 
 ```sh
-VERSION=0.1.0-alpha.2
+VERSION=0.1.0-alpha.4
 shasum -a 256 -c "ember_${VERSION}_darwin_arm64.tar.gz.sha256" &&
   mkdir -p "$HOME/.local" &&
   tar -xzf "ember_${VERSION}_darwin_arm64.tar.gz" -C "$HOME/.local" &&
@@ -85,7 +85,6 @@ config, `ember setup`, `up`, `down` and `doctor`.
 Planned in the [Ember v1 spec](specs/0001-ember-v1.md) and not in any release yet:
 
 - a Claude Code adapter, human attribution and gateway mode for merging machines;
-- the Grafana dashboards in a release (they are on `main`, see [What you get](#what-you-get));
 - a local Prometheus, Tempo, Loki and Grafana stack started by `ember up`;
 - install scripts and release builds for macOS, Linux and Windows.
 
