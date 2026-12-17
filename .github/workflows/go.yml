@@ -81,6 +81,12 @@ jobs:
           git status --short
           git diff --exit-code
           test -z "$(git status --porcelain)"
+      - name: make generate drops go.mod replaces the manifest does not have
+        run: |
+          go mod edit -replace=golang.org/x/text=golang.org/x/text@"$(go list -m -f '{{.Version}}' golang.org/x/text)" \
+            -replace=example.com/gone@v1.0.0=example.com/gone@v1.0.1
+          make generate
+          git diff --exit-code
       - name: gofmt
         run: test -z "$(git ls-files -z '*.go' | xargs -0 gofmt -l | tee /dev/stderr)"
 

@@ -40,3 +40,9 @@ providers:
   - gomod: go.opentelemetry.io/collector/confmap/provider/envprovider v1.72.0
   - gomod: go.opentelemetry.io/collector/confmap/provider/fileprovider v1.72.0
   - gomod: go.opentelemetry.io/collector/confmap/provider/yamlprovider v1.72.0
+
+# Security fixes ahead of the collector release; make generate copies them into go.mod. Drop each one once the
+# components above require that version or later.
+replaces:
+  # GO-2026-7051 and GO-2026-7052; the v0.166.0 components require v0.63.0.
+  - golang.org/x/net => golang.org/x/net v0.64.0
