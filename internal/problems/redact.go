@@ -9,10 +9,11 @@ import (
 const Redacted = "[redacted]"
 
 // secrets are the credential shapes the report writer already rejects, plus email addresses. Writers are expected to
-// keep both out, so this is a second line of defence before a report leaves the machine.
+// keep both out, so this is a second line of defence before a report leaves the machine. A private key is replaced
+// through its END marker, or to the end of the text when that is missing, so no key material is left.
 var secrets = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)\b(gh[pousr]_[a-z0-9]{20,}|github_pat_[a-z0-9_]{20,}|xox[abeprs]-[a-z0-9-]{10,}|sk-[a-z0-9_-]{20,}|akia[0-9a-z]{16})`),
-	regexp.MustCompile(`(?i)-----begin [a-z ]*private key`),
+	regexp.MustCompile(`(?is)-----begin [a-z ]*private key.*?(?:-----end [a-z ]*private key-----|$)`),
 	regexp.MustCompile(`(?i)\bbearer [a-z0-9._~+/=-]{16,}`),
 	regexp.MustCompile(`(?i)hooks\.slack\.com/services/\S*`),
 	regexp.MustCompile(`(?i)[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}`),

@@ -54,11 +54,35 @@ func Logs(reports []Report, resource emit.Resource, runs Runs, now time.Time) pl
 	return out
 }
 
-// IsReport tells a problem report's record, on Ember's own resource, from other log records.
-func IsReport(resource pcommon.Resource, record plog.LogRecord) bool {
-	service, _ := resource.Attributes().Get("service.name")
-	event, _ := record.Attributes().Get("event.name")
-	return service.Str() == "ember" && event.Str() == Event
+// Admit tells whether a record on Ember's own resource is a valid problem report and, when it is, redacts its body
+// and text attributes in place. Any OTLP sender can set the labels, so a record earns the report's body exception
+// only by passing the same checks as a line of the reports file.
+func Admit(resource pcommon.Resource, record plog.LogRecord) bool {
+	attrs := record.Attributes()
+	text := func(m pcommon.Map, key string) string {
+		if value, ok := m.Get(key); ok && value.Type() == pcommon.ValueTypeStr {
+			return value.Str()
+		}
+		return ""
+	}
+	if text(resource.Attributes(), "service.name") != "ember" || text(attrs, "event.name") != Event ||
+		record.Body().Type() != pcommon.ValueTypeStr {
+		return false
+	}
+	fixed, ok := attrs.Get("ember.problem.fixed")
+	if !ok || fixed.Type() != pcommon.ValueTypeBool {
+		return false
+	}
+	r := Report{Workstream: text(attrs, "ember.problem.workstream"), Agent: text(attrs, "session.id"),
+		Kind: text(attrs, "ember.problem.kind"), Name: text(attrs, "ember.problem.name"), Summary: record.Body().Str(),
+		Fixed: fixed.Bool(), Fix: text(attrs, "ember.problem.fix"), Link: text(attrs, "ember.problem.link")}
+	if r.validate() != nil {
+		return false
+	}
+	r.Redact()
+	record.Body().SetStr(r.Summary)
+	putStrings(attrs, "ember.problem.name", r.Name, "ember.problem.fix", r.Fix, "ember.problem.link", r.Link)
+	return true
 }
 
 func putStrings(attrs pcommon.Map, pairs ...string) {

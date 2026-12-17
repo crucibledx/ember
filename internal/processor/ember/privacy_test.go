@@ -141,6 +141,12 @@ func TestPrivacy(t *testing.T) {
 		other := records.AppendEmpty()
 		other.Attributes().PutStr("event.name", "ember.other")
 		other.Body().SetStr(secret)
+		claimed := records.AppendEmpty()
+		records.At(0).CopyTo(claimed)
+		claimed.Body().SetStr(secret + "\n" + secret)
+		unredacted := records.AppendEmpty()
+		records.At(0).CopyTo(unredacted)
+		unredacted.Body().SetStr("mailed nazar@example.com")
 		if err := p.processLogs(context.Background(), logs); err != nil {
 			t.Fatal(err)
 		}
@@ -149,6 +155,12 @@ func TestPrivacy(t *testing.T) {
 		}
 		if got := records.At(1).Body().Str(); got != "ember.other" {
 			t.Errorf("other Ember log body = %q, want its event name", got)
+		}
+		if got := records.At(2).Body().Str(); got != problems.Event {
+			t.Errorf("an invalid record with a report's labels kept body %q, want its event name", got)
+		}
+		if got := records.At(3).Body().Str(); got != "mailed [redacted]" {
+			t.Errorf("a report sent over OTLP kept body %q, want it redacted", got)
 		}
 		for _, key := range []string{"ember.problem.workstream", "ember.problem.kind", "ember.problem.name", "ember.problem.fix", "ember.problem.fixed"} {
 			if _, ok := records.At(0).Attributes().Get(key); !ok {

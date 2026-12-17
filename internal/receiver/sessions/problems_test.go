@@ -217,11 +217,65 @@ func TestProblemTailReadsABacklogInChunks(t *testing.T) {
 
 func TestProblemTailSkipsAnOverlongLine(t *testing.T) {
 	f := newProblemFixture(t)
-	f.write(strings.Repeat("x", problemReadLimit+10)+"\n", problemReport("after", problemNow))
+	f.write(strings.Repeat("x", problemReadLimit)+problemReport("suffix", problemNow), problemReport("after", problemNow))
 	f.poll(f.tail(f.sink))
 	f.wantSent("after")
 }
 
+func TestProblemTailRetriesAFailedStateWrite(t *testing.T) {
+	f := newProblemFixture(t)
+	f.write(problemReport("a", problemNow))
+	tail := f.tail(f.sink)
+	f.poll(tail)
+	blocker := filepath.Join(f.home, "state")
+	if err := os.RemoveAll(blocker); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.append(problemReport("b", problemNow))
+	for range 2 {
+		if err := tail.Poll(context.Background()); err == nil {
+			t.Fatal("a poll whose state write failed returned no error")
+		}
+	}
+	f.wantSent("a", "b")
+	if err := os.Remove(blocker); err != nil {
+		t.Fatal(err)
+	}
+	f.poll(tail)
+	f.poll(f.tail(f.sink))
+	f.wantSent("a", "b")
+}
+func TestProblemTailSkipsAnOverlongLineAcrossRestarts(t *testing.T) {
+	f := newProblemFixture(t)
+	f.write(strings.Repeat("x", problemReadLimit))
+	f.poll(f.tail(f.sink))
+	f.append(problemReport("suffix", problemNow) + problemReport("after", problemNow))
+	f.poll(f.tail(f.sink))
+	f.wantSent("after")
+}
+
+func TestFirstLineIsEmptyUntilTheLineEnds(t *testing.T) {
+	f := newProblemFixture(t)
+	line := problemReport("a", problemNow)
+	for _, tc := range []struct {
+		content string
+		empty   bool
+	}{{line[:30], true}, {line, false}, {strings.Repeat("x", 5000), false}} {
+		f.write(tc.content)
+		file, err := os.Open(f.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		head, err := firstLine(file)
+		_ = file.Close()
+		if err != nil || (head == "") != tc.empty {
+			t.Errorf("%d bytes: head %q, err %v; want empty %v", len(tc.content), head, err, tc.empty)
+		}
+	}
+}
 func TestProblemTailJoinsTheAgentsRun(t *testing.T) {
 	f := newProblemFixture(t)
 	f.reg.Put(registry.Snapshot{Run: harness.Run{Harness: "fake", SessionID: "agent-1"}, WorkstreamID: "root-1",

@@ -1,6 +1,7 @@
 package problems
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -50,21 +51,60 @@ func TestLogs(t *testing.T) {
 		"event.name": Event, "session.id": "unknown", "ember.problem.workstream": "ember", "ember.problem.kind": "ci",
 		"ember.problem.name": "402", "ember.problem.fix": "rerun", "ember.problem.fixed": true,
 	})
-	if !IsReport(resource, first) {
-		t.Error("IsReport is false for a report")
-	}
-	other := plog.NewLogRecord()
-	other.Attributes().PutStr("event.name", "ember.tool")
-	if IsReport(resource, other) {
-		t.Error("IsReport is true for another Ember event")
-	}
-	harness := pcommon.NewResource()
-	harness.Attributes().PutStr("service.name", "fake")
-	if IsReport(harness, first) {
-		t.Error("IsReport is true for a record on a harness resource")
-	}
 }
 
+func TestAdmit(t *testing.T) {
+	report := Report{At: time.Now(), Workstream: "ember", Agent: "agent-1", Kind: "tool", Name: "n", Summary: "s", Fix: "f"}
+	record := func(edit func(plog.LogRecord)) (pcommon.Resource, plog.LogRecord) {
+		logs := Logs([]Report{report}, emit.Resource{}, func(string) (Run, bool) { return Run{}, false }, time.Now())
+		rl := logs.ResourceLogs().At(0)
+		r := rl.ScopeLogs().At(0).LogRecords().At(0)
+		edit(r)
+		return rl.Resource(), r
+	}
+	t.Run("a valid report is admitted and redacted", func(t *testing.T) {
+		resource, r := record(func(r plog.LogRecord) {
+			r.Body().SetStr("mailed nazar@example.com")
+			r.Attributes().PutStr("ember.problem.fix", "ask nazar@example.com")
+		})
+		if !Admit(resource, r) {
+			t.Fatal("a valid report was not admitted")
+		}
+		if fix, _ := r.Attributes().Get("ember.problem.fix"); r.Body().Str() != "mailed "+Redacted || fix.Str() != "ask "+Redacted {
+			t.Errorf("body %q, fix %q; want both redacted", r.Body().Str(), fix.Str())
+		}
+	})
+	for name, edit := range map[string]func(plog.LogRecord){
+		"another Ember event":   func(r plog.LogRecord) { r.Attributes().PutStr("event.name", "ember.tool") },
+		"no event name":         func(r plog.LogRecord) { r.Attributes().Remove("event.name") },
+		"a two-line body":       func(r plog.LogRecord) { r.Body().SetStr("one\ntwo") },
+		"a long body":           func(r plog.LogRecord) { r.Body().SetStr(strings.Repeat("x", 501)) },
+		"a map body":            func(r plog.LogRecord) { r.Body().SetEmptyMap() },
+		"no fixed":              func(r plog.LogRecord) { r.Attributes().Remove("ember.problem.fixed") },
+		"a string fixed":        func(r plog.LogRecord) { r.Attributes().PutStr("ember.problem.fixed", "false") },
+		"no kind":               func(r plog.LogRecord) { r.Attributes().Remove("ember.problem.kind") },
+		"an http link":          func(r plog.LogRecord) { r.Attributes().PutStr("ember.problem.link", "http://example.com") },
+		"a session id with a @": func(r plog.LogRecord) { r.Attributes().PutStr("session.id", "a@b") },
+	} {
+		t.Run(name+" is not admitted", func(t *testing.T) {
+			resource, r := record(edit)
+			if Admit(resource, r) {
+				t.Error("admitted")
+			}
+		})
+	}
+	t.Run("a report on a harness resource is not admitted", func(t *testing.T) {
+		resource, r := record(func(plog.LogRecord) {})
+		resource.Attributes().PutStr("service.name", "fake")
+		if Admit(resource, r) {
+			t.Error("admitted")
+		}
+		resource.Attributes().Remove("service.name")
+		if Admit(resource, r) {
+			t.Error("admitted without a service name")
+		}
+	})
+}
 func wantAttrs(t *testing.T, what string, got pcommon.Map, want map[string]any) {
 	t.Helper()
 	if got.Len() != len(want) {

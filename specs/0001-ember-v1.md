@@ -389,8 +389,9 @@ unknown fields are ignored. Each valid line made within `lookback` becomes one `
 resource: body the summary, time `at`, `WARN` (`INFO` once `fixed`), keys of §8.1. `ws` is the reporter's own label,
 not a root session id, so it goes in `ember.problem.workstream`; when `agent` is a run Ember knows, the record also
 gets that run's `ember.harness`, `ember.workstream.id` and `ember.work.id`. Credentials and email addresses in the text
-become `[redacted]`. Invalid lines are skipped and counted in the log, never echoed. Only complete lines are read;
-`state/problems.json` keeps the offset, saved after the records are accepted, and the file's first-line hash, so a
+become `[redacted]` (a private key through its END marker). Invalid lines are skipped and counted in the log, never
+echoed; a line longer than one 1 MiB read is skipped whole. Only complete lines are read; `state/problems.json` keeps
+the offset, saved after the records are accepted and retried until written, and the file's first-line hash, so a
 truncated or replaced file is read again from the start.
 
 ### 8. Privacy
@@ -404,7 +405,8 @@ truncated or replaced file is read again from the start.
   removed (codes stay). Span, event and scope names pass unchanged; neither harness documents content in them.
 - The exception is a problem report (§7), whose body is its summary whatever `privacy.content` says: the user opts in
   by setting `problems.file`, the reports are written to be shared and hold no prompts or tool content, and the
-  summary is redacted before it is sent.
+  summary is redacted before it is sent. Since any OTLP sender can set the labels, the processor keeps the body only
+  of a record that passes the same checks as a line of the file, and redacts it again.
 - Human ids follow `privacy.human_identity`: `hash` (default, `h1:` + `hex(hmac_sha256(key, id))[:16]`), `plain`, or
   `off`. The key is one per deployment, shared by every agent and gateway sending to one backend: `setup` takes it,
   first found, from `EMBER_HASH_KEY` in the environment, `--hash-key-file FILE`, or the key already in `export.env`, and

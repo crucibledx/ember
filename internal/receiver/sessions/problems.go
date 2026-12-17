@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -26,12 +27,14 @@ import (
 const problemReadLimit = 1 << 20
 
 // problemState is state/problems.json: how far the reports file has been sent. Head identifies the file by its
-// first line, so a replaced file is read from the start.
+// first line, so a replaced file is read from the start. MidLine says the offset is inside an overlong line, whose
+// rest is skipped up to its newline.
 type problemState struct {
 	Version int    `json:"version"`
 	File    string `json:"file"`
 	Offset  int64  `json:"offset"`
 	Head    string `json:"head"`
+	MidLine bool   `json:"mid_line,omitempty"`
 }
 
 // problemTail sends each new line of the workstream problem reports file as a log record.
@@ -45,6 +48,9 @@ type problemTail struct {
 	now        func() time.Time
 	log        *zap.Logger
 	state      *problemState
+	// unsaved is set while state holds an accepted chunk that state/problems.json does not, so the write is retried
+	// on the next poll even when nothing new arrives.
+	unsaved bool
 }
 
 // homeRelative returns the rest of a path that starts with ~ and a separator.
@@ -76,6 +82,11 @@ func (t *problemTail) Poll(ctx context.Context) error {
 		}
 		t.state = &state
 	}
+	if t.unsaved {
+		if err := t.save(); err != nil {
+			return err
+		}
+	}
 	file, err := os.Open(t.path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -99,7 +110,7 @@ func (t *problemTail) Poll(ctx context.Context) error {
 	}
 	if info.Size() < t.state.Offset || t.state.Offset > 0 && head != t.state.Head {
 		t.log.Info("problem reports file was replaced, reading it from the start")
-		t.state.Offset = 0
+		t.state.Offset, t.state.MidLine = 0, false
 	}
 	for ctx.Err() == nil && t.state.Offset < info.Size() {
 		read, err := t.send(ctx, file, head)
@@ -115,7 +126,7 @@ func (t *problemTail) Poll(ctx context.Context) error {
 func (t *problemTail) send(ctx context.Context, file *os.File, head string) (int64, error) {
 	chunk := io.NewSectionReader(file, t.state.Offset, problemReadLimit)
 	since := t.now().Add(-t.lookback)
-	batch, err := problems.Scan(chunk, problemReadLimit, since)
+	batch, err := problems.Scan(chunk, problemReadLimit, since, t.state.MidLine)
 	if err != nil {
 		return 0, fmt.Errorf("read problem reports: %w", err)
 	}
@@ -133,11 +144,19 @@ func (t *problemTail) send(ctx context.Context, file *os.File, head string) (int
 		}
 	}
 	t.state.Offset += batch.Consumed
-	t.state.Head = head
-	if err := saveProblemState(t.home, *t.state); err != nil {
+	t.state.Head, t.state.MidLine, t.unsaved = head, batch.MidLine, true
+	if err := t.save(); err != nil {
 		return 0, err
 	}
 	return batch.Consumed, nil
+}
+
+func (t *problemTail) save() error {
+	if err := saveProblemState(t.home, *t.state); err != nil {
+		return err
+	}
+	t.unsaved = false
+	return nil
 }
 
 // run finds the agent's run under any harness, so the report carries that run's workstream and work ids.
@@ -160,13 +179,13 @@ func firstLine(file *os.File) (string, error) {
 	if err != nil && !errors.Is(err, io.EOF) {
 		return "", err
 	}
-	buf = buf[:n]
-	if i := strings.IndexByte(string(buf), '\n'); i >= 0 {
-		buf = buf[:i+1]
+	line := buf[:n]
+	if i := bytes.IndexByte(line, '\n'); i >= 0 {
+		line = line[:i+1]
 	} else if n < len(buf) {
 		return "", nil
 	}
-	sum := sha256.Sum256(buf)
+	sum := sha256.Sum256(line)
 	return hex.EncodeToString(sum[:]), nil
 }
 
