@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
+	"github.com/crucibledx/ember/internal/config"
 	"github.com/crucibledx/ember/internal/harness"
 )
 
@@ -90,10 +92,10 @@ func (q promQL) native(metric string) string {
 	return q.sel(metric, q.lineageOnly()...)
 }
 
-// lineageStep is the resolution at which runs finds each lineage label set's newest sample before the last minute. It
-// is below Prometheus's five-minute lookback, so every sample is seen; the newest samples come from an instant
-// selector at the window's end, which a subquery's steps, aligned to whole minutes, can miss.
-const lineageStep = "1m"
+// subqueryStep is the resolution at which a subquery finds a series' newest sample in a range. It is below
+// Prometheus's five-minute lookback, so every sample is seen; samples in the last step before the range's end come
+// from a selector at that end instead, which a subquery's steps, aligned to whole minutes, can miss.
+const subqueryStep = "1m"
 
 // runs is one series of value 1 per run seen in window, carrying the given labels of the run's newest lineage and
 // kept only when that lineage matches the lineage matchers in where. A run's lineage changes labels over its life
@@ -110,7 +112,7 @@ func (q promQL) runs(window string, where []string, labels ...string) string {
 	by := strings.Join(keep, ", ")
 	lineage := q.sel(lineageMetric)
 	newest := fmt.Sprintf("topk by (%s) (1, max by (%s) (timestamp(%s) or max_over_time(timestamp(%s)[%s:%s])))",
-		labelSession, by, lineage, lineage, window, lineageStep)
+		labelSession, by, lineage, lineage, window, subqueryStep)
 	if len(matchers) > 0 {
 		newest = fmt.Sprintf("(%s and on (%s) last_over_time(%s[%s]))", newest, by, q.sel(lineageMetric, matchers...), window)
 	}
@@ -127,9 +129,10 @@ func (q promQL) joined(expr, window string, join ...string) string {
 		expr, labelSession, strings.Join(join, ", "), q.runs(window, nil, join...))
 }
 
-// before is how far back growth looks for a series' last point before a window. Ember sends an open run's sums every
-// poll, well within it, and a closed run that reopens gets a baseline point instead.
-const before = "5m"
+// before is how far back growth looks for a series' last point before a window: twice the longest poll the config
+// accepts, so an open run's previous poll is always found, and so is a point from before a collection gap up to that
+// long. A closed run that reopens gets a baseline point instead.
+var before = fmt.Sprintf("%dm", int(2*config.MaxPoll/time.Minute))
 
 // increase is how much metric grew inside window, per series: its last value in the window less its last value
 // before the window, or less its first value in the window for a series that starts there. Unlike increase(),
@@ -139,8 +142,9 @@ const before = "5m"
 // window counts and a backfilled run's history, which arrives without one, does not.
 func (q promQL) increase(metric, window string, extra ...string) string {
 	s := q.sel(metric, extra...)
-	return fmt.Sprintf("clamp_min(max_over_time(%[1]s[%[2]s]) - (last_over_time(%[1]s[%[3]s] offset %[2]s) or "+
-		"min_over_time(%[1]s[%[2]s])), 0)", s, window, before)
+	last := fmt.Sprintf("(last_over_time(%[1]s[%[3]s] offset %[2]s) or last_over_time(%[1]s[%[4]s:%[3]s] offset %[2]s))",
+		s, window, subqueryStep, before)
+	return fmt.Sprintf("clamp_min(max_over_time(%[1]s[%[2]s]) - (%[3]s or min_over_time(%[1]s[%[2]s])), 0)", s, window, last)
 }
 
 // growth is how much metric grew inside window under the dashboard's filters, summed by the given labels.
