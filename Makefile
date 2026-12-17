@@ -79,8 +79,9 @@ promql:
 	"$(PROMTOOL)" test rules build/promql/tests.yaml
 
 # ocb creates only the last element of output_path, hence the mkdir. It resolves the collector's module graph in
-# build/ocb; the go list lines drop every replace in go.mod, then pin the same versions here and the manifest's
-# versioned replaces, so this module builds exactly what the manifest names; tidy drops what Ember does not import.
+# build/ocb. The awk line drops every replace in go.mod, as go mod edit -json lists them; the go list line then pins
+# the same versions here and the manifest's versioned replaces, so this module builds exactly what the manifest names;
+# tidy drops what Ember does not import.
 generate:
 	rm -rf build/ocb build/mdatagen
 	mkdir -p build/mdatagen
@@ -89,7 +90,9 @@ generate:
 	$(GO) run go.opentelemetry.io/collector/cmd/builder@$(OCB_VERSION) --config builder-config.yaml --skip-compilation
 	cp build/ocb/components.go cmd/ember/components.go
 	gofmt -w cmd/ember/components.go
-	$(GO) list -m -f '{{if .Replace}}-dropreplace={{.Path}}{{end}}' all >build/requirements.txt
+	$(GO) mod edit -json | awk '/"Old": \{/ {old = 1; next} old && /"Path"/ {split($$0, f, "\""); p = f[4]; next} \
+		old && /"Version"/ {split($$0, f, "\""); p = p "@" f[4]; next} old && /\}/ {print "-dropreplace=" p; old = 0}' \
+		>build/requirements.txt
 	cd build/ocb && $(GO) list -m -f '{{if and .Version (not .Main) (ne .Path "$(MODULE)")}}-require={{.Path}}@{{.Version}}{{with .Replace}}{{if .Version}} -replace={{$$.Path}}={{.Path}}@{{.Version}}{{end}}{{end}}{{end}}' all >>../requirements.txt
 	xargs $(GO) mod edit <build/requirements.txt
 	$(GO) mod tidy
