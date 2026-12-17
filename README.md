@@ -21,6 +21,31 @@ off by default.
 The diagram shows the full v1 design. Parts of it, such as the Claude Code adapter, the gateway and the dashboards,
 are not released yet; see [Planned](#planned).
 
+## What you get
+
+Four Grafana dashboards, generated into [`dashboards/`](dashboards/). They are on `main` and not in a release yet.
+Import the JSON into a Grafana that has your Prometheus data source; Agent tree and Tools and MCP also use Tempo and
+Loki. The screenshots below show a test workstream.
+
+**Overview:** how many runs, tool calls, tool errors and tokens, per harness, kind of run, person and work item.
+
+![Ember Overview dashboard: runs, tool calls, tool errors, error rate, tokens and people in the range, with runs and tool calls over time and tables by harness, person and work item](docs/images/dashboards/ember-overview.png)
+
+**Agent tree:** what ran under each work item and workstream, from orchestrator to agents and subagents, which runs
+are working now and which failed.
+
+![Ember Agent tree dashboard: run counts, workstreams and failed runs, with the trace tree of one run from orchestrator through agents and subagents](docs/images/dashboards/ember-agent-tree.png)
+
+**Tools and MCP:** which tools and MCP servers are called, how often they fail, which are slowest, and the failed and
+slow calls themselves.
+
+![Ember Tools and MCP dashboard: tool and MCP call and error counts, calls and error rate by tool, slowest tools at p95, calls by MCP server and tool, and tables of failed and slow tool calls](docs/images/dashboards/ember-tools-mcp.png)
+
+**Cost:** tokens by type and model, and credits or each harness's own money metric by model and run, never converted
+between units.
+
+![Ember Cost dashboard: tokens and credits in the range, tokens by type and credits by harness over time, and tokens and credits by model and run](docs/images/dashboards/ember-cost.png)
+
 ## What v0.1.0-alpha.2 includes
 
 | Command | What it does |
@@ -60,7 +85,7 @@ config, `ember setup`, `up`, `down` and `doctor`.
 Planned in the [Ember v1 spec](specs/0001-ember-v1.md) and not in any release yet:
 
 - a Claude Code adapter, human attribution and gateway mode for merging machines;
-- Grafana dashboards: Agent tree, Overview, Tools and MCP, and Cost;
+- the Grafana dashboards in a release (they are on `main`, see [What you get](#what-you-get));
 - a local Prometheus, Tempo, Loki and Grafana stack started by `ember up`;
 - install scripts and release builds for macOS, Linux and Windows.
 
