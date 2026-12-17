@@ -9,9 +9,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/prometheus/otlptranslator"
 
+	"github.com/crucibledx/ember/internal/config"
 	"github.com/crucibledx/ember/internal/dashboards"
 	"github.com/crucibledx/ember/internal/harness"
 	"github.com/crucibledx/ember/internal/harness/harnesstest"
@@ -242,6 +244,29 @@ func TestGrowthIsNotExtrapolated(t *testing.T) {
 		for _, q := range board.queries() {
 			if q.source == "prometheus" && extrapolating.MatchString(q.expr) {
 				t.Errorf("%s %q extrapolates growth: %s", name, q.panel, q.expr)
+			}
+		}
+	}
+}
+
+// A run's previous point can be a whole poll before a window starts, so growth looks for it further back than the
+// longest poll the config accepts, or a slowly polled run's growth is undercounted.
+func TestGrowthLooksBackPastTheLongestPoll(t *testing.T) {
+	baseline := regexp.MustCompile(`last_over_time\([a-z_]+\{[^}]*\}\[(\d+m):1m\] offset `)
+	for name, board := range generate(t, harness.Adapters()) {
+		for _, q := range board.queries() {
+			offsets := strings.Count(q.expr, " offset ")
+			if q.source != "prometheus" || offsets == 0 {
+				continue
+			}
+			found := baseline.FindAllStringSubmatch(q.expr, -1)
+			if 2*len(found) != offsets {
+				t.Errorf("%s %q looks for a previous point only nearby: %s", name, q.panel, q.expr)
+			}
+			for _, m := range found {
+				if d, err := time.ParseDuration(m[1]); err != nil || d <= config.MaxPoll {
+					t.Errorf("%s %q looks back %s, not past the longest poll %v", name, q.panel, m[1], config.MaxPoll)
+				}
 			}
 		}
 	}

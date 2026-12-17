@@ -229,6 +229,9 @@ func (v *validator) sessions(s Sessions) {
 			v.fail(d.key, "must be greater than zero, e.g. 5s")
 		}
 	}
+	if s.Poll > MaxPoll {
+		v.fail("sessions.poll", "must be at most %v, e.g. 5s", MaxPoll)
+	}
 	if s.NativeGrace < 0 {
 		v.fail("sessions.native_grace", "must not be negative, e.g. 2m")
 	}
