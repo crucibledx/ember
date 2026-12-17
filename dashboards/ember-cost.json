@@ -1,0 +1,671 @@
+{
+  "uid": "ember-cost",
+  "title": "Ember · Cost",
+  "description": "Tokens by type and model; credits and each harness's money metric, never converted.",
+  "tags": [
+    "ember"
+  ],
+  "timezone": "browser",
+  "editable": true,
+  "graphTooltip": 1,
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "fiscalYearStartMonth": 0,
+  "refresh": "5m",
+  "schemaVersion": 42,
+  "panels": [
+    {
+      "type": "text",
+      "title": "How to read",
+      "transparent": false,
+      "gridPos": {
+        "h": 4,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "repeatDirection": "h",
+      "options": {
+        "mode": "markdown",
+        "content": "A run counts in the range when it used tokens or called a tool in it. Counts and sums are growth\ninside the range, so a run reopened after a pause counts only its new work. An empty panel shows No data, not zero. A\nrun's status is `unknown` when its harness does not report how it ended. Credits and each harness's own money metric are shown side by side and never converted\ninto each other. A harness that reports usage without the model shows it under model `unknown`."
+      }
+    },
+    {
+      "type": "row",
+      "collapsed": false,
+      "title": "In the range",
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 4
+      },
+      "id": 0,
+      "panels": []
+    },
+    {
+      "type": "stat",
+      "targets": [
+        {
+          "expr": "sum(clamp_min(max_over_time(ember_usage_tokens_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range]) - ((last_over_time(ember_usage_tokens_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[1m] offset $__range) or last_over_time(ember_usage_tokens_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[60m:1m] offset $__range)) or min_over_time(ember_usage_tokens_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range])), 0) * on (session_id) group_left () ((topk by (session_id) (1, max by (session_id, ember_human_started_by, ember_agent_kind) (timestamp(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}) or max_over_time(timestamp(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"})[$__range:1m]))) and on (session_id, ember_human_started_by, ember_agent_kind) last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\",ember_agent_kind=~\"$kind\"}[$__range])) * 0 + 1))",
+          "instant": true,
+          "legendFormat": "",
+          "range": false
+        }
+      ],
+      "title": "Tokens",
+      "description": "Tokens of every type used in the range.",
+      "transparent": false,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 0,
+        "y": 5
+      },
+      "repeatDirection": "h",
+      "options": {
+        "graphMode": "none",
+        "colorMode": "none",
+        "justifyMode": "auto",
+        "textMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "percentChangeColorMode": "standard",
+        "orientation": ""
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "decimals": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "stat",
+      "targets": [
+        {
+          "expr": "sum(clamp_min(max_over_time(ember_usage_credits_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range]) - ((last_over_time(ember_usage_credits_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[1m] offset $__range) or last_over_time(ember_usage_credits_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[60m:1m] offset $__range)) or min_over_time(ember_usage_credits_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range])), 0) * on (session_id) group_left () ((topk by (session_id) (1, max by (session_id, ember_human_started_by, ember_agent_kind) (timestamp(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}) or max_over_time(timestamp(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"})[$__range:1m]))) and on (session_id, ember_human_started_by, ember_agent_kind) last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\",ember_agent_kind=~\"$kind\"}[$__range])) * 0 + 1))",
+          "instant": true,
+          "legendFormat": "",
+          "range": false
+        }
+      ],
+      "title": "Credits",
+      "description": "Credits used in the range, for harnesses that report credits.",
+      "transparent": false,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 4,
+        "y": 5
+      },
+      "repeatDirection": "h",
+      "options": {
+        "graphMode": "none",
+        "colorMode": "none",
+        "justifyMode": "auto",
+        "textMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "percentChangeColorMode": "standard",
+        "orientation": ""
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "decimals": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "row",
+      "collapsed": false,
+      "title": "Over time",
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 9
+      },
+      "id": 0,
+      "panels": []
+    },
+    {
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum by (gen_ai_token_type) (clamp_min(max_over_time(ember_usage_tokens_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__interval]) - ((last_over_time(ember_usage_tokens_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[1m] offset $__interval) or last_over_time(ember_usage_tokens_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[60m:1m] offset $__interval)) or min_over_time(ember_usage_tokens_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__interval])), 0) * on (session_id) group_left () ((topk by (session_id) (1, max by (session_id, ember_human_started_by, ember_agent_kind) (timestamp(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}) or max_over_time(timestamp(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"})[$__interval:1m]))) and on (session_id, ember_human_started_by, ember_agent_kind) last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\",ember_agent_kind=~\"$kind\"}[$__interval])) * 0 + 1))",
+          "instant": false,
+          "legendFormat": "{{gen_ai_token_type}}",
+          "range": true
+        }
+      ],
+      "title": "Tokens by type",
+      "description": "Tokens used in each interval.",
+      "transparent": false,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 10
+      },
+      "repeatDirection": "h",
+      "interval": "5m",
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "decimals": 0,
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "stacking": {
+              "mode": "normal"
+            }
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum by (ember_harness) (clamp_min(max_over_time(ember_usage_credits_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__interval]) - ((last_over_time(ember_usage_credits_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[1m] offset $__interval) or last_over_time(ember_usage_credits_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[60m:1m] offset $__interval)) or min_over_time(ember_usage_credits_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__interval])), 0) * on (session_id) group_left () ((topk by (session_id) (1, max by (session_id, ember_human_started_by, ember_agent_kind) (timestamp(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}) or max_over_time(timestamp(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"})[$__interval:1m]))) and on (session_id, ember_human_started_by, ember_agent_kind) last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\",ember_agent_kind=~\"$kind\"}[$__interval])) * 0 + 1))",
+          "instant": false,
+          "legendFormat": "{{ember_harness}}",
+          "range": true
+        }
+      ],
+      "title": "Credits by harness",
+      "description": "Credits used in each interval.",
+      "transparent": false,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 10
+      },
+      "repeatDirection": "h",
+      "interval": "5m",
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "decimals": 0,
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "stacking": {
+              "mode": "normal"
+            }
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "row",
+      "collapsed": false,
+      "title": "By model and run",
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 18
+      },
+      "id": 0,
+      "panels": []
+    },
+    {
+      "type": "bargauge",
+      "targets": [
+        {
+          "expr": "sum by (gen_ai_request_model) (clamp_min(max_over_time(ember_usage_tokens_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range]) - ((last_over_time(ember_usage_tokens_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[1m] offset $__range) or last_over_time(ember_usage_tokens_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[60m:1m] offset $__range)) or min_over_time(ember_usage_tokens_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range])), 0) * on (session_id) group_left () ((topk by (session_id) (1, max by (session_id, ember_human_started_by, ember_agent_kind) (timestamp(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}) or max_over_time(timestamp(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"})[$__range:1m]))) and on (session_id, ember_human_started_by, ember_agent_kind) last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\",ember_agent_kind=~\"$kind\"}[$__range])) * 0 + 1)) \u003e 0",
+          "instant": true,
+          "legendFormat": "{{gen_ai_request_model}}",
+          "range": false
+        }
+      ],
+      "title": "Tokens by model",
+      "description": "Tokens used in the range per model.",
+      "transparent": false,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 8,
+        "x": 0,
+        "y": 19
+      },
+      "repeatDirection": "h",
+      "options": {
+        "displayMode": "basic",
+        "valueMode": "text",
+        "namePlacement": "left",
+        "showUnfilled": true,
+        "sizing": "manual",
+        "minVizWidth": 8,
+        "minVizHeight": 16,
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false,
+          "calcs": []
+        },
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "maxVizHeight": 24,
+        "orientation": "horizontal"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "displayName": "${__series.name}",
+          "unit": "locale",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "bargauge",
+      "targets": [
+        {
+          "expr": "sum by (gen_ai_request_model, gen_ai_token_type) (clamp_min(max_over_time(ember_usage_tokens_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range]) - ((last_over_time(ember_usage_tokens_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[1m] offset $__range) or last_over_time(ember_usage_tokens_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[60m:1m] offset $__range)) or min_over_time(ember_usage_tokens_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range])), 0) * on (session_id) group_left () ((topk by (session_id) (1, max by (session_id, ember_human_started_by, ember_agent_kind) (timestamp(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}) or max_over_time(timestamp(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"})[$__range:1m]))) and on (session_id, ember_human_started_by, ember_agent_kind) last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\",ember_agent_kind=~\"$kind\"}[$__range])) * 0 + 1)) \u003e 0",
+          "instant": true,
+          "legendFormat": "{{gen_ai_request_model}} {{gen_ai_token_type}}",
+          "range": false
+        }
+      ],
+      "title": "Tokens by model and type",
+      "description": "Tokens used in the range per model and token type.",
+      "transparent": false,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 8,
+        "x": 8,
+        "y": 19
+      },
+      "repeatDirection": "h",
+      "options": {
+        "displayMode": "basic",
+        "valueMode": "text",
+        "namePlacement": "left",
+        "showUnfilled": true,
+        "sizing": "manual",
+        "minVizWidth": 8,
+        "minVizHeight": 16,
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false,
+          "calcs": []
+        },
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "maxVizHeight": 24,
+        "orientation": "horizontal"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "displayName": "${__series.name}",
+          "unit": "locale",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "bargauge",
+      "targets": [
+        {
+          "expr": "sum by (gen_ai_request_model) (clamp_min(max_over_time(ember_usage_credits_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range]) - ((last_over_time(ember_usage_credits_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[1m] offset $__range) or last_over_time(ember_usage_credits_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[60m:1m] offset $__range)) or min_over_time(ember_usage_credits_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range])), 0) * on (session_id) group_left () ((topk by (session_id) (1, max by (session_id, ember_human_started_by, ember_agent_kind) (timestamp(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}) or max_over_time(timestamp(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"})[$__range:1m]))) and on (session_id, ember_human_started_by, ember_agent_kind) last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\",ember_agent_kind=~\"$kind\"}[$__range])) * 0 + 1)) \u003e 0",
+          "instant": true,
+          "legendFormat": "{{gen_ai_request_model}}",
+          "range": false
+        }
+      ],
+      "title": "Credits by model",
+      "description": "Credits used in the range per model.",
+      "transparent": false,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 8,
+        "x": 16,
+        "y": 19
+      },
+      "repeatDirection": "h",
+      "options": {
+        "displayMode": "basic",
+        "valueMode": "text",
+        "namePlacement": "left",
+        "showUnfilled": true,
+        "sizing": "manual",
+        "minVizWidth": 8,
+        "minVizHeight": 16,
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false,
+          "calcs": []
+        },
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "maxVizHeight": 24,
+        "orientation": "horizontal"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "displayName": "${__series.name}",
+          "unit": "locale",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "table",
+      "targets": [
+        {
+          "expr": "(sum by (session_id) (clamp_min(max_over_time(ember_usage_tokens_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range]) - ((last_over_time(ember_usage_tokens_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[1m] offset $__range) or last_over_time(ember_usage_tokens_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[60m:1m] offset $__range)) or min_over_time(ember_usage_tokens_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range])), 0)) \u003e 0 or sum by (session_id) (clamp_min(max_over_time(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range]) - ((last_over_time(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[1m] offset $__range) or last_over_time(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[60m:1m] offset $__range)) or min_over_time(ember_tool_calls_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range])), 0)) \u003e 0) * on (session_id) group_left (gen_ai_agent_name, ember_agent_kind, ember_harness, ember_work_id, ember_human_started_by) ((topk by (session_id) (1, max by (session_id, gen_ai_agent_name, ember_agent_kind, ember_harness, ember_work_id, ember_human_started_by) (timestamp(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}) or max_over_time(timestamp(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"})[$__range:1m]))) and on (session_id, gen_ai_agent_name, ember_agent_kind, ember_harness, ember_work_id, ember_human_started_by) last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\",ember_agent_kind=~\"$kind\"}[$__range])) * 0 + 1)",
+          "format": "table",
+          "instant": true,
+          "range": false,
+          "refId": "runs"
+        },
+        {
+          "expr": "sum by (session_id) (clamp_min(max_over_time(ember_usage_tokens_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range]) - ((last_over_time(ember_usage_tokens_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[1m] offset $__range) or last_over_time(ember_usage_tokens_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[60m:1m] offset $__range)) or min_over_time(ember_usage_tokens_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range])), 0) * on (session_id) group_left () ((topk by (session_id) (1, max by (session_id, ember_human_started_by, ember_agent_kind) (timestamp(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}) or max_over_time(timestamp(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"})[$__range:1m]))) and on (session_id, ember_human_started_by, ember_agent_kind) last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\",ember_agent_kind=~\"$kind\"}[$__range])) * 0 + 1)) \u003e 0",
+          "format": "table",
+          "instant": true,
+          "range": false,
+          "refId": "tokens"
+        },
+        {
+          "expr": "sum by (session_id) (clamp_min(max_over_time(ember_usage_credits_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range]) - ((last_over_time(ember_usage_credits_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[1m] offset $__range) or last_over_time(ember_usage_credits_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[60m:1m] offset $__range)) or min_over_time(ember_usage_credits_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}[$__range])), 0) * on (session_id) group_left () ((topk by (session_id) (1, max by (session_id, ember_human_started_by, ember_agent_kind) (timestamp(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"}) or max_over_time(timestamp(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\"})[$__range:1m]))) and on (session_id, ember_human_started_by, ember_agent_kind) last_over_time(ember_lineage{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\",ember_agent_kind=~\"$kind\"}[$__range])) * 0 + 1)) \u003e 0",
+          "format": "table",
+          "instant": true,
+          "range": false,
+          "refId": "credits"
+        }
+      ],
+      "title": "Usage by run",
+      "description": "Runs that worked in the range, with the tokens and credits they used in it.",
+      "transparent": false,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 28
+      },
+      "repeatDirection": "h",
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": {
+              "Value #credits": 7,
+              "Value #tokens": 6,
+              "ember_agent_kind": 2,
+              "ember_harness": 3,
+              "ember_human_started_by": 5,
+              "ember_work_id": 4,
+              "gen_ai_agent_name": 1,
+              "session_id": 0
+            },
+            "renameByName": {
+              "Value #credits": "Credits",
+              "Value #tokens": "Tokens",
+              "ember_agent_kind": "Kind",
+              "ember_harness": "Harness",
+              "ember_human_started_by": "Started by",
+              "ember_work_id": "Work item",
+              "gen_ai_agent_name": "Agent",
+              "session_id": "Session"
+            }
+          }
+        },
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "include": {
+              "names": [
+                "Session",
+                "Agent",
+                "Kind",
+                "Harness",
+                "Work item",
+                "Started by",
+                "Tokens",
+                "Credits"
+              ]
+            }
+          }
+        }
+      ],
+      "options": {
+        "frameIndex": 0,
+        "showHeader": true,
+        "showTypeIcons": false,
+        "sortBy": [
+          {
+            "displayName": "Tokens",
+            "desc": true
+          }
+        ],
+        "footer": {
+          "show": false,
+          "reducer": null,
+          "countRows": false
+        },
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "decimals": 0,
+          "custom": {
+            "align": "auto",
+            "inspect": false
+          }
+        },
+        "overrides": []
+      }
+    }
+  ],
+  "templating": {
+    "list": [
+      {
+        "type": "datasource",
+        "name": "ds_prom",
+        "label": "Prometheus",
+        "skipUrlSync": false,
+        "query": "prometheus",
+        "multi": false,
+        "allowCustomValue": true,
+        "includeAll": false,
+        "auto": false,
+        "auto_min": "10s",
+        "auto_count": 30
+      },
+      {
+        "type": "query",
+        "name": "harness",
+        "label": "Harness",
+        "skipUrlSync": false,
+        "query": "label_values(ember_lineage, ember_harness)",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${ds_prom}"
+        },
+        "multi": true,
+        "allowCustomValue": true,
+        "refresh": 2,
+        "sort": 1,
+        "includeAll": true,
+        "allValue": ".*",
+        "auto": false,
+        "auto_min": "10s",
+        "auto_count": 30,
+        "definition": "label_values(ember_lineage, ember_harness)"
+      },
+      {
+        "type": "query",
+        "name": "work_id",
+        "label": "Work item",
+        "skipUrlSync": false,
+        "query": "label_values(ember_lineage, ember_work_id)",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${ds_prom}"
+        },
+        "multi": true,
+        "allowCustomValue": true,
+        "refresh": 2,
+        "sort": 1,
+        "includeAll": true,
+        "allValue": ".*",
+        "auto": false,
+        "auto_min": "10s",
+        "auto_count": 30,
+        "definition": "label_values(ember_lineage, ember_work_id)"
+      },
+      {
+        "type": "query",
+        "name": "human",
+        "label": "Started by",
+        "skipUrlSync": false,
+        "query": "label_values(ember_lineage, ember_human_started_by)",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${ds_prom}"
+        },
+        "multi": true,
+        "allowCustomValue": true,
+        "refresh": 2,
+        "sort": 1,
+        "includeAll": true,
+        "allValue": ".*",
+        "auto": false,
+        "auto_min": "10s",
+        "auto_count": 30,
+        "definition": "label_values(ember_lineage, ember_human_started_by)"
+      },
+      {
+        "type": "query",
+        "name": "kind",
+        "label": "Kind",
+        "skipUrlSync": false,
+        "query": "label_values(ember_lineage, ember_agent_kind)",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${ds_prom}"
+        },
+        "multi": true,
+        "allowCustomValue": true,
+        "refresh": 2,
+        "sort": 1,
+        "includeAll": true,
+        "allValue": ".*",
+        "auto": false,
+        "auto_min": "10s",
+        "auto_count": 30,
+        "definition": "label_values(ember_lineage, ember_agent_kind)"
+      }
+    ]
+  },
+  "annotations": {}
+}

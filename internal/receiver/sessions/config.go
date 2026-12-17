@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"go.opentelemetry.io/collector/component"
+
+	"github.com/crucibledx/ember/internal/config"
 )
 
 type Config struct {
@@ -31,6 +33,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Poll == 0 {
 		return fmt.Errorf("poll must be greater than zero")
+	}
+	if c.Poll > config.MaxPoll {
+		return fmt.Errorf("poll must be at most %v", config.MaxPoll)
 	}
 	if c.Lookback == 0 {
 		return fmt.Errorf("lookback must be greater than zero")

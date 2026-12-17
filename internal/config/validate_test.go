@@ -3,6 +3,7 @@ package config
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func lookupOf(env map[string]string) Lookup {
@@ -28,6 +29,12 @@ func TestValidate(t *testing.T) {
 		errors []string // each a substring naming the key and the fix; none means valid
 	}{
 		{name: "defaults with an endpoint and a hash key are valid", edit: func(*Config) {}},
+		{
+			name:   "a poll longer than the dashboards follow is rejected",
+			edit:   func(c *Config) { c.Sessions.Poll = MaxPoll + time.Second },
+			errors: []string{"sessions.poll: must be at most 30m0s, e.g. 5s"},
+		},
+		{name: "the longest poll is valid", edit: func(c *Config) { c.Sessions.Poll = MaxPoll }},
 		{
 			name:   "missing endpoint names the key and setup",
 			edit:   func(c *Config) { c.Export.Endpoint = "" },

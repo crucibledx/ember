@@ -65,6 +65,10 @@ type TLS struct {
 	CAFile   string `mapstructure:"ca_file" yaml:"ca_file"`
 }
 
+// MaxPoll is the longest session poll interval. The dashboards look back twice as far for a run's previous point, so
+// a longer poll would undercount its growth.
+const MaxPoll = 30 * time.Minute
+
 // Sessions tunes the session file receiver.
 type Sessions struct {
 	Poll        time.Duration `mapstructure:"poll" yaml:"poll"`
