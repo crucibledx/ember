@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/crucibledx/ember/internal/emit"
@@ -117,6 +118,15 @@ func migrateRootPins(state *diskState) {
 	state.Roots.Roots, state.Roots.Missing = roots, missing
 }
 func saveState(home string, state *diskState) error {
+	body, err := json.Marshal(state)
+	if err != nil {
+		return fmt.Errorf("encode session state: %w", err)
+	}
+	return writeState(home, "sessions.json", body)
+}
+
+// writeState replaces home/state/name with body through a temporary file, readable only by the user.
+func writeState(home, name string, body []byte) error {
 	dir := filepath.Join(home, "state")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("create state directory: %w", err)
@@ -124,16 +134,12 @@ func saveState(home string, state *diskState) error {
 	if err := os.Chmod(dir, 0o700); err != nil {
 		return fmt.Errorf("secure state directory: %w", err)
 	}
-	body, err := json.Marshal(state)
+	file, err := os.CreateTemp(dir, "."+strings.TrimSuffix(name, ".json")+"-*.json")
 	if err != nil {
-		return fmt.Errorf("encode session state: %w", err)
+		return fmt.Errorf("create state/%s: %w", name, err)
 	}
-	file, err := os.CreateTemp(dir, ".sessions-*.json")
-	if err != nil {
-		return fmt.Errorf("create session state: %w", err)
-	}
-	name := file.Name()
-	defer func() { _ = os.Remove(name) }()
+	temp := file.Name()
+	defer func() { _ = os.Remove(temp) }()
 	if err = file.Chmod(0o600); err == nil {
 		_, err = file.Write(body)
 	}
@@ -142,10 +148,10 @@ func saveState(home string, state *diskState) error {
 		err = closeErr
 	}
 	if err == nil {
-		err = os.Rename(name, filepath.Join(dir, "sessions.json"))
+		err = os.Rename(temp, filepath.Join(dir, name))
 	}
 	if err != nil {
-		return fmt.Errorf("write session state: %w", err)
+		return fmt.Errorf("write state/%s: %w", name, err)
 	}
 	return nil
 }

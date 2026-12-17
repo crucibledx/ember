@@ -139,6 +139,24 @@ func TestRenderConfig(t *testing.T) {
 		}
 	})
 
+	t.Run("problems.file is passed to the sessions receiver in agent mode only", func(t *testing.T) {
+		_, sys := runHome(t, httpConfig+"problems: {file: ~/problems.jsonl}\n")
+		t.Setenv("EMBER_EXPORT_AUTH", "x")
+		rendered, err := renderCollectorConfig(sys, runFlags{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := rendered["receivers"].(map[string]any)["ember_sessions"].(map[string]any)["problems_file"]; got != "~/problems.jsonl" {
+			t.Errorf("problems_file = %v, want ~/problems.jsonl", got)
+		}
+		if out, err := runCollectorCommand(sys, "validate"); err != nil {
+			t.Errorf("validate: %v\n%s", err, out)
+		}
+		if out, err := runCollectorCommand(sys, "validate", "--mode", "gateway"); err != nil {
+			t.Errorf("validate --mode gateway: %v\n%s", err, out)
+		}
+	})
+
 	t.Run("--collector-config replaces the rendered config", func(t *testing.T) {
 		home, sys := runHome(t, "export: {endpoint: not-a-url}\n")
 		if _, err := runCollectorCommand(sys, "validate"); err == nil || !strings.Contains(err.Error(), "export.endpoint") {

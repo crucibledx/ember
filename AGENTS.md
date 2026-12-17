@@ -32,7 +32,7 @@ not marked context below is an adapter or tooling. No `util`, `common`, `helpers
 | `internal/tree` | deterministic ids, forest, segments, work id, attribution | context | #9 |
 | `internal/emit` | tree to OTLP spans, logs and metrics (`pdata`) | context | #9 |
 | `internal/privacy` | allowlist, deny list, keyed hashing of human ids | context | #9 |
-| `internal/receiver/sessions` | `ember_sessions` receiver: poll loop, `state/sessions.json` | adapter | #9 |
+| `internal/receiver/sessions` | `ember_sessions` receiver: poll loop, `state/sessions.json`, problem reports tail and `state/problems.json` | adapter | #9, #16 |
 | `internal/extension/registry` | `ember` extension: session registry, `/status` | adapter | #9 |
 | `internal/processor/ember` | `ember` processor, one file per step (re-parent, enrich, tool names) | adapter | #9 |
 | `internal/config` | Ember config types, decode from an `io.Reader`, one validate function, collector config render | context | #10 |

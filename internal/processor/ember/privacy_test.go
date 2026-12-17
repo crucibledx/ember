@@ -13,6 +13,7 @@ import (
 	"github.com/crucibledx/ember/internal/emit"
 	"github.com/crucibledx/ember/internal/harness"
 	"github.com/crucibledx/ember/internal/privacy"
+	"github.com/crucibledx/ember/internal/problems"
 	"github.com/crucibledx/ember/internal/tree"
 )
 
@@ -128,6 +129,77 @@ func TestPrivacy(t *testing.T) {
 		}
 	})
 
+	t.Run("a problem report keeps its summary as the body; other Ember logs do not", func(t *testing.T) {
+		p := newTestProcessor(syntheticMapping())
+		startRegistry(t, p)
+		report := problems.Report{At: time.Now(), Workstream: "ember", Agent: "run", Kind: "tool", Name: "n",
+			Summary: "the summary", Fix: "f"}
+		logs := problems.Logs([]problems.Report{report}, emit.Resource{Version: "test"}, func(string) (problems.Run, bool) {
+			return problems.Run{}, false
+		}, time.Now())
+		records := logs.ResourceLogs().At(0).ScopeLogs().At(0).LogRecords()
+		other := records.AppendEmpty()
+		other.Attributes().PutStr("event.name", "ember.other")
+		other.Body().SetStr(secret)
+		claimed := records.AppendEmpty()
+		records.At(0).CopyTo(claimed)
+		claimed.Body().SetStr(secret + "\n" + secret)
+		unredacted := records.AppendEmpty()
+		records.At(0).CopyTo(unredacted)
+		unredacted.Body().SetStr("mailed nazar@example.com")
+		webhook := records.AppendEmpty()
+		records.At(0).CopyTo(webhook)
+		webhook.Attributes().PutStr("ember.problem.link", "https://hooks.slack.com/services/"+strings.Repeat("x", 24))
+		for range 2 {
+			if err := p.processLogs(context.Background(), logs); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if link, ok := webhook.Attributes().Get("ember.problem.link"); ok || webhook.Body().Str() != "the summary" {
+			t.Errorf("a report with a webhook link: link %q kept (%v), body %q; want the link removed, the body kept", link.AsString(), ok, webhook.Body().Str())
+		}
+		if got := records.At(0).Body().Str(); got != "the summary" {
+			t.Errorf("problem report body = %q, want its summary", got)
+		}
+		if got := records.At(1).Body().Str(); got != "ember.other" {
+			t.Errorf("other Ember log body = %q, want its event name", got)
+		}
+		if got := records.At(2).Body().Str(); got != problems.Event {
+			t.Errorf("an invalid record with a report's labels kept body %q, want its event name", got)
+		}
+		if got := records.At(3).Body().Str(); got != "mailed [redacted]" {
+			t.Errorf("a report sent over OTLP kept body %q, want it redacted", got)
+		}
+		for _, key := range []string{"ember.problem.workstream", "ember.problem.kind", "ember.problem.name", "ember.problem.fix", "ember.problem.fixed"} {
+			if _, ok := records.At(0).Attributes().Get(key); !ok {
+				t.Errorf("%s was dropped", key)
+			}
+		}
+	})
+
+	t.Run("a report redacted past its limits keeps its body on every pass", func(t *testing.T) {
+		p := newTestProcessor(syntheticMapping())
+		startRegistry(t, p)
+		summary := strings.Repeat("x", 492) + " a@b.io"
+		line := `{"at":"` + time.Now().UTC().Format(time.RFC3339) + `","ws":"ember","agent":"run","kind":"tool","name":"n","summary":"` +
+			summary + `","fixed":false,"fix":"f","link":null}` + "\n"
+		batch, err := problems.Scan(strings.NewReader(line), 1<<20, time.Time{}, false)
+		if err != nil || len(batch.Reports) != 1 {
+			t.Fatalf("err %v, %d reports", err, len(batch.Reports))
+		}
+		logs := problems.Logs(batch.Reports, emit.Resource{Version: "test"}, func(string) (problems.Run, bool) {
+			return problems.Run{}, false
+		}, time.Now())
+		for pass := range 2 {
+			if err := p.processLogs(context.Background(), logs); err != nil {
+				t.Fatal(err)
+			}
+			if got := logs.ResourceLogs().At(0).ScopeLogs().At(0).LogRecords().At(0).Body().Str(); !strings.HasPrefix(got, strings.Repeat("x", 492)) || strings.Contains(got, "@") {
+				t.Fatalf("pass %d: body %q, want the redacted summary", pass+1, got)
+			}
+		}
+	})
+
 	for _, identity := range []privacy.HumanIdentity{privacy.HumanPlain, privacy.HumanHash, privacy.HumanOff} {
 		t.Run("human "+string(identity), func(t *testing.T) {
 			mapping := syntheticMapping()
@@ -188,7 +260,8 @@ ember.harness ember.agent.kind ember.workstream.id ember.work.id ember.parent.se
 ember.human.started_by ember.human.active ember.session.segment ember.agent.llm_turns ember.agent.tool_calls
 gen_ai.tool.name gen_ai.tool.call.id error.type ember.tool.incomplete ember.mcp.server ember.mcp.tool ember.spawned.session_ids
 event.name ember.agent.status ember.tool.duration_ms ember.llm.turn ember.root.session.id ember.agent.children
-gen_ai.token.type ember.original_trace_id ember.link.type`
+gen_ai.token.type ember.original_trace_id ember.link.type ember.problem.workstream ember.problem.kind
+ember.problem.name ember.problem.fixed ember.problem.fix ember.problem.link`
 
 func testEmberKeyContract(t *testing.T) {
 	expected := map[string]bool{}

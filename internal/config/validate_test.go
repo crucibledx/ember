@@ -1,6 +1,7 @@
 package config
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -197,6 +198,28 @@ func TestValidate(t *testing.T) {
 			errors: []string{"privacy.human_identity: hash needs EMBER_HASH_KEY; run ember setup"},
 		},
 		{name: "no hash key is needed with human_identity off", edit: func(c *Config) { c.Privacy.HumanIdentity = "off" }, env: empty},
+		{name: "a problems file under home or absolute is valid", edit: func(c *Config) { c.Problems.File = "~/.workstream/problems.jsonl" }},
+		{
+			name:   "a relative problems file names the key",
+			edit:   func(c *Config) { c.Problems.File = "problems.jsonl" },
+			errors: []string{`problems.file: "problems.jsonl" is not an absolute path or one starting with ~/`},
+		},
+		{
+			name: "a problems file reference is checked expanded, and named by its reference",
+			edit: func(c *Config) { c.Problems.File = "${env:EMBER_PROBLEMS}" },
+			env:  map[string]string{HashKeyVar: "k", "EMBER_PROBLEMS": filepath.Join(t.TempDir(), "problems.jsonl")},
+		},
+		{
+			name:   "a problems file reference to a relative path is refused by name",
+			edit:   func(c *Config) { c.Problems.File = "${env:EMBER_PROBLEMS}" },
+			env:    map[string]string{HashKeyVar: "k", "EMBER_PROBLEMS": "s3cret/problems.jsonl"},
+			errors: []string{`problems.file: "${env:EMBER_PROBLEMS}" (expanded) is not an absolute path`},
+		},
+		{
+			name:   "an unset problems file reference names the variable",
+			edit:   func(c *Config) { c.Problems.File = "${env:EMBER_PROBLEMS}" },
+			errors: []string{"problems.file: ${env:EMBER_PROBLEMS} is not set"},
+		},
 	}
 	tests = append(tests, gatewayCases()...)
 	for _, tc := range tests {
