@@ -223,9 +223,13 @@ func (v *validator) headers(key string, headers map[string]string) {
 }
 
 func (v *validator) problems(p Problems) {
-	homeRelative := strings.HasPrefix(p.File, "~/") || strings.HasPrefix(p.File, `~\`)
-	if p.File != "" && !filepath.IsAbs(p.File) && !homeRelative {
-		v.fail("problems.file", "%q is not an absolute path or one starting with ~/, e.g. ~/crucible-agents/.workstream/problems.jsonl", p.File)
+	file, ok := v.expanded("problems.file", p.File)
+	if !ok || file == "" {
+		return
+	}
+	if !filepath.IsAbs(file) && !strings.HasPrefix(file, "~/") && !strings.HasPrefix(file, `~\`) {
+		v.fail("problems.file", "%s is not an absolute path or one starting with ~/, e.g. "+
+			"~/crucible-agents/.workstream/problems.jsonl", shown(p.File, file))
 	}
 }
 
