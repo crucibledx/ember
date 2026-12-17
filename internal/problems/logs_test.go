@@ -74,6 +74,28 @@ func TestAdmit(t *testing.T) {
 			t.Errorf("body %q, fix %q; want both redacted", r.Body().Str(), fix.Str())
 		}
 	})
+	t.Run("a link the redaction drops is removed from the record, on every pass", func(t *testing.T) {
+		resource, r := record(func(r plog.LogRecord) {
+			r.Attributes().PutStr("ember.problem.link", "https://hooks.slack.com/services/"+strings.Repeat("x", 24))
+		})
+		for pass := range 2 {
+			if !Admit(resource, r) {
+				t.Fatalf("pass %d: not admitted", pass+1)
+			}
+			if link, ok := r.Attributes().Get("ember.problem.link"); ok {
+				t.Fatalf("pass %d: link %q kept", pass+1, link.AsString())
+			}
+		}
+	})
+	t.Run("a non-string link is removed", func(t *testing.T) {
+		resource, r := record(func(r plog.LogRecord) { r.Attributes().PutEmptyMap("ember.problem.link").PutStr("u", "a@b.io") })
+		if !Admit(resource, r) {
+			t.Fatal("not admitted")
+		}
+		if _, ok := r.Attributes().Get("ember.problem.link"); ok {
+			t.Error("the map link was kept")
+		}
+	})
 	for name, edit := range map[string]func(plog.LogRecord){
 		"another Ember event":   func(r plog.LogRecord) { r.Attributes().PutStr("event.name", "ember.tool") },
 		"no event name":         func(r plog.LogRecord) { r.Attributes().Remove("event.name") },

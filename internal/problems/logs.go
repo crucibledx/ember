@@ -82,6 +82,9 @@ func Admit(resource pcommon.Resource, record plog.LogRecord) bool {
 	r.Redact()
 	record.Body().SetStr(r.Summary)
 	putStrings(attrs, "ember.problem.name", r.Name, "ember.problem.fix", r.Fix, "ember.problem.link", r.Link)
+	if r.Link == "" {
+		attrs.Remove("ember.problem.link")
+	}
 	return true
 }
 

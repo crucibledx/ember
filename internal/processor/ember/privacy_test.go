@@ -147,8 +147,16 @@ func TestPrivacy(t *testing.T) {
 		unredacted := records.AppendEmpty()
 		records.At(0).CopyTo(unredacted)
 		unredacted.Body().SetStr("mailed nazar@example.com")
-		if err := p.processLogs(context.Background(), logs); err != nil {
-			t.Fatal(err)
+		webhook := records.AppendEmpty()
+		records.At(0).CopyTo(webhook)
+		webhook.Attributes().PutStr("ember.problem.link", "https://hooks.slack.com/services/"+strings.Repeat("x", 24))
+		for range 2 {
+			if err := p.processLogs(context.Background(), logs); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if link, ok := webhook.Attributes().Get("ember.problem.link"); ok || webhook.Body().Str() != "the summary" {
+			t.Errorf("a report with a webhook link: link %q kept (%v), body %q; want the link removed, the body kept", link.AsString(), ok, webhook.Body().Str())
 		}
 		if got := records.At(0).Body().Str(); got != "the summary" {
 			t.Errorf("problem report body = %q, want its summary", got)
