@@ -43,13 +43,15 @@ type core struct {
 	cache map[string]*runCache
 	// dirty is set by every change to state, so a poll that changed nothing does not rewrite sessions.json.
 	dirty bool
+	// patterns are the compiled branch patterns; without any, work ids need no git metadata.
+	patterns []tree.BranchPattern
 }
 
 func newCore(config *Config, adapters []harness.Adapter) *core {
 	if adapters == nil {
 		adapters = harness.Adapters()
 	}
-	return &core{config: config, adapters: adapters, now: time.Now, log: zap.NewNop(), empty: map[string]map[string]fileState{}, cache: map[string]*runCache{}}
+	return &core{config: config, adapters: adapters, now: time.Now, log: zap.NewNop(), empty: map[string]map[string]fileState{}, cache: map[string]*runCache{}, patterns: config.patterns()}
 }
 func (c *core) logger() *zap.Logger { return c.log }
 func (c *core) start(home string) error {
@@ -275,8 +277,12 @@ func (c *core) forest(now time.Time) *tree.Forest {
 		}
 	}
 	pins, missing := len(c.state.Roots.Roots), len(c.state.Roots.Missing)
+	work := tree.WorkIDOptions{Explicit: explicit}
+	if len(c.patterns) > 0 {
+		work.Patterns, work.Git = c.patterns, newGitFiles()
+	}
 	forest := tree.BuildForest(runs, tree.Options{Now: now, Idle: c.config.Idle, Roots: &c.state.Roots,
-		Work: tree.WorkIDOptions{Explicit: explicit}, Segments: c.segments(now), LastRecord: c.lastRecord})
+		Work: work, Segments: c.segments(now), LastRecord: c.lastRecord})
 	if len(c.state.Roots.Roots) != pins || len(c.state.Roots.Missing) != missing {
 		c.dirty = true
 	}

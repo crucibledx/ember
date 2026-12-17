@@ -42,6 +42,9 @@ processors:
         spike_limit_mib: 128
 receivers:
     ember_sessions:
+        branch_patterns:
+            - id: $$1
+              match: (?:^|/)([A-Z][A-Z0-9]+-\d+)
         home: EMBER_HOME
         idle: 30m0s
         lookback: 168h0m0s

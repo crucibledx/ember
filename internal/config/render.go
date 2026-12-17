@@ -1,6 +1,7 @@
 package config
 
 import (
+	"strings"
 	"time"
 
 	"github.com/crucibledx/ember/internal/privacy"
@@ -56,7 +57,7 @@ func Render(cfg Config, opts RenderOptions) map[string]any {
 	receivers := map[string]any{otlpID: otlpReceiver(cfg, auth)}
 	inputs := []any{otlpID}
 	if !gateway {
-		receivers[sessionsID] = sessionsReceiver(cfg.Sessions, cfg.Problems.File, opts)
+		receivers[sessionsID] = sessionsReceiver(cfg, opts)
 		inputs = append(inputs, sessionsID)
 	}
 	exporters := map[string]any{}
@@ -99,7 +100,8 @@ func otlpReceiver(cfg Config, auth bool) map[string]any {
 	return map[string]any{"protocols": protocols}
 }
 
-func sessionsReceiver(s Sessions, problems string, opts RenderOptions) map[string]any {
+func sessionsReceiver(cfg Config, opts RenderOptions) map[string]any {
+	s, problems := cfg.Sessions, cfg.Problems.File
 	receiver := map[string]any{
 		"home": opts.EmberHome, "poll": s.Poll.String(), "lookback": s.Lookback.String(), "idle": s.Idle.String(),
 		"native_grace": s.NativeGrace.String(), "registry": registryID,
@@ -110,7 +112,20 @@ func sessionsReceiver(s Sessions, problems string, opts RenderOptions) map[strin
 	if problems != "" {
 		receiver["problems_file"] = problems
 	}
+	if len(cfg.WorkID.BranchPatterns) > 0 {
+		patterns := make([]any, 0, len(cfg.WorkID.BranchPatterns))
+		for _, p := range cfg.WorkID.BranchPatterns {
+			patterns = append(patterns, map[string]any{"match": literal(p.Match), "id": literal(p.ID)})
+		}
+		receiver["branch_patterns"] = patterns
+	}
 	return receiver
+}
+
+// literal escapes $ as $$, which the collector's config resolver turns back into $, so a regular expression's $ anchor
+// and an id's $1 reach the receiver as config.yaml had them, never expanded.
+func literal(s string) string {
+	return strings.ReplaceAll(s, "$", "$$")
 }
 
 func emberProcessor(p Privacy, hashKeyID string) map[string]any {
