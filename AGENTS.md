@@ -62,11 +62,13 @@ Never edit `cmd/ember/components.go` by hand; it comes from [`builder-config.yam
 | `make e2e` | `go test -count=1 -tags e2e ./e2e/...` |
 | `make generate` | ocb from `builder-config.yaml`, then `components.go`, `go.mod` and `go.sum` |
 | `make dashboards` | the Grafana JSON in `dashboards/` from `internal/dashboards` (CI fails when it differs) |
+| `make promql [PROMTOOL=path]` | the dashboard query scenarios in `internal/tools/promql/testdata/` with promtool (Prometheus version pinned as `PROMETHEUS_VERSION`; not part of `check`) |
 | `make dist [VERSION=x.y.z]` | five stripped release binaries with the size gate, plus a reproducible darwin-arm64 tarball and its SHA-256 checksum in `dist/` |
 | `make clean` | removes `dist/` and `build/` |
 
 Repo tooling that needs more than a recipe is a Go program in `internal/tools/<name>/`, run with `go run` and unit
-tested (`binarysize`, the 80 MiB gate; `releasearchive`, the reproducible offline tarball and checksum). One shell script stays: `scripts/check-version.sh` (the release version is
+tested (`binarysize`, the 80 MiB gate; `releasearchive`, the reproducible offline tarball and checksum; `promql`, the
+promtool tests of the dashboard queries). One shell script stays: `scripts/check-version.sh` (the release version is
 SemVer; cases in `check-version_test.sh`, run in CI), which GoReleaser replaces in M3.
 
 ## Tests

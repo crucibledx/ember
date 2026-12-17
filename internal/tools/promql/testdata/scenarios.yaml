@@ -1,0 +1,184 @@
+# promtool test rules scenarios for the dashboard queries. go run ./internal/tools/promql expands each template call
+# `query DASHBOARD TYPE TITLE TARGET RANGE` into that panel's query from dashboards/ember-DASHBOARD.json: TYPE is
+# the Grafana panel type, TARGET the query's refId or, without one, its index, and RANGE replaces $__range. Every
+# filter variable becomes .* and $__interval 5m.
+#
+# promtool loads input samples only up to the last evaluation_interval step at or before a test's latest eval_time,
+# so with the default 1m a sample at 615 s is missing from an evaluation at 630 s. 1s loads them all.
+evaluation_interval: 1s
+
+# Every run has an ember_lineage series, as Ember sends one for each run it counts: dashboards with a person or kind
+# filter reach sums through a join on it, so a run without lineage would have no rows there.
+
+tests:
+  # Agent tree: a run's newest lineage decides its status, whatever its earlier ones were.
+  - name: running then completed, failed then resumed and completed, reopened
+    interval: 1m
+    input_series:
+      - series: 'ember_lineage{session_id="a",ember_harness="droid",ember_work_id="w",gen_ai_agent_name="worker",ember_agent_kind="agent",ember_agent_status="running"}'
+        values: 1x29
+      - series: 'ember_lineage{session_id="a",ember_harness="droid",ember_work_id="w",gen_ai_agent_name="worker",ember_agent_kind="agent",ember_agent_status="completed"}'
+        values: _x30 1x10
+      - series: 'ember_lineage{session_id="b",ember_harness="droid",ember_work_id="w",gen_ai_agent_name="worker",ember_agent_kind="agent",ember_agent_status="failed"}'
+        values: 1x19
+      - series: 'ember_lineage{session_id="b",ember_harness="droid",ember_work_id="w",gen_ai_agent_name="worker",ember_agent_kind="agent",ember_agent_status="running"}'
+        values: _x20 1x9
+      - series: 'ember_lineage{session_id="b",ember_harness="droid",ember_work_id="w",gen_ai_agent_name="worker",ember_agent_kind="agent",ember_agent_status="completed"}'
+        values: _x30 1x10
+      - series: 'ember_lineage{session_id="c",ember_harness="droid",ember_work_id="w",gen_ai_agent_name="worker",ember_agent_kind="agent",ember_agent_status="completed"}'
+        values: 1x9
+      - series: 'ember_lineage{session_id="c",ember_harness="droid",ember_work_id="w",gen_ai_agent_name="worker",ember_agent_kind="agent",ember_agent_status="running"}'
+        values: _x10 1x30
+      - series: 'ember_tool_calls_total{session_id="a",ember_harness="droid",ember_work_id="w",gen_ai_tool_name="Read"}'
+        values: 0+1x40
+      - series: 'ember_tool_calls_total{session_id="b",ember_harness="droid",ember_work_id="w",gen_ai_tool_name="Read"}'
+        values: 0+1x40
+      - series: 'ember_tool_calls_total{session_id="c",ember_harness="droid",ember_work_id="w",gen_ai_tool_name="Read"}'
+        values: 0+1x40
+    promql_expr_test:
+      - eval_time: 45m
+        expr: |
+          count by (session_id, ember_agent_status) ({{ query "agent-tree" "table" "Runs" "runs" "1h" }})
+        exp_samples:
+          - labels: '{session_id="a",ember_agent_status="completed"}'
+            value: 1
+          - labels: '{session_id="b",ember_agent_status="completed"}'
+            value: 1
+          - labels: '{session_id="c",ember_agent_status="running"}'
+            value: 1
+      - eval_time: 45m
+        expr: |
+          {{ query "agent-tree" "stat" "Failed runs" "0" "1h" }}
+        exp_samples: []
+
+  # A status that changes after the last whole-minute step of a subquery is still seen.
+  - name: status change after the last whole-minute step
+    interval: 15s
+    input_series:
+      - series: 'ember_lineage{session_id="d",ember_harness="droid",ember_work_id="w",gen_ai_agent_name="worker",ember_agent_kind="agent",ember_agent_status="running"}'
+        values: 1x40
+      - series: 'ember_lineage{session_id="d",ember_harness="droid",ember_work_id="w",gen_ai_agent_name="worker",ember_agent_kind="agent",ember_agent_status="completed"}'
+        values: _x41 1x1
+      - series: 'ember_tool_calls_total{session_id="d",ember_harness="droid",ember_work_id="w",gen_ai_tool_name="Read"}'
+        values: 0+1x42
+    promql_expr_test:
+      - eval_time: 630s
+        expr: |
+          count by (session_id, ember_agent_status) ({{ query "agent-tree" "table" "Runs" "runs" "10m" }})
+        exp_samples:
+          - labels: '{session_id="d",ember_agent_status="completed"}'
+            value: 1
+
+  # Ember sends a zero point just before a new series of a run it is counting; the first value counts whole.
+  - name: new series at a run's final poll
+    interval: 1s
+    input_series:
+      - series: 'ember_lineage{session_id="e",ember_harness="droid",ember_work_id="w",gen_ai_agent_name="worker",ember_agent_kind="agent",ember_agent_status="completed"}'
+        values: 1x600
+      - series: 'ember_tool_calls_total{session_id="e",ember_harness="droid",ember_work_id="w",gen_ai_tool_name="Execute"}'
+        values: 0+1x600
+      - series: 'ember_tool_calls_total{session_id="e",ember_harness="droid",ember_work_id="w",gen_ai_tool_name="Execute",error_type="exit_code"}'
+        values: _x599 0 1
+    promql_expr_test:
+      - eval_time: 1200s
+        expr: |
+          {{ query "tools-mcp" "stat" "Tool errors" "0" "20m" }}
+        exp_samples:
+          - labels: '{}'
+            value: 1
+      - eval_time: 1200s
+        expr: |
+          {{ query "tools-mcp" "stat" "Tool calls" "0" "20m" }}
+        exp_samples:
+          - labels: '{}'
+            value: 601
+
+  # Growth split into bars adds up to the whole range's: nothing is extrapolated to a window's edges.
+  - name: bars add up
+    interval: 1s
+    input_series:
+      - series: 'ember_lineage{session_id="f",ember_harness="droid",ember_work_id="w",gen_ai_agent_name="worker",ember_agent_kind="agent",ember_agent_status="completed"}'
+        values: 1x600
+      - series: 'ember_tool_calls_total{session_id="f",ember_harness="droid",ember_work_id="w",gen_ai_tool_name="Read"}'
+        values: 0+1x600
+    promql_expr_test:
+      - eval_time: 300s
+        expr: |
+          {{ query "tools-mcp" "timeseries" "Tool calls by tool" "0" "10m" }}
+        exp_samples:
+          - labels: '{gen_ai_tool_name="Read"}'
+            value: 300
+      - eval_time: 600s
+        expr: |
+          {{ query "tools-mcp" "timeseries" "Tool calls by tool" "0" "10m" }}
+        exp_samples:
+          - labels: '{gen_ai_tool_name="Read"}'
+            value: 300
+
+  # With sessions.poll at 10m, the previous poll is found before the window, not only inside it.
+  - name: 10-minute poll
+    interval: 10m
+    input_series:
+      - series: 'ember_lineage{session_id="g",ember_harness="droid",ember_work_id="w",gen_ai_agent_name="worker",ember_agent_kind="agent",ember_agent_status="completed"}'
+        values: 1 1 1
+      - series: 'ember_tool_calls_total{session_id="g",ember_harness="droid",ember_work_id="w",gen_ai_tool_name="Read"}'
+        values: 100 110 120
+    promql_expr_test:
+      - eval_time: 26m
+        expr: |
+          {{ query "tools-mcp" "stat" "Tool calls" "0" "20m" }}
+        exp_samples:
+          - labels: '{}'
+            value: 20
+
+  - name: 10-minute poll, last poll adds nothing
+    interval: 10m
+    input_series:
+      - series: 'ember_lineage{session_id="h",ember_harness="droid",ember_work_id="w",gen_ai_agent_name="worker",ember_agent_kind="agent",ember_agent_status="completed"}'
+        values: 1 1 1
+      - series: 'ember_tool_calls_total{session_id="h",ember_harness="droid",ember_work_id="w",gen_ai_tool_name="Read"}'
+        values: 100 110 110
+    promql_expr_test:
+      - eval_time: 26m
+        expr: |
+          {{ query "tools-mcp" "stat" "Tool calls" "0" "20m" }}
+        exp_samples:
+          - labels: '{}'
+            value: 10
+      - eval_time: 26m
+        expr: |
+          {{ query "overview" "stat" "Runs" "0" "20m" }}
+        exp_samples:
+          - labels: '{}'
+            value: 1
+
+  # A point from before a collection gap, up to twice the longest poll back, is the window's starting value.
+  - name: collection gap
+    interval: 1m
+    input_series:
+      - series: 'ember_lineage{session_id="i",ember_harness="droid",ember_work_id="w",gen_ai_agent_name="worker",ember_agent_kind="agent",ember_agent_status="completed"}'
+        values: 1x10 _x39 1x10
+      - series: 'ember_tool_calls_total{session_id="i",ember_harness="droid",ember_work_id="w",gen_ai_tool_name="Read"}'
+        values: 0+1x10 _x39 50+1x10
+    promql_expr_test:
+      - eval_time: 55m
+        expr: |
+          {{ query "tools-mcp" "stat" "Tool calls" "0" "10m" }}
+        exp_samples:
+          - labels: '{}'
+            value: 45
+
+  - name: previous poll just before the window
+    interval: 1s
+    input_series:
+      - series: 'ember_lineage{session_id="j",ember_harness="droid",ember_work_id="w",gen_ai_agent_name="worker",ember_agent_kind="agent",ember_agent_status="completed"}'
+        values: 1 _x624 1 _x599 1
+      - series: 'ember_tool_calls_total{session_id="j",ember_harness="droid",ember_work_id="w",gen_ai_tool_name="Read"}'
+        values: 100 _x624 110 _x599 120
+    promql_expr_test:
+      - eval_time: 1230s
+        expr: |
+          {{ query "tools-mcp" "stat" "Tool calls" "0" "10m" }}
+        exp_samples:
+          - labels: '{}'
+            value: 10
