@@ -3,11 +3,13 @@ package sessions
 import (
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"time"
 
 	"go.opentelemetry.io/collector/component"
 
 	"github.com/crucibledx/ember/internal/config"
+	"github.com/crucibledx/ember/internal/tree"
 )
 
 type Config struct {
@@ -20,6 +22,26 @@ type Config struct {
 	Registry    component.ID  `mapstructure:"registry"`
 	// ProblemsFile is the workstream problem reports file to send as logs; empty sends none.
 	ProblemsFile string `mapstructure:"problems_file"`
+	// BranchPatterns are config.yaml's work_id.branch_patterns: the first whose match finds a run's branch gives its
+	// work id, with $1 and the like from the match and {repo} from the origin URL.
+	BranchPatterns []BranchPattern `mapstructure:"branch_patterns"`
+}
+
+// BranchPattern maps a branch name match to a work id.
+type BranchPattern struct {
+	Match string `mapstructure:"match"`
+	ID    string `mapstructure:"id"`
+}
+
+// patterns compiles BranchPatterns, which Validate has checked.
+func (c *Config) patterns() []tree.BranchPattern {
+	var out []tree.BranchPattern
+	for _, p := range c.BranchPatterns {
+		if re, err := regexp.Compile(p.Match); err == nil {
+			out = append(out, tree.BranchPattern{Match: re, ID: p.ID})
+		}
+	}
+	return out
 }
 
 func createDefaultConfig() component.Config {
@@ -45,6 +67,14 @@ func (c *Config) Validate() error {
 	}
 	if _, relative := homeRelative(c.ProblemsFile); c.ProblemsFile != "" && !filepath.IsAbs(c.ProblemsFile) && !relative {
 		return fmt.Errorf("problems_file must be an absolute path or start with ~/")
+	}
+	for i, p := range c.BranchPatterns {
+		if _, err := regexp.Compile(p.Match); err != nil {
+			return fmt.Errorf("branch_patterns[%d].match: %w", i, err)
+		}
+		if p.ID == "" {
+			return fmt.Errorf("branch_patterns[%d].id must not be empty", i)
+		}
 	}
 	return nil
 }

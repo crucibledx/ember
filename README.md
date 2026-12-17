@@ -80,6 +80,22 @@ The checksum command must print `OK`. [`docs/install-offline.md`](docs/install-o
 tarball as `share/doc/ember/INSTALL.md`, covers the rest: the macOS quarantine attribute, the included collector
 config, `ember setup`, `up`, `down` and `doctor`.
 
+## Work items
+
+Each run's work item (`ember.work.id`) is, first match wins: the `ember.work.id` resource attribute the harness sends
+(for example from `OTEL_RESOURCE_ATTRIBUTES`), a branch pattern match on the run's git branch, its workstream id, or
+its root run id. The branch is the one the harness records, or else the `HEAD` of the checkout around the run's working
+directory. Ember ships one pattern, for issue keys such as `PROJ-123`. Patterns in `~/.ember/config.yaml` replace it;
+`$1` is the first group of the match and `{repo}` is the `owner/name` of the checkout's `origin`:
+
+```yaml
+work_id:
+  branch_patterns:
+    - {match: '(?:^|/)([A-Z][A-Z0-9]+-\d+)', id: '$1'}
+    - {match: '^loop/(\d+)-', id: '{repo}#$1'}  # loop/48-fix in crucibledx/ember is crucibledx/ember#48
+```
+
+Branch patterns take effect in the release after v0.1.0-alpha.4, which accepts them but does not apply them.
 ## Planned
 
 Planned in the [Ember v1 spec](specs/0001-ember-v1.md) and not in any release yet:
