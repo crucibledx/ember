@@ -389,10 +389,11 @@ unknown fields are ignored. Each valid line made within `lookback` becomes one `
 resource: body the summary, time `at`, `WARN` (`INFO` once `fixed`), keys of §8.1. `ws` is the reporter's own label,
 not a root session id, so it goes in `ember.problem.workstream`; when `agent` is a run Ember knows, the record also
 gets that run's `ember.harness`, `ember.workstream.id` and `ember.work.id`. Credentials and email addresses in the text
-become `[redacted]` (a private key through its END marker). Invalid lines are skipped and counted in the log, never
-echoed; a line longer than one 1 MiB read is skipped whole. Only complete lines are read; `state/problems.json` keeps
-the offset, saved after the records are accepted and retried until written, and the file's first-line hash, so a
-truncated or replaced file is read again from the start.
+become `[redacted]` (a private key through its END marker); each field is then cut back to its limit, and a link
+the redaction breaks is dropped, so the record still passes those checks. Invalid lines are skipped and counted in
+the log, never echoed; a line longer than one 1 MiB read is skipped whole. Only complete lines are read;
+`state/problems.json` keeps the offset, saved after the records are accepted and retried until written, and the
+file's first-line hash, so a truncated or replaced file is read again from the start.
 
 ### 8. Privacy
 

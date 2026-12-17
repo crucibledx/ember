@@ -169,6 +169,29 @@ func TestPrivacy(t *testing.T) {
 		}
 	})
 
+	t.Run("a report redacted past its limits keeps its body on every pass", func(t *testing.T) {
+		p := newTestProcessor(syntheticMapping())
+		startRegistry(t, p)
+		summary := strings.Repeat("x", 492) + " a@b.io"
+		line := `{"at":"` + time.Now().UTC().Format(time.RFC3339) + `","ws":"ember","agent":"run","kind":"tool","name":"n","summary":"` +
+			summary + `","fixed":false,"fix":"f","link":null}` + "\n"
+		batch, err := problems.Scan(strings.NewReader(line), 1<<20, time.Time{}, false)
+		if err != nil || len(batch.Reports) != 1 {
+			t.Fatalf("err %v, %d reports", err, len(batch.Reports))
+		}
+		logs := problems.Logs(batch.Reports, emit.Resource{Version: "test"}, func(string) (problems.Run, bool) {
+			return problems.Run{}, false
+		}, time.Now())
+		for pass := range 2 {
+			if err := p.processLogs(context.Background(), logs); err != nil {
+				t.Fatal(err)
+			}
+			if got := logs.ResourceLogs().At(0).ScopeLogs().At(0).LogRecords().At(0).Body().Str(); !strings.HasPrefix(got, strings.Repeat("x", 492)) || strings.Contains(got, "@") {
+				t.Fatalf("pass %d: body %q, want the redacted summary", pass+1, got)
+			}
+		}
+	})
+
 	for _, identity := range []privacy.HumanIdentity{privacy.HumanPlain, privacy.HumanHash, privacy.HumanOff} {
 		t.Run("human "+string(identity), func(t *testing.T) {
 			mapping := syntheticMapping()

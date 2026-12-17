@@ -118,3 +118,35 @@ func TestRedact(t *testing.T) {
 		}
 	})
 }
+func TestRedactKeepsAReportValid(t *testing.T) {
+	email := " a@b.io"
+	r := Report{Workstream: "ember", Agent: "agent-1", Kind: "tool",
+		Name:    strings.Repeat("x", nameLimit-len(email)) + email,
+		Summary: strings.Repeat("x", textLimit-len(email)) + email,
+		Fix:     strings.Repeat("é", textLimit-len(email)) + email,
+		Link:    "https://hooks.slack.com/services/" + strings.Repeat("x", 24)}
+	if err := r.validate(); err != nil {
+		t.Fatalf("the input is not valid: %v", err)
+	}
+	if n := r.Redact(); n != 4 {
+		t.Errorf("%d redactions, want 4", n)
+	}
+	if err := r.validate(); err != nil {
+		t.Fatalf("redaction made the report invalid: %v", err)
+	}
+	if r.Link != "" || strings.Contains(r.Summary, "@") || !strings.HasPrefix(r.Summary, strings.Repeat("x", 490)) {
+		t.Errorf("link %q, summary %q; want the link dropped and the summary kept, redacted", r.Link, r.Summary)
+	}
+	for _, link := range []string{"https://nazar@example.com/x", "https://x.io/" + strings.Repeat("a", 480) + "?u=a@b.io"} {
+		r := Report{Link: link}
+		r.Redact()
+		if r.Link != "" {
+			t.Errorf("Redact(%q) kept link %q; want a link redaction breaks or lengthens past the limit dropped", link, r.Link)
+		}
+	}
+	kept := Report{Link: "https://x.io/?u=a@b.io"}
+	kept.Redact()
+	if kept.Link != "https://x.io/?u="+Redacted {
+		t.Errorf("link %q, want its query redacted", kept.Link)
+	}
+}

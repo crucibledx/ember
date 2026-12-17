@@ -3,6 +3,7 @@ package problems
 import (
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 // Redacted replaces a credential or email address found in a report's text.
@@ -24,16 +25,34 @@ var secrets = []*regexp.Regexp{
 var keyValue = regexp.MustCompile(`(?i)(secret|token|password|passwd|api[_-]?key)["']?\s*[=:]\s*["']?([^\s"']{16,})`)
 
 // Redact replaces credentials and email addresses in the report's text fields and returns how many it replaced.
+// A replacement can be longer than what it replaces, so each field is cut back to its limit, and a link the
+// redaction left unparsable or too long is dropped: the result always passes validate again, as it must at the
+// processor and at a gateway.
 func (r *Report) Redact() int {
 	n := 0
-	for _, field := range []*string{&r.Name, &r.Summary, &r.Fix, &r.Link} {
+	for _, f := range []struct {
+		value *string
+		limit int
+	}{{&r.Name, nameLimit}, {&r.Summary, textLimit}, {&r.Fix, textLimit}} {
 		var count int
-		*field, count = redact(*field)
+		*f.value, count = redact(*f.value)
+		*f.value = clip(*f.value, f.limit)
 		n += count
 	}
-	return n
+	link, count := redact(r.Link)
+	if count > 0 && (!validLink(link) || utf8.RuneCountInString(link) > textLimit) {
+		link = ""
+	}
+	r.Link = link
+	return n + count
 }
 
+func clip(value string, limit int) string {
+	if utf8.RuneCountInString(value) <= limit {
+		return value
+	}
+	return string([]rune(value)[:limit])
+}
 func redact(value string) (string, int) {
 	n := 0
 	for _, pattern := range secrets {

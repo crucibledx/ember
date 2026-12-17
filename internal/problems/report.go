@@ -39,6 +39,9 @@ type line struct {
 	Link    *string `json:"link"`
 }
 
+// nameLimit and textLimit are the longest name and the longest summary, fix or link, in characters.
+const nameLimit, textLimit = 100, 500
+
 var (
 	enumValue = regexp.MustCompile(`^[a-z][a-z-]{0,31}$`)
 	sessionID = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
@@ -79,17 +82,21 @@ func (r Report) validate() error {
 		name, value string
 		limit       int
 		required    bool
-	}{{"name", r.Name, 100, true}, {"summary", r.Summary, 500, true}, {"fix", r.Fix, 500, true}, {"link", r.Link, 500, false}} {
+	}{{"name", r.Name, nameLimit, true}, {"summary", r.Summary, textLimit, true}, {"fix", r.Fix, textLimit, true},
+		{"link", r.Link, textLimit, false}} {
 		if err := text(f.value, f.limit, f.required); err != nil {
 			return fmt.Errorf("%s: %w", f.name, err)
 		}
 	}
-	if r.Link != "" {
-		if u, err := url.Parse(r.Link); err != nil || u.Scheme != "https" || u.Host == "" {
-			return errors.New("link: not an https URL")
-		}
+	if r.Link != "" && !validLink(r.Link) {
+		return errors.New("link: not an https URL")
 	}
 	return nil
+}
+
+func validLink(link string) bool {
+	u, err := url.Parse(link)
+	return err == nil && u.Scheme == "https" && u.Host != ""
 }
 
 func text(value string, limit int, required bool) error {
