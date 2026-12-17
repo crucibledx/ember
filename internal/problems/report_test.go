@@ -94,6 +94,8 @@ func TestRedact(t *testing.T) {
 		{"a fine-grained token", "github_pat_" + strings.Repeat("A1", 15) + " leaked", "[redacted] leaked", 1},
 		{"an API key", "OPENAI sk-" + strings.Repeat("x", 24), "OPENAI [redacted]", 1},
 		{"an AWS key", "AKIA" + strings.Repeat("Z", 16), "[redacted]", 1},
+		{"a Slack token", "xoxb-" + strings.Repeat("x", 12), "[redacted]", 1},
+		{"a Slack webhook", "posted to https://hooks.slack.com/services/" + strings.Repeat("x", 24), "posted to https://[redacted]", 1},
 		{"a private key", "-----BEGIN RSA PRIVATE KEY----- MII", "[redacted]----- MII", 1},
 		{"a bearer token", "sent Bearer abcdefghijklmnop123", "sent [redacted]", 1},
 		{"an email address", "mailed nazar@example.com twice", "mailed [redacted] twice", 1},
