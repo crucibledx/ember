@@ -23,7 +23,7 @@ concurrency:
 
 env:
   # Keep GO_VERSION equal to the toolchain line in go.mod.
-  GO_VERSION: "1.27.4"
+  GO_VERSION: "1.27.5"
   GOTOOLCHAIN: local
   # Spec 0001 §1 binary size gate, in MiB.
   MAX_BINARY_MIB: "80"

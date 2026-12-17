@@ -4,7 +4,7 @@ Read by the Crucible loop agents (`implement-spec`, `verifier`). Keep it accurat
 
 - **State:** Go module `github.com/crucibledx/ember`, a custom OpenTelemetry Collector distribution built from
   `builder-config.yaml`. Spec: `specs/0001-ember-v1.md`.
-- **Toolchain:** Go 1.27.4 (`toolchain` in `go.mod`; the `Go` workflow's `GO_VERSION` matches it, with
+- **Toolchain:** Go 1.27.5 (`toolchain` in `go.mod`; the `Go` workflow's `GO_VERSION` matches it, with
   `GOTOOLCHAIN=local`; change them together) and golangci-lint v2.15.0 (`GOLANGCI_LINT_VERSION` in the `Makefile`,
   which CI reads).
 - **Install:** none beyond Go; modules download on first build.
