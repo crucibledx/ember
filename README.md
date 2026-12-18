@@ -9,7 +9,7 @@ It works next to the harness's own telemetry and your observability backend and 
 off by default.
 
 > [!IMPORTANT]
-> Ember is a pre-release. [v0.1.0-alpha.4](https://github.com/crucibledx/ember/releases/tag/v0.1.0-alpha.4) is a
+> Ember is a pre-release. [v0.1.0-alpha.5](https://github.com/crucibledx/ember/releases/tag/v0.1.0-alpha.5) is a
 > preview for macOS on Apple silicon (darwin-arm64) only, and Droid is its only harness adapter. Commands, config keys
 > and emitted attributes can still change.
 
@@ -46,7 +46,7 @@ between units.
 
 ![Ember Cost dashboard: tokens and credits in the range, tokens by type and credits by harness over time, and tokens and credits by model and run](docs/images/dashboards/ember-cost.png)
 
-## What v0.1.0-alpha.4 includes
+## What v0.1.0-alpha.5 includes
 
 | Command | What it does |
 |---|---|
@@ -63,11 +63,11 @@ stack's loopback ports, so pass `--endpoint URL` with your own OTLP/HTTP backend
 
 ## Install
 
-Download `ember_0.1.0-alpha.4_darwin_arm64.tar.gz` and its `.sha256` file from the
-[release page](https://github.com/crucibledx/ember/releases/tag/v0.1.0-alpha.4), then:
+Download `ember_0.1.0-alpha.5_darwin_arm64.tar.gz` and its `.sha256` file from the
+[release page](https://github.com/crucibledx/ember/releases/tag/v0.1.0-alpha.5), then:
 
 ```sh
-VERSION=0.1.0-alpha.4
+VERSION=0.1.0-alpha.5
 shasum -a 256 -c "ember_${VERSION}_darwin_arm64.tar.gz.sha256" &&
   mkdir -p "$HOME/.local" &&
   tar -xzf "ember_${VERSION}_darwin_arm64.tar.gz" -C "$HOME/.local" &&
@@ -95,7 +95,8 @@ work_id:
     - {match: '^loop/(\d+)-', id: '{repo}#$1'}  # loop/48-fix in crucibledx/ember is crucibledx/ember#48
 ```
 
-Branch patterns take effect in the release after v0.1.0-alpha.4, which accepts them but does not apply them.
+Branch patterns take effect as of v0.1.0-alpha.5; v0.1.0-alpha.4 accepts them but does not apply them.
+
 ## Planned
 
 Planned in the [Ember v1 spec](specs/0001-ember-v1.md) and not in any release yet:
