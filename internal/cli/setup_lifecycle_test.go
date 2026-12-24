@@ -287,7 +287,7 @@ func TestSetupLifecycle(t *testing.T) {
 			t.Errorf("env.sh with --harness fake:\n%s", envSh)
 		}
 		r := ts.run("--harness", "nope")
-		if r.code != 1 || !strings.Contains(r.stderr, "--harness nope: unknown harness; known: droid, fake") {
+		if r.code != 1 || !strings.Contains(r.stderr, "--harness nope: unknown harness; known: claude-code, droid, fake") {
 			t.Errorf("unknown harness: exit %d\n%s", r.code, r.stderr)
 		}
 	})

@@ -142,9 +142,21 @@ var before = fmt.Sprintf("%dm", int(2*config.MaxPoll/time.Minute))
 // window counts and a backfilled run's history, which arrives without one, does not.
 func (q promQL) increase(metric, window string, extra ...string) string {
 	s := q.sel(metric, extra...)
-	last := fmt.Sprintf("(last_over_time(%[1]s[%[3]s] offset %[2]s) or last_over_time(%[1]s[%[4]s:%[3]s] offset %[2]s))",
+	return fmt.Sprintf("clamp_min(max_over_time(%[1]s[%[2]s]) - (%[3]s or min_over_time(%[1]s[%[2]s])), 0)", s, window, lastBefore(s, window))
+}
+
+// nativeIncrease is increase for an adapter's native sum. The collector's deltatocumulative processor starts each
+// native series at zero but sends no zero point before its first value, so a series that starts inside the window
+// grew by its whole first value there.
+func (q promQL) nativeIncrease(metric, window string) string {
+	s := q.native(metric)
+	return fmt.Sprintf("clamp_min(max_over_time(%[1]s[%[2]s]) - (%[3]s or max_over_time(%[1]s[%[2]s]) * 0), 0)", s, window, lastBefore(s, window))
+}
+
+// lastBefore is the last value of each series of selector s before window, looking back as far as before.
+func lastBefore(s, window string) string {
+	return fmt.Sprintf("(last_over_time(%[1]s[%[3]s] offset %[2]s) or last_over_time(%[1]s[%[4]s:%[3]s] offset %[2]s))",
 		s, window, subqueryStep, before)
-	return fmt.Sprintf("clamp_min(max_over_time(%[1]s[%[2]s]) - (%[3]s or min_over_time(%[1]s[%[2]s])), 0)", s, window, last)
 }
 
 // growth is how much metric grew inside window under the dashboard's filters, summed by the given labels.

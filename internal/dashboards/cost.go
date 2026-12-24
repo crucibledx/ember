@@ -25,7 +25,7 @@ func cost(h harnesses) *dashboard.DashboardBuilder {
 	for _, m := range h.money {
 		board = board.WithPanel(statPanel(fmt.Sprintf("Cost reported by %s", m.harness),
 			fmt.Sprintf("%s's own cost metric in %s, as reported.", m.harness, m.unit), moneyUnit(m.unit),
-			instant(fmt.Sprintf("sum(increase(%s[%s]))", q.native(m.metric), rangeWindow), "")))
+			instant(fmt.Sprintf("sum(%s)", q.nativeIncrease(m.metric, rangeWindow)), "")))
 	}
 	board = board.WithRow(row("Over time")).
 		WithPanel(seriesPanel("Tokens by type", "Tokens used in each interval.", countUnit,
@@ -35,7 +35,7 @@ func cost(h harnesses) *dashboard.DashboardBuilder {
 	for _, m := range h.money {
 		board = board.WithPanel(seriesPanel(fmt.Sprintf("Cost reported by %s", m.harness),
 			fmt.Sprintf("%s's own cost metric in %s, in each interval.", m.harness, m.unit), moneyUnit(m.unit),
-			series(fmt.Sprintf("sum(increase(%s[%s]))", q.native(m.metric), intervalWindow), m.harness)))
+			series(fmt.Sprintf("sum(%s)", q.nativeIncrease(m.metric, intervalWindow)), m.harness)))
 	}
 	return board.WithRow(row("By model and run")).
 		WithPanel(barsPanel("Tokens by model", "Tokens used in the range per model.", countUnit,

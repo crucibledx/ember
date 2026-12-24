@@ -252,7 +252,8 @@ func TestGrowthIsNotExtrapolated(t *testing.T) {
 // A run's previous point can be a whole poll before a window starts, so growth looks for it further back than the
 // longest poll the config accepts, or a slowly polled run's growth is undercounted.
 func TestGrowthLooksBackPastTheLongestPoll(t *testing.T) {
-	baseline := regexp.MustCompile(`last_over_time\([a-z_]+\{[^}]*\}\[(\d+m):1m\] offset `)
+	// Metric names follow Prometheus's grammar; a native one such as claude_code_cost_usage_USD_total has capitals.
+	baseline := regexp.MustCompile(`last_over_time\([a-zA-Z_:][a-zA-Z0-9_:]*\{[^}]*\}\[(\d+m):1m\] offset `)
 	for name, board := range generate(t, harness.Adapters()) {
 		for _, q := range board.queries() {
 			offsets := strings.Count(q.expr, " offset ")
