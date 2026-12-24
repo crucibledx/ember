@@ -241,8 +241,8 @@ tests:
         exp_samples:
           - value: 0.75
 
-  # Native growth is summed on whole-minute steps, yet a window that does not start or end on one counts exactly its
-  # own growth, and bars add up to the range's.
+  # Native growth counts the whole minutes that end in a window, so a window off the whole minute counts the minutes
+  # it ends, and bars add up to the range's.
   - name: native cost in a window off the whole minute
     interval: 15s
     input_series:
@@ -325,8 +325,24 @@ tests:
           {{ query "cost" "stat" "Cost reported by claude-code" "0" "1h" }}
         exp_samples:
           - value: 11.5
-      - eval_time: 2m
+      - eval_time: 1m
         expr: |
-          {{ query "cost" "stat" "Cost reported by claude-code" "0" "90s" }}
+          {{ query "cost" "stat" "Cost reported by claude-code" "0" "1m" }}
         exp_samples:
-          - value: 0.5
+          - value: 1.5
+
+  # A restart within a minute whose restarted value then passes the old peak: only the restarted value is certain, so
+  # the minute counts 12 of its 13, never more.
+  - name: native cost restarts above the old peak within a minute
+    interval: 15s
+    input_series:
+      - series: 'ember_lineage{session_id="s",ember_harness="claude-code",ember_work_id="w",gen_ai_agent_name="claude-code",ember_agent_kind="session",ember_agent_status="running"}'
+        values: 1x10
+      - series: 'claude_code_cost_usage_USD_total{session_id="s",ember_harness="claude-code",ember_work_id="w",ember_agent_kind="session",model="m"}'
+        values: 10 11 0.5 12
+    promql_expr_test:
+      - eval_time: 1m
+        expr: |
+          {{ query "cost" "stat" "Cost reported by claude-code" "0" "1m" }}
+        exp_samples:
+          - value: 12

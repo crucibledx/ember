@@ -145,39 +145,28 @@ func (q promQL) increase(metric, window string, extra ...string) string {
 	return fmt.Sprintf("clamp_min(max_over_time(%[1]s[%[2]s]) - (%[3]s or min_over_time(%[1]s[%[2]s])), 0)", s, window, lastBefore(s, window))
 }
 
-// labelPart tells apart the terms nativeIncrease adds up.
-const labelPart = "ember_growth_part"
-
 // staleGap is how long a native sum can go without a point before the collector may restart it from zero.
 var staleGap = fmt.Sprintf("%dm", int(config.NativeMaxStale/time.Minute))
 
 // nativeIncrease is increase for an adapter's native sum, which the collector's deltatocumulative processor builds
 // from the harness's deltas. The processor sends no zero point before a series' first value, and drops a series idle
-// for config.NativeMaxStale, on a once-a-minute sweep, after which the same labels start again from zero. So growth
-// is summed per subquery step, from the newest point in the step less the newest point at most staleGap before it:
-// without that point the series is new or restarted and grew by its whole value, as it did when it dropped below it.
-// Every read is bounded in time rather than through Prometheus's lookback, which outlasts the collector's sweep. The
-// steps fall on whole minutes, so growth since the last one before the window's end is added and growth since the
-// last one before its start is taken off. A step whose points drop, as when the collector restarts within a minute,
-// grew from the previous point to the step's peak and then by its newest point; a drop within those partial minutes
-// at the window's edges is only seen once it falls in a whole step.
+// for config.NativeMaxStale, on a once-a-minute sweep, after which the same labels start again from zero; so does a
+// collector restart. Growth is summed over the whole minutes that end in the window, each from the newest point in
+// the minute less the newest point at most staleGap before it: without that point the series is new or restarted
+// and grew by its whole value, as it did when it dropped below it. Every read is bounded in time rather than through
+// Prometheus's lookback, which outlasts the collector's sweep. A minute whose own points drop grew from the previous
+// point to its peak and then by its newest point; when the newest point is the peak, only the newest point is
+// certain. Counting whole minutes keeps every drop inside one step, at the cost of up to a minute's lag at the ends.
+// A restart whose values never fall below the earlier ones shows no drop, and more than one drop in a minute counts
+// low, never high.
 func (q promQL) nativeIncrease(metric, window string) string {
 	s := q.native(metric)
-	newest := func(offset string) string { return fmt.Sprintf("last_over_time(%s[%s]%s)", s, subqueryStep, offset) }
 	inStep := func(fn string) string { return fmt.Sprintf("%s(%s[%s])", fn, s, subqueryStep) }
+	newest, peak := inStep("last_over_time"), inStep("max_over_time")
 	prev := fmt.Sprintf("last_over_time(%s[%s] offset %s)", s, staleGap, subqueryStep)
-	dropped := fmt.Sprintf("(%s + %s and %s > 0)", grown(inStep("max_over_time"), prev), newest(""), inStep("resets"))
-	steps := fmt.Sprintf("sum_over_time((%s or %s)[%s:%s])", dropped, grown(newest(""), prev), window, subqueryStep)
-	sinceStep := func(offset string) string {
-		atStep := fmt.Sprintf("last_over_time(last_over_time(%s[%s])[%s:%s]%s)", s, staleGap, subqueryStep, subqueryStep, offset)
-		return grown(newest(offset), atStep)
-	}
-	terms := []string{
-		constant(steps, labelPart, "steps"),
-		constant(sinceStep(""), labelPart, "end"),
-		constant("-"+sinceStep(" offset "+window), labelPart, "start"),
-	}
-	return fmt.Sprintf("clamp_min(sum without (%s) (%s), 0)", labelPart, strings.Join(terms, " or "))
+	dropped := fmt.Sprintf("((%s + %s and %s < %s) or %s * 1) and %s > 0",
+		grown(peak, prev), newest, newest, peak, newest, inStep("resets"))
+	return fmt.Sprintf("sum_over_time(((%s) or %s)[%s:%s])", dropped, grown(newest, prev), window, subqueryStep)
 }
 
 // grown is how much a series grew from prev to now: all of now when it has no prev or dropped below it.

@@ -328,9 +328,8 @@ var (
 	lokiStream     = regexp.MustCompile(`\{[^}]*\}`)
 )
 
-// Labels a dashboard derives, for Grafana's node graph and to add up the terms of a native sum's growth; they never
-// come from data.
-var derivedLabels = []string{"id", "title", "subtitle", "detail__status", "source", "target", "ember_growth_part"}
+// Labels a dashboard derives for Grafana's node graph; they never come from data.
+var nodeGraphFields = []string{"id", "title", "subtitle", "detail__status", "source", "target"}
 
 // allowedNames returns spec 0001 §7's Prometheus metric and label names, translated from the OTel names in its table
 // independently of the generator, plus each adapter's money metric.
@@ -366,7 +365,7 @@ func allowedNames(t *testing.T, adapters []harness.Adapter) (metrics, labels map
 		}
 		labels[name] = true
 	}
-	for _, field := range derivedLabels {
+	for _, field := range nodeGraphFields {
 		labels[field] = true
 	}
 	return metrics, labels
