@@ -82,6 +82,9 @@ type Plan struct {
 	Harnesses []Harness
 	Edits     []Edit
 	Conflicts []Conflict
+	// Managed are the values an organization's managed settings set, which decide their signals instead of setup:
+	// it writes nothing for those signals, with or without --force and --adopt-existing.
+	Managed   []Conflict
 	Config    config.Config
 	HashKeyID string
 	// Backfill counts the sessions newer than sessions.lookback that the first run exports.
@@ -131,6 +134,7 @@ type builder struct {
 	edits     map[string]*Edit
 	order     []string
 	conflicts []Conflict
+	managed   []Conflict
 	shell     []harness.Change
 	restart   []Restart
 	applied   []AppliedChange
@@ -195,7 +199,7 @@ func Build(req Request, files Files) (Plan, error) {
 		}
 		b.put(cfgPath, encoded, 0o644)
 	}
-	plan.Config, plan.Conflicts, plan.Edits, plan.Applied = cfg, b.conflicts, b.changed(), b.applied
+	plan.Config, plan.Conflicts, plan.Managed, plan.Edits, plan.Applied = cfg, b.conflicts, b.managed, b.changed(), b.applied
 	for _, r := range b.restart {
 		changed := slices.ContainsFunc(plan.Edits, func(e Edit) bool { return e.Path == r.Path })
 		if changed && !slices.ContainsFunc(plan.Restart, func(p Restart) bool { return p.Path == r.Path }) {
@@ -241,10 +245,15 @@ func (b *builder) applyHarnesses(plan *Plan, cfg *config.Config, earlier []Appli
 			continue
 		}
 		opts := harness.SetupOptions{ListenHTTP: cfg.Listen.HTTP, FactoryApp: b.req.FactoryApp, Content: cfg.Privacy.Content}
-		for _, change := range adapter.Setup(b.req.Env, opts) {
-			if len(change.OS) > 0 && !slices.Contains(change.OS, b.req.Env.OS) {
-				continue
-			}
+		changes := slices.DeleteFunc(adapter.Setup(b.req.Env, opts), func(c harness.Change) bool {
+			return len(c.OS) > 0 && !slices.Contains(c.OS, b.req.Env.OS)
+		})
+		changes, managed, err := b.unmanaged(changes)
+		if err != nil {
+			return fmt.Errorf("%s: %w", adapter.Name(), err)
+		}
+		b.managed = append(b.managed, managed...)
+		for _, change := range changes {
 			if err := b.apply(change, cfg, earlier); err != nil {
 				return fmt.Errorf("%s: %w", adapter.Name(), err)
 			}

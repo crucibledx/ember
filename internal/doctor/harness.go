@@ -26,6 +26,10 @@ type harnessDoctor struct {
 	// mismatches are the base settings not in place, read when the harness is detected.
 	mismatches  []setup.Mismatch
 	mismatchErr error
+	// managed are the values an organization's managed settings set instead of setup; project are the project
+	// settings in the working directory that win over setup's.
+	managed []setup.Conflict
+	project []setup.Mismatch
 	// base are the settings setup writes for the current config, content ones excepted; content are those that keep
 	// content capture off; app are the ones only --factory-app writes. Settings of files only --factory-app writes are
 	// in base and content only when a setup wrote that file.
@@ -44,7 +48,7 @@ func (d *doctor) harnesses(cfg *config.Config, mine *Agent) []Check {
 		}
 		h.plan(*cfg)
 		if h.detection.Installed {
-			h.mismatches, h.mismatchErr = setup.Check(h.req.EmberHome, h.req.Env, h.files, h.base)
+			h.mismatchErr = h.readSettings()
 		}
 		checks = append(checks, h.setupCheck(), sessions, parser, h.native(runs, mine), h.contentCheck())
 	}
@@ -69,6 +73,21 @@ func (h *harnessDoctor) plan(cfg config.Config) {
 	h.app = slices.DeleteFunc(slices.Clone(all), func(c harness.Change) bool { return !isApp(c) })
 }
 
+// readSettings leaves out of base what managed settings decide, then reads which base settings are not in place and
+// which project settings win over them.
+func (h *harnessDoctor) readSettings() error {
+	var err error
+	if h.base, h.managed, err = setup.Unmanaged(h.files, h.base); err != nil {
+		return err
+	}
+	if h.mismatches, err = setup.Check(h.req.EmberHome, h.req.Env, h.files, h.base); err != nil {
+		return err
+	}
+	overrides, err := setup.Overrides(h.req.Env, h.files, h.base)
+	h.project = slices.DeleteFunc(overrides, func(m setup.Mismatch) bool { return !slices.Contains(m.Change.Overrides, m.Where) })
+	return err
+}
+
 func (h *harnessDoctor) check(id string, status Status, msg, fix string) Check {
 	return Check{ID: id + "." + h.name, Status: status, Message: msg, Fix: fix}
 }
@@ -83,6 +102,8 @@ func (h *harnessDoctor) setupCheck() Check {
 		return h.check("setup", Fail, h.setupsErr.Error(), "fix or remove the backup named above")
 	case h.mismatchErr != nil:
 		return h.check("setup", Fail, "cannot read its settings: "+h.mismatchErr.Error(), "make the file readable by this user")
+	case len(h.mismatches) == 0 && len(h.managed)+len(h.project) > 0:
+		return h.overruled()
 	case len(h.mismatches) == 0:
 		return h.check("setup", OK, fmt.Sprintf("setup is applied (%d settings match)", len(h.base)), "")
 	case !slices.ContainsFunc(h.mismatches, func(m setup.Mismatch) bool { return m.Current != "" }) && len(h.mismatches) == len(h.base):
@@ -91,6 +112,22 @@ func (h *harnessDoctor) setupCheck() Check {
 	}
 	return h.check("setup", Fail, "settings differ from setup: "+describe(h.mismatches),
 		"rerun ember setup (with --force to replace a value another tool wrote)")
+}
+
+// overruled warns about the settings that win over setup's: the harness still writes the session files the tree is
+// built from.
+func (h *harnessDoctor) overruled() Check {
+	var parts, fixes []string
+	for _, m := range h.managed {
+		parts = append(parts, fmt.Sprintf("%s in %s is %q, so it sends those signals there", m.Key, m.File, shownValue(m.Current)))
+		fixes = append(fixes, "ask whoever manages "+m.File+" to point it at Ember")
+	}
+	if len(h.project) > 0 {
+		parts = append(parts, describe(h.project))
+		fixes = append(fixes, "remove those keys from the project settings named, or start "+h.name+" in another directory")
+	}
+	return h.check("setup", Warn, "setup is applied, but settings it does not write win over it: "+strings.Join(parts, "; "),
+		strings.Join(slices.Compact(fixes), "; "))
 }
 
 // setUp reports whether setup wrote this harness's settings: some of them are in place.
@@ -201,6 +238,9 @@ func later(a, b time.Time) time.Time {
 // environment never loaded, the --factory-app settings missing, or, when none of those shows, a harness not restarted.
 func (h *harnessDoctor) missingStep() string {
 	var steps []string
+	for _, m := range h.managed {
+		steps = append(steps, fmt.Sprintf("ask whoever manages %s to point %s at Ember; it overrides Ember's", m.File, m.Key))
+	}
 	if overrides, err := setup.Overrides(h.req.Env, h.files, h.base); err == nil {
 		for _, o := range overrides {
 			steps = append(steps, fmt.Sprintf("remove the setting that gives %s another value (%s); it overrides Ember's",

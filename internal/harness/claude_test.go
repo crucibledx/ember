@@ -371,7 +371,9 @@ func TestClaudeDetect(t *testing.T) {
 	})
 }
 
-func TestClaudeMapping(t *testing.T) {
+// TestClaudeSetupMapping's name puts it under `-run TestClaudeSetup`, the spec's check of the Mapping values; it lives
+// in this file because only an adapter's own test file may name the harness.
+func TestClaudeSetupMapping(t *testing.T) {
 	mapping := claudeAdapterUnderTest(t).Mapping()
 	want := harness.Mapping{
 		Resource:      map[string][]string{"service.name": {"claude-code", "claude-code-desktop"}},

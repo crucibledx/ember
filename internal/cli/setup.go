@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -77,16 +78,22 @@ func runSetup(ctx context.Context, out, errOut io.Writer, sys System, f setupFla
 	}
 	if len(plan.Conflicts) > 0 {
 		conflicts := errors.New("setup found conflicts; nothing was written")
-		return &exitError{code: 2, err: errors.Join(conflicts, printConflicts(errOut, plan.Conflicts))}
+		return &exitError{code: 2, err: errors.Join(conflicts, printConflicts(errOut, slices.Concat(plan.Conflicts, plan.Managed)))}
 	}
-	if f.dryRun {
-		return nil
+	if !f.dryRun {
+		backup, err := setup.Apply(plan, sys.Files, emberHome, req.Now)
+		if err != nil {
+			return err
+		}
+		if err := printNextSteps(out, plan, backup, emberHome, f.profile); err != nil {
+			return err
+		}
 	}
-	backup, err := setup.Apply(plan, sys.Files, emberHome, req.Now)
-	if err != nil {
-		return err
+	if len(plan.Managed) > 0 {
+		managed := errors.New("managed settings decide the signals above, so setup wrote nothing for them; everything else is set up")
+		return &exitError{code: 2, err: errors.Join(managed, printConflicts(errOut, plan.Managed))}
 	}
-	return printNextSteps(out, plan, backup, emberHome, f.profile)
+	return nil
 }
 
 func (f setupFlags) request(ctx context.Context, sys System, home, emberHome string) (setup.Request, error) {

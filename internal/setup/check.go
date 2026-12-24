@@ -71,16 +71,17 @@ func (b *builder) mismatch(change harness.Change) (Mismatch, bool, error) {
 	return Mismatch{}, false, nil
 }
 
-// Overrides lists the shell variables among changes that the environment or a shell profile sets to another value. A
-// shell that sets one after sourcing env.sh gives the harness that value instead of Ember's.
+// Overrides lists the settings that give a change's key another value and win over the place setup writes: a shell
+// variable set in the environment or a shell profile (a shell that sets one after sourcing env.sh gives the harness
+// that value), a JSON key's variable in the environment, and the key in one of the change's Overrides files.
 func Overrides(env harness.Env, files Files, changes []harness.Change) ([]Mismatch, error) {
 	b := &builder{req: Request{Env: env}, files: files, edits: map[string]*Edit{}}
 	var out []Mismatch
 	for _, change := range changes {
-		if change.Target != harness.EnvShell || len(change.OS) > 0 && !slices.Contains(change.OS, env.OS) {
+		if len(change.OS) > 0 && !slices.Contains(change.OS, env.OS) {
 			continue
 		}
-		values, err := b.existing(change, change.Key)
+		values, err := b.overriding(change)
 		if err != nil {
 			return nil, err
 		}
@@ -91,6 +92,30 @@ func Overrides(env harness.Env, files Files, changes []harness.Change) ([]Mismat
 		}
 	}
 	return out, nil
+}
+
+func (b *builder) overriding(change harness.Change) ([]found, error) {
+	var values []found
+	switch {
+	case change.Target == harness.EnvShell:
+		return b.existing(change, change.Key)
+	case change.Target == harness.JSONKey && change.Environment:
+		values = b.withEnvironment(change.Key, "", "")
+	}
+	for _, path := range change.Overrides {
+		data, err := b.content(path)
+		if err != nil {
+			return nil, err
+		}
+		value, err := jsonValue(data, change.Key)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+		if value != "" {
+			values = append(values, found{value, path})
+		}
+	}
+	return values, nil
 }
 
 // holds reports whether current carries change's value. A merged list only needs to contain it; an env script writes

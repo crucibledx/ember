@@ -32,6 +32,15 @@ type Change struct {
 	ProtocolKey string
 	// Signal is empty for all signals, or traces, metrics, or logs.
 	Signal string
+	// Environment means the harness also reads a JSONKey change's variable, the last dot-separated part of each key,
+	// from its process environment ahead of the file, so a value there counts as an existing one.
+	Environment bool
+	// Managed are JSON files an organization controls, with the same keys as Path, whose values win over Path's. Setup
+	// never writes them: when one sets an Exclusive change's Key or ProtocolKey, setup writes no change for its signals.
+	Managed []string
+	// Overrides are JSON files with the same keys as Path whose values win for a harness started in Env.Dir, such as
+	// project settings. Setup leaves them alone; doctor warns when one gives Key another value.
+	Overrides []string
 	// Note tells the user what to do once the change is written, such as which program to restart.
 	Note string
 }

@@ -16,11 +16,12 @@ import (
 
 const adoptFix = "point both at the same backend and rerun, or pass --endpoint URL instead of --adopt-existing"
 
-// adoption is an existing destination --adopt-existing made Ember's export target, and where it was found.
+// adoption is an existing destination --adopt-existing made Ember's export target, where it was found, and the
+// signal of the change it was found for (empty for all signals).
 type adoption struct {
 	endpoint, protocol string
 	headers            []header
-	where, key         string
+	where, key, signal string
 }
 
 type header struct{ name, value string }
@@ -30,15 +31,16 @@ func (a adoption) same(other adoption) bool {
 }
 
 // adopt makes an existing endpoint Ember's export destination. Its headers move into export.env and the config only
-// references them, so no secret is written to config.yaml. Two different destinations adopted for one signal are a
-// conflict: Ember has one destination per signal, so one of them would silently stop receiving.
+// references them, so no secret is written to config.yaml. Two different destinations adopted for one signal by
+// changes of the same scope are a conflict: Ember has one destination per signal, so one of them would silently stop
+// receiving. A signal's own endpoint replaces an adopted generic one, as it does in the harness.
 func (b *builder) adopt(change harness.Change, endpoint, where string, cfg *config.Config) error {
 	next, err := b.adoption(change, endpoint, where)
 	if err != nil {
 		return err
 	}
 	for _, signal := range signals(change) {
-		if previous, ok := b.adopted[signal]; ok && !previous.same(next) {
+		if previous, ok := b.adopted[signal]; ok && previous.signal == change.Signal && !previous.same(next) {
 			b.conflicts = append(b.conflicts, Conflict{
 				File: where, Key: change.Key, Current: endpoint,
 				Wanted: fmt.Sprintf("%s, adopted from %s", previous.endpoint, previous.where), Fix: adoptFix,
@@ -98,7 +100,7 @@ func destination(e config.Export, signal string) string {
 // adoption reads the protocol and headers that go with an adopted endpoint. Header values are percent-decoded as
 // OTLP's W3C Baggage form, where '+' stays a plus.
 func (b *builder) adoption(change harness.Change, endpoint, where string) (adoption, error) {
-	next := adoption{endpoint: endpoint, protocol: config.ProtocolHTTP, where: where, key: change.Key}
+	next := adoption{endpoint: endpoint, protocol: config.ProtocolHTTP, where: where, key: change.Key, signal: change.Signal}
 	if change.ProtocolKey != "" {
 		value, err := b.companion(change, change.ProtocolKey, where)
 		if err != nil {
