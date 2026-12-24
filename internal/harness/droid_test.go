@@ -56,7 +56,7 @@ func TestDroidSessions(t *testing.T) {
 }
 
 func TestDroidSessionsReadError(t *testing.T) {
-	fsys := droidReadDirErrorFS{
+	fsys := readDirErrorFS{
 		FS:   fstest.MapFS{".factory/sessions/project/s.jsonl": {Data: []byte("{}\n")}},
 		path: ".factory/sessions/project",
 	}
@@ -264,7 +264,7 @@ func TestDroidParseSideInputReadErrors(t *testing.T) {
 	taskPath := ".factory/state/task-invocations.json"
 	for _, failedPath := range []string{settingsPath, taskPath} {
 		t.Run(failedPath, func(t *testing.T) {
-			fsys := droidOpenErrorFS{
+			fsys := openErrorFS{
 				FS: fstest.MapFS{
 					sessionPath: {Data: []byte(`{"type":"message","timestamp":"2026-11-11T10:00:00Z","message":{"role":"user","content":[]}}
 `)},
@@ -468,28 +468,4 @@ func droidParseSynthetic(t *testing.T, session, settings string) harness.Run {
 		t.Fatalf("Parse(synthetic): %v", err)
 	}
 	return run
-}
-
-type droidReadDirErrorFS struct {
-	fs.FS
-	path string
-}
-
-func (f droidReadDirErrorFS) ReadDir(name string) ([]fs.DirEntry, error) {
-	if name == f.path {
-		return nil, fs.ErrPermission
-	}
-	return fs.ReadDir(f.FS, name)
-}
-
-type droidOpenErrorFS struct {
-	fs.FS
-	path string
-}
-
-func (f droidOpenErrorFS) Open(name string) (fs.File, error) {
-	if name == f.path {
-		return nil, fs.ErrPermission
-	}
-	return f.FS.Open(name)
 }

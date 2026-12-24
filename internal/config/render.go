@@ -77,7 +77,7 @@ func Render(cfg Config, opts RenderOptions) map[string]any {
 		"processors": map[string]any{
 			"memory_limiter":    map[string]any{"check_interval": "1s", "limit_mib": 512, "spike_limit_mib": 128},
 			registryID:          emberProcessor(cfg.Privacy, hashKeyID),
-			"deltatocumulative": map[string]any{},
+			"deltatocumulative": map[string]any{"max_stale": NativeMaxStale.String()},
 			"batch":             map[string]any{},
 		},
 		"exporters": exporters,

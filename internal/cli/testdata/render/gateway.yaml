@@ -27,7 +27,8 @@ extensions:
         mode: gateway
 processors:
     batch: {}
-    deltatocumulative: {}
+    deltatocumulative:
+        max_stale: 3m0s
     ember:
         privacy:
             allow: []

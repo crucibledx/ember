@@ -142,9 +142,49 @@ var before = fmt.Sprintf("%dm", int(2*config.MaxPoll/time.Minute))
 // window counts and a backfilled run's history, which arrives without one, does not.
 func (q promQL) increase(metric, window string, extra ...string) string {
 	s := q.sel(metric, extra...)
-	last := fmt.Sprintf("(last_over_time(%[1]s[%[3]s] offset %[2]s) or last_over_time(%[1]s[%[4]s:%[3]s] offset %[2]s))",
+	return fmt.Sprintf("clamp_min(max_over_time(%[1]s[%[2]s]) - (%[3]s or min_over_time(%[1]s[%[2]s])), 0)", s, window, lastBefore(s, window))
+}
+
+// labelPart tells apart the terms nativeIncrease adds up.
+const labelPart = "ember_growth_part"
+
+// staleGap is how long a native sum can go without a point before the collector may restart it from zero.
+var staleGap = fmt.Sprintf("%dm", int(config.NativeMaxStale/time.Minute))
+
+// nativeIncrease is increase for an adapter's native sum, which the collector's deltatocumulative processor builds
+// from the harness's deltas. The processor sends no zero point before a series' first value, and drops a series idle
+// for config.NativeMaxStale, on a once-a-minute sweep, after which the same labels start again from zero. So growth
+// is summed per subquery step, from the newest point in the step less the newest point at most staleGap before it:
+// without that point the series is new or restarted and grew by its whole value, as it did when it dropped below it.
+// Every read is bounded in time rather than through Prometheus's lookback, which outlasts the collector's sweep. The
+// steps fall on whole minutes, so growth since the last one before the window's end is added and growth since the
+// last one before its start is taken off.
+func (q promQL) nativeIncrease(metric, window string) string {
+	s := q.native(metric)
+	newest := func(offset string) string { return fmt.Sprintf("last_over_time(%s[%s]%s)", s, subqueryStep, offset) }
+	steps := fmt.Sprintf("sum_over_time(%s[%s:%s])",
+		grown(newest(""), fmt.Sprintf("last_over_time(%s[%s] offset %s)", s, staleGap, subqueryStep)), window, subqueryStep)
+	sinceStep := func(offset string) string {
+		atStep := fmt.Sprintf("last_over_time(last_over_time(%s[%s])[%s:%s]%s)", s, staleGap, subqueryStep, subqueryStep, offset)
+		return grown(newest(offset), atStep)
+	}
+	terms := []string{
+		constant(steps, labelPart, "steps"),
+		constant(sinceStep(""), labelPart, "end"),
+		constant("-"+sinceStep(" offset "+window), labelPart, "start"),
+	}
+	return fmt.Sprintf("clamp_min(sum without (%s) (%s), 0)", labelPart, strings.Join(terms, " or "))
+}
+
+// grown is how much a series grew from prev to now: all of now when it has no prev or dropped below it.
+func grown(now, prev string) string {
+	return fmt.Sprintf("((%[1]s - %[2]s) >= 0 or %[1]s * 1)", now, prev)
+}
+
+// lastBefore is the last value of each series of selector s before window, looking back as far as before.
+func lastBefore(s, window string) string {
+	return fmt.Sprintf("(last_over_time(%[1]s[%[3]s] offset %[2]s) or last_over_time(%[1]s[%[4]s:%[3]s] offset %[2]s))",
 		s, window, subqueryStep, before)
-	return fmt.Sprintf("clamp_min(max_over_time(%[1]s[%[2]s]) - (%[3]s or min_over_time(%[1]s[%[2]s])), 0)", s, window, last)
 }
 
 // growth is how much metric grew inside window under the dashboard's filters, summed by the given labels.

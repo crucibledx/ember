@@ -140,6 +140,53 @@
       }
     },
     {
+      "type": "stat",
+      "targets": [
+        {
+          "expr": "sum(clamp_min(sum without (ember_growth_part) (label_replace(sum_over_time(((last_over_time(claude_code_cost_usage_USD_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\",ember_agent_kind=~\"$kind\"}[1m]) - last_over_time(claude_code_cost_usage_USD_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\",ember_agent_kind=~\"$kind\"}[3m] offset 1m)) \u003e= 0 or last_over_time(claude_code_cost_usage_USD_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\",ember_agent_kind=~\"$kind\"}[1m]) * 1)[$__range:1m]), \"ember_growth_part\", \"steps\", \"\", \"\") or label_replace(((last_over_time(claude_code_cost_usage_USD_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\",ember_agent_kind=~\"$kind\"}[1m]) - last_over_time(last_over_time(claude_code_cost_usage_USD_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\",ember_agent_kind=~\"$kind\"}[3m])[1m:1m])) \u003e= 0 or last_over_time(claude_code_cost_usage_USD_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\",ember_agent_kind=~\"$kind\"}[1m]) * 1), \"ember_growth_part\", \"end\", \"\", \"\") or label_replace(-((last_over_time(claude_code_cost_usage_USD_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\",ember_agent_kind=~\"$kind\"}[1m] offset $__range) - last_over_time(last_over_time(claude_code_cost_usage_USD_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\",ember_agent_kind=~\"$kind\"}[3m])[1m:1m] offset $__range)) \u003e= 0 or last_over_time(claude_code_cost_usage_USD_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\",ember_agent_kind=~\"$kind\"}[1m] offset $__range) * 1), \"ember_growth_part\", \"start\", \"\", \"\")), 0))",
+          "instant": true,
+          "legendFormat": "",
+          "range": false
+        }
+      ],
+      "title": "Cost reported by claude-code",
+      "description": "claude-code's own cost metric in USD, as reported.",
+      "transparent": false,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 8,
+        "y": 5
+      },
+      "repeatDirection": "h",
+      "options": {
+        "graphMode": "none",
+        "colorMode": "none",
+        "justifyMode": "auto",
+        "textMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "percentChangeColorMode": "standard",
+        "orientation": ""
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "decimals": 2
+        },
+        "overrides": []
+      }
+    },
+    {
       "type": "row",
       "collapsed": false,
       "title": "Over time",
@@ -257,6 +304,58 @@
       }
     },
     {
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum(clamp_min(sum without (ember_growth_part) (label_replace(sum_over_time(((last_over_time(claude_code_cost_usage_USD_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\",ember_agent_kind=~\"$kind\"}[1m]) - last_over_time(claude_code_cost_usage_USD_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\",ember_agent_kind=~\"$kind\"}[3m] offset 1m)) \u003e= 0 or last_over_time(claude_code_cost_usage_USD_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\",ember_agent_kind=~\"$kind\"}[1m]) * 1)[$__interval:1m]), \"ember_growth_part\", \"steps\", \"\", \"\") or label_replace(((last_over_time(claude_code_cost_usage_USD_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\",ember_agent_kind=~\"$kind\"}[1m]) - last_over_time(last_over_time(claude_code_cost_usage_USD_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\",ember_agent_kind=~\"$kind\"}[3m])[1m:1m])) \u003e= 0 or last_over_time(claude_code_cost_usage_USD_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\",ember_agent_kind=~\"$kind\"}[1m]) * 1), \"ember_growth_part\", \"end\", \"\", \"\") or label_replace(-((last_over_time(claude_code_cost_usage_USD_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\",ember_agent_kind=~\"$kind\"}[1m] offset $__interval) - last_over_time(last_over_time(claude_code_cost_usage_USD_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\",ember_agent_kind=~\"$kind\"}[3m])[1m:1m] offset $__interval)) \u003e= 0 or last_over_time(claude_code_cost_usage_USD_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\",ember_agent_kind=~\"$kind\"}[1m] offset $__interval) * 1), \"ember_growth_part\", \"start\", \"\", \"\")), 0))",
+          "instant": false,
+          "legendFormat": "claude-code",
+          "range": true
+        }
+      ],
+      "title": "Cost reported by claude-code",
+      "description": "claude-code's own cost metric in USD, in each interval.",
+      "transparent": false,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds_prom}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 18
+      },
+      "repeatDirection": "h",
+      "interval": "5m",
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "decimals": 2,
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "stacking": {
+              "mode": "normal"
+            }
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
       "type": "row",
       "collapsed": false,
       "title": "By model and run",
@@ -264,7 +363,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 18
+        "y": 26
       },
       "id": 0,
       "panels": []
@@ -290,7 +389,7 @@
         "h": 9,
         "w": 8,
         "x": 0,
-        "y": 19
+        "y": 27
       },
       "repeatDirection": "h",
       "options": {
@@ -350,7 +449,7 @@
         "h": 9,
         "w": 8,
         "x": 8,
-        "y": 19
+        "y": 27
       },
       "repeatDirection": "h",
       "options": {
@@ -410,7 +509,7 @@
         "h": 9,
         "w": 8,
         "x": 16,
-        "y": 19
+        "y": 27
       },
       "repeatDirection": "h",
       "options": {
@@ -485,7 +584,7 @@
         "h": 10,
         "w": 24,
         "x": 0,
-        "y": 28
+        "y": 36
       },
       "repeatDirection": "h",
       "transformations": [

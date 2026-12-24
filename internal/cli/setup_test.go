@@ -148,6 +148,7 @@ func TestSetupOutput(t *testing.T) {
 	}
 	wantPlan := `Ember setup plan (dry run: nothing is written)
 Harnesses:
+  claude-code: not detected
   droid: detected
   fake: not detected
 Export: local stack (traces http://127.0.0.1:14317, metrics http://127.0.0.1:19090/api/v1/otlp/v1/metrics, logs http://127.0.0.1:13100/otlp/v1/logs)

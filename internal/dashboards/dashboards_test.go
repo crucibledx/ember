@@ -3,6 +3,7 @@ package dashboards_test
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -252,11 +253,12 @@ func TestGrowthIsNotExtrapolated(t *testing.T) {
 // A run's previous point can be a whole poll before a window starts, so growth looks for it further back than the
 // longest poll the config accepts, or a slowly polled run's growth is undercounted.
 func TestGrowthLooksBackPastTheLongestPoll(t *testing.T) {
-	baseline := regexp.MustCompile(`last_over_time\([a-z_]+\{[^}]*\}\[(\d+m):1m\] offset `)
+	// Metric names follow Prometheus's grammar; a native one such as claude_code_cost_usage_USD_total has capitals.
+	baseline := regexp.MustCompile(`last_over_time\([a-zA-Z_:][a-zA-Z0-9_:]*\{[^}]*\}\[(\d+m):1m\] offset `)
 	for name, board := range generate(t, harness.Adapters()) {
 		for _, q := range board.queries() {
 			offsets := strings.Count(q.expr, " offset ")
-			if q.source != "prometheus" || offsets == 0 {
+			if q.source != "prometheus" || offsets == 0 || readsNative(q.expr) {
 				continue
 			}
 			found := baseline.FindAllStringSubmatch(q.expr, -1)
@@ -266,6 +268,39 @@ func TestGrowthLooksBackPastTheLongestPoll(t *testing.T) {
 			for _, m := range found {
 				if d, err := time.ParseDuration(m[1]); err != nil || d <= config.MaxPoll {
 					t.Errorf("%s %q looks back %s, not past the longest poll %v", name, q.panel, m[1], config.MaxPoll)
+				}
+			}
+		}
+	}
+}
+
+// readsNative reports whether expr selects a metric other than Ember's own.
+func readsNative(expr string) bool {
+	for _, m := range metricSelector.FindAllStringSubmatch(expr, -1) {
+		if !strings.HasPrefix(m[1], "ember_") {
+			return true
+		}
+	}
+	return false
+}
+
+// Native growth takes a series with no point in the stale gap before a new one as restarted from zero. That holds
+// when the gap is the collector's max_stale and the collector's once-a-minute sweep fits in one subquery step, and
+// only while every read of a native sum is bounded in time: Prometheus's five-minute lookback outlasts the sweep.
+func TestNativeGrowthReadsOnlyTheStaleGap(t *testing.T) {
+	gap := fmt.Sprintf("%dm", int(config.NativeMaxStale/time.Minute))
+	nativeRead := regexp.MustCompile(`([a-zA-Z_:][a-zA-Z0-9_:]*)\{[^}]*\}(\[[^\]]*\])?`)
+	for name, board := range generate(t, harness.Adapters()) {
+		for _, q := range board.queries() {
+			if q.source != "prometheus" || !readsNative(q.expr) {
+				continue
+			}
+			if !strings.Contains(q.expr, "["+gap+"]") {
+				t.Errorf("%s %q does not look for a previous point within max_stale %s: %s", name, q.panel, gap, q.expr)
+			}
+			for _, m := range nativeRead.FindAllStringSubmatch(q.expr, -1) {
+				if !strings.HasPrefix(m[1], "ember_") && m[2] != "[1m]" && m[2] != "["+gap+"]" {
+					t.Errorf("%s %q reads %s through %q, not a one-step or max_stale range: %s", name, q.panel, m[1], m[2], q.expr)
 				}
 			}
 		}
@@ -293,8 +328,9 @@ var (
 	lokiStream     = regexp.MustCompile(`\{[^}]*\}`)
 )
 
-// Labels a dashboard derives for Grafana's node graph; they never come from data.
-var nodeGraphFields = []string{"id", "title", "subtitle", "detail__status", "source", "target"}
+// Labels a dashboard derives, for Grafana's node graph and to add up the terms of a native sum's growth; they never
+// come from data.
+var derivedLabels = []string{"id", "title", "subtitle", "detail__status", "source", "target", "ember_growth_part"}
 
 // allowedNames returns spec 0001 §7's Prometheus metric and label names, translated from the OTel names in its table
 // independently of the generator, plus each adapter's money metric.
@@ -330,7 +366,7 @@ func allowedNames(t *testing.T, adapters []harness.Adapter) (metrics, labels map
 		}
 		labels[name] = true
 	}
-	for _, field := range nodeGraphFields {
+	for _, field := range derivedLabels {
 		labels[field] = true
 	}
 	return metrics, labels

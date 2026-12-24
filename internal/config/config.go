@@ -69,6 +69,11 @@ type TLS struct {
 // a longer poll would undercount its growth.
 const MaxPoll = 30 * time.Minute
 
+// NativeMaxStale is how long the collector keeps a delta metric's running sum after its last point; stale sums are
+// dropped once a minute. The dashboards look this far back for a native series' previous point, and take a series
+// without one as restarted from zero.
+const NativeMaxStale = 3 * time.Minute
+
 // Sessions tunes the session file receiver.
 type Sessions struct {
 	Poll        time.Duration `mapstructure:"poll" yaml:"poll"`
