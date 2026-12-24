@@ -39,6 +39,13 @@ func TestSetupLeavesManagedSignalsAndExits2(t *testing.T) {
 	writeFile(t, managed, `{"env":{"OTEL_EXPORTER_OTLP_LOGS_ENDPOINT":"https://corp.example"}}`)
 	ts := newTestSystem(t, home)
 	ts.Files = managedFiles{Files: ts.Files, managed: managed}
+	dry := ts.run("--dry-run", "--endpoint", "https://backend.example")
+	if dry.code != 2 || !strings.Contains(dry.stderr, "setup would write nothing for them") || strings.Contains(dry.stderr, "everything else is set up") {
+		t.Fatalf("--dry-run: exit %d\n%s", dry.code, dry.stderr)
+	}
+	if written := readFile(t, settings); written != "{}\n" {
+		t.Fatalf("--dry-run wrote settings.json:\n%s", written)
+	}
 	for _, args := range [][]string{{"--endpoint", "https://backend.example"}, {"--force"}} {
 		r := ts.run(args...)
 		if r.code != 2 {

@@ -94,6 +94,9 @@ type Plan struct {
 	EnvScript string
 	// Restart lists the harness files setup changes; whatever reads them must be restarted.
 	Restart []Restart
+	// Unset are environment variables whose value setup replaced or adopted for a harness that reads the environment
+	// ahead of its settings file: until they are unset where the harness starts, it still sends there.
+	Unset []string
 	// Applied are the exclusive harness values the plan writes, recorded in the backup manifest.
 	Applied []AppliedChange
 }
@@ -144,6 +147,10 @@ type builder struct {
 	start config.Config
 	// seen maps each value an exclusive harness key already has to where it was found.
 	seen map[string]string
+	// harness is the adapter whose changes are being applied, and decided the signals its managed settings decide.
+	harness string
+	decided map[string]bool
+	unset   []string
 }
 
 // Build plans setup for req without writing anything.
@@ -200,6 +207,7 @@ func Build(req Request, files Files) (Plan, error) {
 		b.put(cfgPath, encoded, 0o644)
 	}
 	plan.Config, plan.Conflicts, plan.Managed, plan.Edits, plan.Applied = cfg, b.conflicts, b.managed, b.changed(), b.applied
+	plan.Unset = b.unset
 	for _, r := range b.restart {
 		changed := slices.ContainsFunc(plan.Edits, func(e Edit) bool { return e.Path == r.Path })
 		if changed && !slices.ContainsFunc(plan.Restart, func(p Restart) bool { return p.Path == r.Path }) {
@@ -244,6 +252,7 @@ func (b *builder) applyHarnesses(plan *Plan, cfg *config.Config, earlier []Appli
 		if !detection.Installed {
 			continue
 		}
+		b.harness = adapter.Name()
 		opts := harness.SetupOptions{ListenHTTP: cfg.Listen.HTTP, FactoryApp: b.req.FactoryApp, Content: cfg.Privacy.Content}
 		changes := slices.DeleteFunc(adapter.Setup(b.req.Env, opts), func(c harness.Change) bool {
 			return len(c.OS) > 0 && !slices.Contains(c.OS, b.req.Env.OS)

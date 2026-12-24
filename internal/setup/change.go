@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/crucibledx/ember/internal/config"
@@ -25,9 +26,6 @@ const (
 
 const hashKeyFix = "every agent and gateway sending to one backend must share one key: unset EMBER_HASH_KEY or drop " +
 	"--hash-key-file to keep the persisted key, or rerun with --force to replace it"
-
-const protocolFix = "remove it, or rerun with --force to replace it: Ember takes OTLP/HTTP only, and " +
-	"--adopt-existing adopts a protocol only with another endpoint set next to it"
 
 func chooseExport(cfg *config.Config, req Request, hadConfig bool) error {
 	switch {
@@ -87,7 +85,8 @@ func (b *builder) apply(change harness.Change, cfg *config.Config, earlier []App
 				if err := b.adopt(change, e.value, e.where, cfg); err != nil {
 					return fmt.Errorf("%s: %w", change.Key, err)
 				}
-			case exportsTo(*cfg, change, e.value):
+			case exportsTo(*cfg, b.carried(change), e.value):
+				b.stillSet(change)
 			case !b.req.Force:
 				b.conflicts = append(b.conflicts, Conflict{File: e.where, Key: change.Key, Current: e.value, Wanted: change.Value, Fix: exclusiveFix})
 				conflicted = true
@@ -97,43 +96,38 @@ func (b *builder) apply(change harness.Change, cfg *config.Config, earlier []App
 		if err != nil {
 			return err
 		}
-		if conflicted || protocols {
+		if b.req.Force || b.req.AdoptExisting {
+			b.stillSet(change)
+		}
+		if conflicted || protocols || b.partlyDecided(change) {
 			return nil
 		}
 	}
 	return b.write(change)
 }
 
-// protocolConflicts flags a protocol other than OTLP/HTTP, the only one Ember's harness endpoint takes, set for the
-// change's signals where no other endpoint is: one found with another endpoint goes with that endpoint, which is a
-// conflict, adopted, or already Ember's destination.
-func (b *builder) protocolConflicts(change harness.Change) (bool, error) {
-	if change.ProtocolKey == "" || b.req.Force {
-		return false, nil
+// stillSet records the environment variables of a change's endpoint, protocol and headers that send its signals
+// elsewhere than Ember after setup replaced or adopted them: a harness that reads the environment ahead of the file
+// setup writes keeps sending there until they are unset where it starts.
+func (b *builder) stillSet(change harness.Change) {
+	if change.Target != harness.JSONKey || !change.Environment {
+		return
 	}
-	protocols, err := b.existing(change, change.ProtocolKey)
-	if err != nil {
-		return false, err
-	}
-	conflicted := false
-	for _, p := range protocols {
-		endpoint, err := b.companion(change, change.Key, p.where)
-		if err != nil {
-			return false, err
+	for _, s := range [][2]string{{change.Key, change.Value}, {change.ProtocolKey, config.ProtocolHTTP}, {change.HeadersKey, ""}} {
+		key, ours := s[0], s[1]
+		name := key[strings.LastIndex(key, ".")+1:]
+		if value := b.req.Env.Getenv(name); key != "" && value != "" && value != ours && !slices.Contains(b.unset, name) {
+			b.unset = append(b.unset, name)
 		}
-		if p.value == config.ProtocolHTTP || endpoint != "" && endpoint != change.Value {
-			continue
-		}
-		b.conflicts = append(b.conflicts, Conflict{File: p.where, Key: change.ProtocolKey, Current: p.value, Wanted: config.ProtocolHTTP, Fix: protocolFix})
-		conflicted = true
 	}
-	return conflicted, nil
 }
 
-// found is a key's existing value and where it was found.
+// found is a key's existing value and where it was found: a path, or environment and the variable's name.
 type found struct {
 	value, where string
 }
+
+const environment = "environment variable "
 
 // wroteEarlier reports whether an earlier setup wrote value for this change, so a changed listen address replaces
 // Ember's own old value instead of counting as someone else's export.
@@ -162,11 +156,11 @@ func (b *builder) emberShellSets(change harness.Change) (bool, error) {
 	return ok && value == change.Value, nil
 }
 
-// exportsTo reports whether Ember already exports every signal of change to endpoint, as after an earlier
-// --adopt-existing: the harness value adopted then may still be in the caller's environment. With --adopt-existing the
-// value is adopted again, so its protocol and headers are reconciled too.
-func exportsTo(cfg config.Config, change harness.Change, endpoint string) bool {
-	for _, signal := range signals(change) {
+// exportsTo reports whether Ember already exports each of signals to endpoint, as after an earlier --adopt-existing:
+// the harness value adopted then may still be in the caller's environment. With --adopt-existing the value is adopted
+// again, so its protocol and headers are reconciled too.
+func exportsTo(cfg config.Config, signals []string, endpoint string) bool {
+	for _, signal := range signals {
 		if destination(cfg.Export, signal) != endpoint {
 			return false
 		}
@@ -181,7 +175,6 @@ func (b *builder) companion(change harness.Change, key, where string) (string, e
 	if err != nil {
 		return "", err
 	}
-	const environment = "environment variable "
 	for _, v := range values {
 		if v.where == where || strings.HasPrefix(v.where, environment) && strings.HasPrefix(where, environment) {
 			return v.value, nil
@@ -201,7 +194,7 @@ func (b *builder) existing(change harness.Change, key string) ([]found, error) {
 			return nil, err
 		}
 		if value := b.req.Env.Getenv(key); value != "" {
-			return append([]found{{value, "environment variable " + key}}, profiles...), nil
+			return append([]found{{value, environment + key}}, profiles...), nil
 		}
 		return profiles, nil
 	case harness.EnvFile:
@@ -228,20 +221,6 @@ func (b *builder) existing(change harness.Change, key string) ([]found, error) {
 		return nil, nil
 	}
 	return []found{{value, change.Path}}, nil
-}
-
-// withEnvironment lists a JSON key's value from the process environment, which the harness reads first, then the
-// one from the file at path.
-func (b *builder) withEnvironment(key, value, path string) []found {
-	var values []found
-	name := key[strings.LastIndex(key, ".")+1:]
-	if env := b.req.Env.Getenv(name); env != "" {
-		values = append(values, found{env, "environment variable " + name})
-	}
-	if value != "" {
-		values = append(values, found{value, path})
-	}
-	return values
 }
 
 func (b *builder) write(change harness.Change) error {
