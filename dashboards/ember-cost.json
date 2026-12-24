@@ -143,7 +143,7 @@
       "type": "stat",
       "targets": [
         {
-          "expr": "sum(increase(claude_code_cost_usage_USD_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\",ember_agent_kind=~\"$kind\"}[$__range]))",
+          "expr": "sum(clamp_min(max_over_time(claude_code_cost_usage_USD_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\",ember_agent_kind=~\"$kind\"}[$__range]) - ((last_over_time(claude_code_cost_usage_USD_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\",ember_agent_kind=~\"$kind\"}[1m] offset $__range) or last_over_time(claude_code_cost_usage_USD_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\",ember_agent_kind=~\"$kind\"}[60m:1m] offset $__range)) or max_over_time(claude_code_cost_usage_USD_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\",ember_agent_kind=~\"$kind\"}[$__range]) * 0), 0))",
           "instant": true,
           "legendFormat": "",
           "range": false
@@ -307,7 +307,7 @@
       "type": "timeseries",
       "targets": [
         {
-          "expr": "sum(increase(claude_code_cost_usage_USD_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\",ember_agent_kind=~\"$kind\"}[$__interval]))",
+          "expr": "sum(clamp_min(max_over_time(claude_code_cost_usage_USD_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\",ember_agent_kind=~\"$kind\"}[$__interval]) - ((last_over_time(claude_code_cost_usage_USD_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\",ember_agent_kind=~\"$kind\"}[1m] offset $__interval) or last_over_time(claude_code_cost_usage_USD_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\",ember_agent_kind=~\"$kind\"}[60m:1m] offset $__interval)) or max_over_time(claude_code_cost_usage_USD_total{ember_harness=~\"$harness\",ember_work_id=~\"$work_id\",ember_human_started_by=~\"$human\",ember_agent_kind=~\"$kind\"}[$__interval]) * 0), 0))",
           "instant": false,
           "legendFormat": "claude-code",
           "range": true

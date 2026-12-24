@@ -237,34 +237,23 @@ func TestRunsUseNewestLineage(t *testing.T) {
 }
 
 // increase() and rate() extrapolate to the window's edges, so a run's last poll or a zero point just before a new
-// series' value would count up to half again; growth is measured between samples instead. A harness's native sum is
-// the exception: the collector restarts it from zero after an idle gap or its own restart, and increase() is the
-// standard query that counts growth across those resets.
+// series' value would count up to half again; growth is measured between samples instead.
 func TestGrowthIsNotExtrapolated(t *testing.T) {
 	extrapolating := regexp.MustCompile(`\b(increase|rate|irate|delta)\(`)
 	for name, board := range generate(t, harness.Adapters()) {
 		for _, q := range board.queries() {
-			if q.source == "prometheus" && !readsNative(q.expr) && extrapolating.MatchString(q.expr) {
+			if q.source == "prometheus" && extrapolating.MatchString(q.expr) {
 				t.Errorf("%s %q extrapolates growth: %s", name, q.panel, q.expr)
 			}
 		}
 	}
 }
 
-// readsNative reports whether expr selects a metric other than Ember's own.
-func readsNative(expr string) bool {
-	for _, m := range metricSelector.FindAllStringSubmatch(expr, -1) {
-		if !strings.HasPrefix(m[1], "ember_") {
-			return true
-		}
-	}
-	return false
-}
-
 // A run's previous point can be a whole poll before a window starts, so growth looks for it further back than the
 // longest poll the config accepts, or a slowly polled run's growth is undercounted.
 func TestGrowthLooksBackPastTheLongestPoll(t *testing.T) {
-	baseline := regexp.MustCompile(`last_over_time\([a-z_]+\{[^}]*\}\[(\d+m):1m\] offset `)
+	// Metric names follow Prometheus's grammar; a native one such as claude_code_cost_usage_USD_total has capitals.
+	baseline := regexp.MustCompile(`last_over_time\([a-zA-Z_:][a-zA-Z0-9_:]*\{[^}]*\}\[(\d+m):1m\] offset `)
 	for name, board := range generate(t, harness.Adapters()) {
 		for _, q := range board.queries() {
 			offsets := strings.Count(q.expr, " offset ")

@@ -182,3 +182,44 @@ tests:
         exp_samples:
           - labels: '{}'
             value: 10
+
+  # A harness's native cost: the collector's deltatocumulative processor starts a series at zero without sending a
+  # zero point, so a series' first value is growth; a point before the window is not.
+  - name: native cost counts a new series' first value
+    interval: 1m
+    input_series:
+      - series: 'ember_lineage{session_id="k",ember_harness="claude-code",ember_work_id="w",gen_ai_agent_name="claude-code",ember_agent_kind="session",ember_agent_status="running"}'
+        values: 1x42
+      - series: 'claude_code_cost_usage_USD_total{session_id="k",ember_harness="claude-code",ember_work_id="w",ember_agent_kind="session",model="m"}'
+        values: _x10 0.5 0.5x9 1.25x20
+    promql_expr_test:
+      - eval_time: 40m
+        expr: |
+          {{ query "cost" "stat" "Cost reported by claude-code" "0" "1h" }}
+        exp_samples:
+          - value: 1.25
+      - eval_time: 40m
+        expr: |
+          {{ query "cost" "stat" "Cost reported by claude-code" "0" "25m" }}
+        exp_samples:
+          - value: 0.75
+      - eval_time: 40m
+        expr: |
+          {{ query "cost" "stat" "Cost reported by claude-code" "0" "15m" }}
+        exp_samples:
+          - value: 0
+
+  # A short session with a single point still counts its whole cost.
+  - name: native cost of a one-point session
+    interval: 1m
+    input_series:
+      - series: 'ember_lineage{session_id="l",ember_harness="claude-code",ember_work_id="w",gen_ai_agent_name="claude-code",ember_agent_kind="session",ember_agent_status="completed"}'
+        values: 1x10
+      - series: 'claude_code_cost_usage_USD_total{session_id="l",ember_harness="claude-code",ember_work_id="w",ember_agent_kind="session",model="m"}'
+        values: _x5 0.5
+    promql_expr_test:
+      - eval_time: 10m
+        expr: |
+          {{ query "cost" "stat" "Cost reported by claude-code" "0" "1h" }}
+        exp_samples:
+          - value: 0.5
