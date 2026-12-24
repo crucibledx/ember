@@ -3,7 +3,6 @@ package dashboards_test
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -238,37 +237,15 @@ func TestRunsUseNewestLineage(t *testing.T) {
 }
 
 // increase() and rate() extrapolate to the window's edges, so a run's last poll or a zero point just before a new
-// series' value would count up to half again; growth is measured between samples instead.
+// series' value would count up to half again; growth is measured between samples instead. A harness's native sum is
+// the exception: the collector restarts it from zero after an idle gap or its own restart, and increase() is the
+// standard query that counts growth across those resets.
 func TestGrowthIsNotExtrapolated(t *testing.T) {
 	extrapolating := regexp.MustCompile(`\b(increase|rate|irate|delta)\(`)
 	for name, board := range generate(t, harness.Adapters()) {
 		for _, q := range board.queries() {
-			if q.source == "prometheus" && extrapolating.MatchString(q.expr) {
+			if q.source == "prometheus" && !readsNative(q.expr) && extrapolating.MatchString(q.expr) {
 				t.Errorf("%s %q extrapolates growth: %s", name, q.panel, q.expr)
-			}
-		}
-	}
-}
-
-// A run's previous point can be a whole poll before a window starts, so growth looks for it further back than the
-// longest poll the config accepts, or a slowly polled run's growth is undercounted.
-func TestGrowthLooksBackPastTheLongestPoll(t *testing.T) {
-	// Metric names follow Prometheus's grammar; a native one such as claude_code_cost_usage_USD_total has capitals.
-	baseline := regexp.MustCompile(`last_over_time\([a-zA-Z_:][a-zA-Z0-9_:]*\{[^}]*\}\[(\d+m):1m\] offset `)
-	for name, board := range generate(t, harness.Adapters()) {
-		for _, q := range board.queries() {
-			offsets := strings.Count(q.expr, " offset ")
-			if q.source != "prometheus" || offsets == 0 || readsNative(q.expr) {
-				continue
-			}
-			found := baseline.FindAllStringSubmatch(q.expr, -1)
-			if 2*len(found) != offsets {
-				t.Errorf("%s %q looks for a previous point only nearby: %s", name, q.panel, q.expr)
-			}
-			for _, m := range found {
-				if d, err := time.ParseDuration(m[1]); err != nil || d <= config.MaxPoll {
-					t.Errorf("%s %q looks back %s, not past the longest poll %v", name, q.panel, m[1], config.MaxPoll)
-				}
 			}
 		}
 	}
@@ -284,23 +261,23 @@ func readsNative(expr string) bool {
 	return false
 }
 
-// Native growth takes a series with no point in the stale gap before a new one as restarted from zero. That holds
-// when the gap is the collector's max_stale and the collector's once-a-minute sweep fits in one subquery step, and
-// only while every read of a native sum is bounded in time: Prometheus's five-minute lookback outlasts the sweep.
-func TestNativeGrowthReadsOnlyTheStaleGap(t *testing.T) {
-	gap := fmt.Sprintf("%dm", int(config.NativeMaxStale/time.Minute))
-	nativeRead := regexp.MustCompile(`([a-zA-Z_:][a-zA-Z0-9_:]*)\{[^}]*\}(\[[^\]]*\])?`)
+// A run's previous point can be a whole poll before a window starts, so growth looks for it further back than the
+// longest poll the config accepts, or a slowly polled run's growth is undercounted.
+func TestGrowthLooksBackPastTheLongestPoll(t *testing.T) {
+	baseline := regexp.MustCompile(`last_over_time\([a-z_]+\{[^}]*\}\[(\d+m):1m\] offset `)
 	for name, board := range generate(t, harness.Adapters()) {
 		for _, q := range board.queries() {
-			if q.source != "prometheus" || !readsNative(q.expr) {
+			offsets := strings.Count(q.expr, " offset ")
+			if q.source != "prometheus" || offsets == 0 {
 				continue
 			}
-			if !strings.Contains(q.expr, "["+gap+"]") {
-				t.Errorf("%s %q does not look for a previous point within max_stale %s: %s", name, q.panel, gap, q.expr)
+			found := baseline.FindAllStringSubmatch(q.expr, -1)
+			if 2*len(found) != offsets {
+				t.Errorf("%s %q looks for a previous point only nearby: %s", name, q.panel, q.expr)
 			}
-			for _, m := range nativeRead.FindAllStringSubmatch(q.expr, -1) {
-				if !strings.HasPrefix(m[1], "ember_") && m[2] != "[1m]" && m[2] != "["+gap+"]" {
-					t.Errorf("%s %q reads %s through %q, not a one-step or max_stale range: %s", name, q.panel, m[1], m[2], q.expr)
+			for _, m := range found {
+				if d, err := time.ParseDuration(m[1]); err != nil || d <= config.MaxPoll {
+					t.Errorf("%s %q looks back %s, not past the longest poll %v", name, q.panel, m[1], config.MaxPoll)
 				}
 			}
 		}
