@@ -158,12 +158,16 @@ var staleGap = fmt.Sprintf("%dm", int(config.NativeMaxStale/time.Minute))
 // without that point the series is new or restarted and grew by its whole value, as it did when it dropped below it.
 // Every read is bounded in time rather than through Prometheus's lookback, which outlasts the collector's sweep. The
 // steps fall on whole minutes, so growth since the last one before the window's end is added and growth since the
-// last one before its start is taken off.
+// last one before its start is taken off. A step whose points drop, as when the collector restarts within a minute,
+// grew from the previous point to the step's peak and then by its newest point; a drop within those partial minutes
+// at the window's edges is only seen once it falls in a whole step.
 func (q promQL) nativeIncrease(metric, window string) string {
 	s := q.native(metric)
 	newest := func(offset string) string { return fmt.Sprintf("last_over_time(%s[%s]%s)", s, subqueryStep, offset) }
-	steps := fmt.Sprintf("sum_over_time(%s[%s:%s])",
-		grown(newest(""), fmt.Sprintf("last_over_time(%s[%s] offset %s)", s, staleGap, subqueryStep)), window, subqueryStep)
+	inStep := func(fn string) string { return fmt.Sprintf("%s(%s[%s])", fn, s, subqueryStep) }
+	prev := fmt.Sprintf("last_over_time(%s[%s] offset %s)", s, staleGap, subqueryStep)
+	dropped := fmt.Sprintf("(%s + %s and %s > 0)", grown(inStep("max_over_time"), prev), newest(""), inStep("resets"))
+	steps := fmt.Sprintf("sum_over_time((%s or %s)[%s:%s])", dropped, grown(newest(""), prev), window, subqueryStep)
 	sinceStep := func(offset string) string {
 		atStep := fmt.Sprintf("last_over_time(last_over_time(%s[%s])[%s:%s]%s)", s, staleGap, subqueryStep, subqueryStep, offset)
 		return grown(newest(offset), atStep)

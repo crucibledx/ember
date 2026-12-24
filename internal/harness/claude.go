@@ -213,6 +213,10 @@ func claudeLinkSubagent(fsys fs.FS, ref SessionRef, sessionID, agentID string, r
 	call.scan(claudeLinesWith(data, spawn.callID))
 	run.Parent.ToolCallID = spawn.callID
 	run.AgentType = call.agentTypes[spawn.callID]
+	// A subagent resumed after its latest result writes to its transcript again until a new result arrives.
+	if run.EndedAt.After(spawn.at) {
+		return nil
+	}
 	run.Status = spawn.status
 	return nil
 }

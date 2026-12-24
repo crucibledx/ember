@@ -310,3 +310,23 @@ tests:
         expr: |
           {{ query "cost" "stat" "Cost reported by claude-code" "0" "2m" }}
         exp_samples: []
+
+  # The collector restarts within a minute: growth before the drop counts, and so does the restarted value.
+  - name: native cost restarts within a minute
+    interval: 15s
+    input_series:
+      - series: 'ember_lineage{session_id="r",ember_harness="claude-code",ember_work_id="w",gen_ai_agent_name="claude-code",ember_agent_kind="session",ember_agent_status="running"}'
+        values: 1x10
+      - series: 'claude_code_cost_usage_USD_total{session_id="r",ember_harness="claude-code",ember_work_id="w",ember_agent_kind="session",model="m"}'
+        values: 10 11 _ 0.5
+    promql_expr_test:
+      - eval_time: 2m
+        expr: |
+          {{ query "cost" "stat" "Cost reported by claude-code" "0" "1h" }}
+        exp_samples:
+          - value: 11.5
+      - eval_time: 2m
+        expr: |
+          {{ query "cost" "stat" "Cost reported by claude-code" "0" "90s" }}
+        exp_samples:
+          - value: 0.5

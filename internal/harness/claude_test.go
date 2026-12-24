@@ -182,8 +182,8 @@ func TestClaudeParse(t *testing.T) {
 			{"error", claudeAgentResult("toolu_a", true, `{"status":"completed","agentId":"a"}`), "toolu_a", harness.StatusFailed},
 			{"unrecognized status", claudeAgentResult("toolu_a", false, `{"status":"new_status","agentId":"a"}`), "toolu_a", harness.StatusUnknown},
 			{"another agent", claudeAgentResult("toolu_a", false, `{"status":"completed","agentId":"b"}`), "", harness.StatusRunning},
-			{"first result wins", claudeAgentResult("toolu_a", false, `{"status":"completed","agentId":"a"}`) +
-				claudeAgentResult("toolu_b", true, `{"status":"completed","agentId":"a"}`), "toolu_a", harness.StatusCompleted},
+			{"the first result names the call, the latest sets the status", claudeAgentResult("toolu_a", false, `{"status":"completed","agentId":"a"}`) +
+				claudeAgentResult("toolu_b", true, `{"status":"completed","agentId":"a"}`), "toolu_a", harness.StatusFailed},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				main := claudeLine("assistant", "10:00:00", `{"id":"m","model":"x","content":[{"type":"tool_use","id":"toolu_a","name":"Task","input":{"subagent_type":"worker"}}]}`) + tc.result
@@ -194,6 +194,26 @@ func TestClaudeParse(t *testing.T) {
 				}
 				if wantType := map[bool]string{true: "worker"}[tc.wantCall == "toolu_a"]; run.AgentType != wantType {
 					t.Errorf("agent type %q, want %q", run.AgentType, wantType)
+				}
+			})
+		}
+	})
+
+	t.Run("a resumed subagent runs until its next result", func(t *testing.T) {
+		spawn := claudeLine("assistant", "10:00:00", `{"id":"m","model":"x","content":[{"type":"tool_use","id":"toolu_a","name":"Task","input":{"subagent_type":"worker"}}]}`) +
+			claudeAgentResultAt("10:05:00", "toolu_a", false, `{"status":"completed","agentId":"a"}`)
+		resumed := claudeLine("user", "10:01:00", `{"role":"user","content":"x"}`) + claudeLine("user", "10:10:00", `{"role":"user","content":"more"}`)
+		for _, tc := range []struct {
+			name, main string
+			want       harness.RunStatus
+		}{
+			{"transcript grew after the result", spawn, harness.StatusRunning},
+			{"resumed and completed", spawn + claudeAgentResultAt("10:12:00", "toolu_b", false, `{"status":"completed","agentId":"a"}`), harness.StatusCompleted},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				run := claudeParseSubagentTranscript(t, fstest.MapFS{"p/s.jsonl": {Data: []byte(tc.main)}}, resumed)
+				if run.Status != tc.want || run.Parent == nil || run.Parent.ToolCallID != "toolu_a" || run.AgentType != "worker" {
+					t.Errorf("status %s, parent %+v, agent type %q; want %s, call toolu_a, worker", run.Status, run.Parent, run.AgentType, tc.want)
 				}
 			})
 		}
@@ -426,8 +446,12 @@ func claudeLine(recordType, at, message string) string {
 }
 
 func claudeAgentResult(callID string, isError bool, toolUseResult string) string {
+	return claudeAgentResultAt("10:05:00", callID, isError, toolUseResult)
+}
+
+func claudeAgentResultAt(at, callID string, isError bool, toolUseResult string) string {
 	isErrorJSON := map[bool]string{true: "true", false: "false"}[isError]
-	return `{"type":"user","timestamp":"2026-12-01T10:05:00Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"` +
+	return `{"type":"user","timestamp":"2026-12-01T` + at + `Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"` +
 		callID + `","is_error":` + isErrorJSON + `}]},"toolUseResult":` + toolUseResult + "}\n"
 }
 
@@ -445,7 +469,12 @@ func claudeParseMain(t *testing.T, transcript string) harness.Run {
 // holds at p/s.jsonl.
 func claudeParseSubagent(t *testing.T, fsys fstest.MapFS) harness.Run {
 	t.Helper()
-	fsys["p/s/subagents/agent-a.jsonl"] = &fstest.MapFile{Data: []byte(claudeLine("user", "10:01:00", `{"role":"user","content":"x"}`))}
+	return claudeParseSubagentTranscript(t, fsys, claudeLine("user", "10:01:00", `{"role":"user","content":"x"}`))
+}
+
+func claudeParseSubagentTranscript(t *testing.T, fsys fstest.MapFS, transcript string) harness.Run {
+	t.Helper()
+	fsys["p/s/subagents/agent-a.jsonl"] = &fstest.MapFile{Data: []byte(transcript)}
 	run, err := claudeAdapterUnderTest(t).Parse(fsys, harness.SessionRef{RunID: "s/a", Files: []string{"p/s/subagents/agent-a.jsonl", "p/s.jsonl"}})
 	if err != nil {
 		t.Fatalf("Parse(synthetic subagent): %v", err)

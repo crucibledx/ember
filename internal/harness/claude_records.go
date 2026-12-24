@@ -35,6 +35,7 @@ type claudeMessage struct {
 type claudeSpawn struct {
 	callID string
 	status RunStatus
+	at     time.Time
 }
 
 // claudeScan collects what Parse needs from one transcript.
@@ -212,20 +213,19 @@ func (s *claudeScan) applyUser(record claudeRecord, at time.Time) bool {
 	}
 	// toolUseResult describes the record's result as a whole, so it names a subagent only when there is one result.
 	if len(results) == 1 {
-		s.applySpawn(results[0], lastError, record.ToolUseResult)
+		s.applySpawn(results[0], lastError, record.ToolUseResult, at)
 	}
 	return true
 }
 
-func (s *claudeScan) applySpawn(callID string, isError bool, raw json.RawMessage) {
+// applySpawn records the call whose result first names a subagent as its parent. A resumed subagent keeps its agent
+// id and gets a later result, so the status and its time come from the latest result.
+func (s *claudeScan) applySpawn(callID string, isError bool, raw json.RawMessage, at time.Time) {
 	var result struct {
 		AgentID string `json:"agentId"`
 		Status  string `json:"status"`
 	}
 	if len(raw) == 0 || json.Unmarshal(raw, &result) != nil || result.AgentID == "" {
-		return
-	}
-	if _, exists := s.spawns[result.AgentID]; exists {
 		return
 	}
 	status, known := claudeSpawnStatuses[result.Status]
@@ -235,7 +235,12 @@ func (s *claudeScan) applySpawn(callID string, isError bool, raw json.RawMessage
 	case !known:
 		status = StatusUnknown
 	}
-	s.spawns[result.AgentID] = claudeSpawn{callID: callID, status: status}
+	if spawn, exists := s.spawns[result.AgentID]; exists {
+		spawn.status, spawn.at = status, at
+		s.spawns[result.AgentID] = spawn
+		return
+	}
+	s.spawns[result.AgentID] = claudeSpawn{callID: callID, status: status, at: at}
 	if call, ok := s.calls[callID]; ok {
 		call.SpawnedSessionIDs = []string{s.sessionID + "/" + result.AgentID}
 		s.calls[callID] = call
