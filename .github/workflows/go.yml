@@ -64,6 +64,9 @@ jobs:
         # The ubuntu image ships shellcheck; the scripts are the same on every OS.
         if: runner.os == 'Linux'
         run: make shellcheck
+      - name: install.ps1 against a fake release server, under Windows PowerShell and pwsh (AC-41)
+        if: runner.os == 'Windows'
+        run: make install-test-windows
       # Last step: /usr/local stays read-only for the rest of the job.
       - name: install.sh against a fake release server, as a non-root user with /usr/local read-only (AC-40)
         if: runner.os != 'Windows'

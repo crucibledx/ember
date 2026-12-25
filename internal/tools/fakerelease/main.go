@@ -1,7 +1,8 @@
-// Command fakerelease serves a directory the way GitHub serves a repository's releases page, for install/test.sh.
+// Command fakerelease serves a directory the way GitHub serves a repository's releases page, for install/test.sh and install/test.ps1.
 // /latest redirects to /tag/v<version>, with the version read from DIR/latest on each request, or to / when that
 // file is missing, as GitHub does before the first published release. /download/v<version>/<file> serves
-// DIR/<version>/<file>.
+// DIR/<version>/<file>, a .ps1 file as text/plain, so irm | iex gets a string on every Windows (Go would take its
+// type from the Windows registry).
 //
 // Usage: go run ./internal/tools/fakerelease -dir DIR -url-file FILE [-lifetime 10m]
 //
@@ -104,6 +105,9 @@ func newHandler(root *os.Root) http.Handler {
 		if err != nil || !info.Mode().IsRegular() {
 			http.NotFound(w, r)
 			return
+		}
+		if filepath.Ext(info.Name()) == ".ps1" {
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		}
 		http.ServeContent(w, r, info.Name(), info.ModTime(), file)
 	})

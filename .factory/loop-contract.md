@@ -17,7 +17,8 @@ Read by the Crucible loop agents (`implement-spec`, `verifier`). Keep it accurat
   `internal/dashboards` tests and CI fail if it differs), and run `make promql` with promtool from Prometheus 3.17.0
   (`PROMETHEUS_VERSION` in the `Makefile`, which CI reads): it runs the scenarios in
   `internal/tools/promql/testdata/scenarios.yaml` against the committed dashboards' queries.
-  When `install/` changes (macOS or Linux, with shellcheck): `make shellcheck install-test`.
+  When `install/` changes (macOS or Linux, with shellcheck): `make shellcheck install-test`; `install.ps1` runs only
+  on Windows (`make install-test-windows` in CI).
   Release targets and the 80 MiB size gate: `make dist` (a GoReleaser snapshot: five reproducible archives and
   `checksums.txt` into `dist/`; needs GoReleaser `GORELEASER_VERSION` from the `Makefile`). Cross-builds
   fill the Go build cache by several GB; run `go clean -cache` afterwards on machines short of disk.

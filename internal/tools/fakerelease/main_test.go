@@ -78,6 +78,18 @@ func TestHandler(t *testing.T) {
 	}
 }
 
+func TestScriptIsText(t *testing.T) {
+	server := newServer(t, map[string]string{"script/install.ps1": "& { }\n"})
+	res, err := http.Get(server.URL + "/download/vscript/install.ps1") //nolint:gosec,noctx // a test of the local server under test
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	if got := res.Header.Get("Content-Type"); res.StatusCode != http.StatusOK || got != "text/plain; charset=utf-8" {
+		t.Errorf("got %d %q, want 200 text/plain; charset=utf-8", res.StatusCode, got)
+	}
+}
+
 // Before the first published release GitHub redirects /latest to the releases page.
 func TestLatestWithoutRelease(t *testing.T) {
 	server := newServer(t, nil)
