@@ -5,19 +5,11 @@ import (
 	"context"
 	"fmt"
 	"net/url"
-	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/crucibledx/ember/internal/config"
 	"github.com/crucibledx/ember/internal/tree"
 )
-
-// stackParts are the local stack's programs and the fixed loopback addresses they answer on (spec 0001 §14).
-var stackParts = []struct{ name, addr string }{
-	{"grafana", "127.0.0.1:13000"}, {"prometheus", "127.0.0.1:19090"}, {"loki", "127.0.0.1:13100"},
-	{"tempo", "127.0.0.1:13200"}, {"tempo", "127.0.0.1:14317"},
-}
 
 // export connects to every distinct endpoint a signal is exported to: its own, else the shared one.
 func (d *doctor) export(ctx context.Context, cfg config.Config) Check {
@@ -99,32 +91,4 @@ func (d *doctor) attribution(cfg config.Config) Check {
 			Fix: "fix or remove the lines that are not records of the file's format in attribution.files of config.yaml"}
 	}
 	return Check{ID: "attribution", Status: OK, Message: fmt.Sprintf("%d attribution files readable", len(files))}
-}
-
-func (d *doctor) stack(ctx context.Context, cfg config.Config) []Check {
-	if !cfg.Stack {
-		return []Check{{ID: "stack", Status: OK, Message: "not configured (stack: false)"}}
-	}
-	const later = "or rerun ember setup --endpoint URL to export elsewhere"
-	dir := filepath.Join(d.req.EmberHome, "stack")
-	var missing, down []string
-	for _, p := range stackParts {
-		if _, err := d.files.Perm(filepath.Join(dir, p.name)); err != nil && !slices.Contains(missing, p.name) {
-			missing = append(missing, p.name)
-		}
-		if err := d.network.Reach(ctx, "http://"+p.addr, ""); err != nil {
-			down = append(down, p.name+" on "+p.addr)
-		}
-	}
-	binaries := Check{ID: "stack.binaries", Status: OK, Message: "the stack's programs are in " + dir}
-	if len(missing) > 0 {
-		binaries = Check{ID: "stack.binaries", Status: Fail, Message: fmt.Sprintf("%s lacks %s", dir, strings.Join(missing, ", ")),
-			Fix: "install the local stack: run ember up, which downloads it, " + later}
-	}
-	running := Check{ID: "stack.running", Status: OK, Message: "the local stack answers on 127.0.0.1"}
-	if len(down) > 0 {
-		running = Check{ID: "stack.running", Status: Fail, Message: "the local stack is not running: nothing answers for " + strings.Join(down, ", "),
-			Fix: "start the local stack: run ember up (or ember down, then ember up, if Ember is running), " + later}
-	}
-	return []Check{binaries, running}
 }

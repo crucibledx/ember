@@ -38,6 +38,8 @@ func runDoctor(ctx context.Context, out io.Writer, sys System, asJSON bool) erro
 		return err
 	}
 	req := doctor.Request{EmberHome: emberHome, Env: sys.harnessEnv(home), Adapters: sys.Adapters(), LookupEnv: sys.LookupEnv, Now: sys.Now()}
+	req.StackDir = stackDir(emberHome)
+	req.StackPrograms, req.StackErr = sys.stackPrograms(req.StackDir)
 	checks := doctor.Run(ctx, req, sys.Files, doctorNetwork{sys: sys})
 	if asJSON {
 		err = json.NewEncoder(out).Encode(struct {
@@ -61,6 +63,19 @@ func runDoctor(ctx context.Context, out io.Writer, sys System, asJSON bool) erro
 		return fmt.Errorf("doctor found %d failing checks", n)
 	}
 	return nil
+}
+
+// stackPrograms are the local stack's programs for this platform, where ember up unpacks them in dir.
+func (s System) stackPrograms(dir string) ([]doctor.StackProgram, error) {
+	parts, err := s.stackParts()
+	if err != nil {
+		return nil, err
+	}
+	programs := make([]doctor.StackProgram, 0, len(parts))
+	for _, p := range parts {
+		programs = append(programs, doctor.StackProgram{Name: p.Name, Version: p.Version, Dir: p.Dir(dir), Executable: p.Executable(dir)})
+	}
+	return programs, nil
 }
 
 // doctorNetwork is doctor.Network on the real network, through System.

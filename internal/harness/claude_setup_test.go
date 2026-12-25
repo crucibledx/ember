@@ -489,7 +489,7 @@ func conflictLines(conflicts []setup.Conflict) []string {
 	return lines
 }
 
-// memFiles is setup.Files in memory, keyed by absolute path; every file has mode 0644.
+// memFiles is doctor.Files in memory, keyed by absolute path; every file has mode 0644.
 type memFiles map[string][]byte
 
 func (m memFiles) ReadFile(name string) ([]byte, error) {
@@ -505,6 +505,14 @@ func (m memFiles) Perm(name string) (fs.FileMode, error) {
 		return 0, fs.ErrNotExist
 	}
 	return 0o644, nil
+}
+
+// Mode reports a directory for a path that holds files, as ReadDir lists it.
+func (m memFiles) Mode(name string) (fs.FileMode, error) {
+	if _, err := m.ReadDir(name); err == nil {
+		return fs.ModeDir | 0o755, nil
+	}
+	return m.Perm(name)
 }
 
 func (m memFiles) WriteFile(name string, data []byte, _ fs.FileMode) error {

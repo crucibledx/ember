@@ -22,6 +22,7 @@ import (
 
 	"github.com/crucibledx/ember/internal/doctor"
 	"github.com/crucibledx/ember/internal/setup"
+	"github.com/crucibledx/ember/internal/stack"
 )
 
 // doctorEnv is a temp home where setup was applied (at setupNow) for the fake adapter, with free listen addresses, an
@@ -116,6 +117,33 @@ func wantLine(t *testing.T, out string, status doctor.Status, id string, parts .
 		}
 	}
 	t.Errorf("no line starting %q in:\n%s", prefix, out)
+}
+
+// stackPrograms are the fake local stack's programs, each at bin/<name> in its <name>-9 directory.
+var stackPrograms = []string{"prometheus", "tempo", "loki", "grafana"}
+
+// fakeStack makes doctor see a local stack of version 9 programs, whose addresses answer once *running is true.
+func (de *doctorEnv) fakeStack() *bool {
+	var parts []stack.Part
+	for _, name := range stackPrograms {
+		parts = append(parts, stack.Part{Component: stack.Component{Name: name, Title: name, Version: "9"},
+			Archive: stack.Archive{Exe: "bin/" + name}})
+	}
+	de.StackParts = func() ([]stack.Part, error) { return parts, nil }
+	running := new(bool)
+	stackAddrs := []string{"127.0.0.1:13000", "127.0.0.1:19090", "127.0.0.1:13100", "127.0.0.1:13200", "127.0.0.1:14317"}
+	de.Dial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		switch {
+		case !slices.Contains(stackAddrs, addr):
+			return (&net.Dialer{}).DialContext(ctx, network, addr)
+		case *running:
+			conn, peer := net.Pipe()
+			_ = peer.Close()
+			return conn, nil
+		}
+		return nil, errors.New("connection refused")
+	}
+	return running
 }
 
 func wantCode(t *testing.T, res result, code int) {
@@ -473,35 +501,50 @@ func TestDoctor(t *testing.T) {
 		wantLine(t, de.doctor().stdout, doctor.Warn, "attribution", "bad lines skipped: 1 in", "ledger.jsonl", "Fix: fix or remove")
 	})
 
-	t.Run("a configured stack that is not running fails", func(t *testing.T) {
+	t.Run("a configured stack that is not installed or not running fails", func(t *testing.T) {
 		de := newDoctorEnv(t)
 		de.config(t, "stack: true\n")
-		running := false
-		stackAddrs := []string{"127.0.0.1:13000", "127.0.0.1:19090", "127.0.0.1:13100", "127.0.0.1:13200", "127.0.0.1:14317"}
-		de.Dial = func(ctx context.Context, network, addr string) (net.Conn, error) {
-			switch {
-			case !slices.Contains(stackAddrs, addr):
-				return (&net.Dialer{}).DialContext(ctx, network, addr)
-			case running:
-				conn, peer := net.Pipe()
-				_ = peer.Close()
-				return conn, nil
+		running := de.fakeStack()
+		res := de.doctor()
+		wantCode(t, res, 1)
+		wantLine(t, res.stdout, doctor.Fail, "stack.binaries", filepath.Join(de.emberHome, "stack")+" lacks prometheus 9, tempo 9, loki 9, grafana 9",
+			"Fix: install the local stack: run ember up")
+		wantLine(t, res.stdout, doctor.Fail, "stack.running", "nothing answers for grafana on 127.0.0.1:13000", "Fix: start the local stack")
+		*running = true
+		wantLine(t, de.doctor().stdout, doctor.OK, "stack.running", "the local stack answers")
+	})
+
+	t.Run("a configured stack on Windows warns that it is not supported", func(t *testing.T) {
+		de := newDoctorEnv(t)
+		de.config(t, "stack: true\n")
+		de.fakeStack()
+		de.OS = "windows"
+		res := de.doctor()
+		wantLine(t, res.stdout, doctor.Warn, "stack", "the local stack is not supported on Windows, so Ember runs without it",
+			"Fix: rerun ember setup --endpoint URL")
+		for _, id := range []string{"stack.binaries", "stack.running"} {
+			if strings.Contains(res.stdout, " "+id+": ") {
+				t.Errorf("doctor on Windows checked %s:\n%s", id, res.stdout)
 			}
-			return nil, errors.New("connection refused")
+		}
+	})
+
+	t.Run("a platform without stack archives fails", func(t *testing.T) {
+		de := newDoctorEnv(t)
+		de.config(t, "stack: true\n")
+		de.fakeStack()
+		de.StackParts = func() ([]stack.Part, error) {
+			return stack.Parts(stack.Pinned(), "linux", "riscv64")
 		}
 		res := de.doctor()
 		wantCode(t, res, 1)
-		wantLine(t, res.stdout, doctor.Fail, "stack.binaries", "lacks grafana, prometheus, loki, tempo", "Fix: install the local stack")
-		wantLine(t, res.stdout, doctor.Fail, "stack.running", "nothing answers for grafana on 127.0.0.1:13000", "Fix: start the local stack")
-		for _, name := range []string{"grafana", "prometheus", "loki", "tempo"} {
-			if err := os.MkdirAll(filepath.Join(de.emberHome, "stack", name), 0o700); err != nil {
-				t.Fatal(err)
-			}
+		wantLine(t, res.stdout, doctor.Fail, "stack.binaries", "the local stack has no Prometheus for linux/riscv64",
+			"Fix: rerun ember setup --endpoint URL")
+		_, line, _ := strings.Cut(res.stdout, "fail stack.binaries: ")
+		line, _, _ = strings.Cut(line, "\n")
+		if n := strings.Count(strings.ToLower(line), "rerun ember setup --endpoint url"); n != 1 {
+			t.Errorf("stack.binaries gives the --endpoint advice %d times, want once: %s", n, line)
 		}
-		running = true
-		res = de.doctor()
-		wantLine(t, res.stdout, doctor.OK, "stack.binaries", "the stack's programs are in")
-		wantLine(t, res.stdout, doctor.OK, "stack.running", "the local stack answers")
 	})
 
 	t.Run("a gateway with hash_key_mismatch above 0 fails; gateway.insecure warns", func(t *testing.T) {
