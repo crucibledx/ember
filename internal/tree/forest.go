@@ -78,11 +78,13 @@ type Node struct {
 	RootSessionID string
 	WorkID        string
 	StartedBy     string
-	Active        []string
-	Held          bool
-	Detached      bool
-	Segments      []Segment
-	Idle          time.Duration
+	// StartedByFallback is set when StartedBy came from an ancestor's owner or the default human.
+	StartedByFallback bool
+	Active            []string
+	Held              bool
+	Detached          bool
+	Segments          []Segment
+	Idle              time.Duration
 	// LastRecord is LastRecord(Run), or Options.LastRecord(Run) when that is set.
 	LastRecord time.Time
 	// Status is the status exported for the run: Status(Run, Options.Now, Options.Idle).

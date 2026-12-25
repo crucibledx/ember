@@ -31,14 +31,17 @@ func (r AttributionRecord) id() string { return r.Source + ":" + r.Human }
 // descendant within the run's time range, plus StartedBy.
 func applyAttribution(node *Node, byRun map[string][]AttributionRecord, fallback string, now time.Time) {
 	node.startedRecord = earliestStarted(byRun[node.Run.SessionID])
+	ownOwner := ""
 	if node.Run.Owner != "" {
-		node.ownerHuman = node.Run.Harness + ":" + node.Run.Owner
+		ownOwner = node.Run.Harness + ":" + node.Run.Owner
 	}
+	node.ownerHuman = ownOwner
 	if node.parent != nil {
 		node.startedRecord = cmp.Or(node.startedRecord, node.parent.startedRecord)
 		node.ownerHuman = cmp.Or(node.ownerHuman, node.parent.ownerHuman)
 	}
 	node.StartedBy = cmp.Or(node.startedRecord, node.ownerHuman, fallback)
+	node.StartedByFallback = node.StartedBy != "" && node.startedRecord == "" && ownOwner == ""
 	active := map[string]bool{}
 	if node.StartedBy != "" {
 		active[node.StartedBy] = true

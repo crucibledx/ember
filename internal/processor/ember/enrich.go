@@ -41,12 +41,7 @@ func (p *emberProcessor) noteOwner(snapshot *registry.Snapshot, key registry.Key
 		return
 	}
 	p.registry.NoteOwner(key, owner)
-	if snapshot.Run.Owner == "" {
-		snapshot.Run.Owner = owner
-		if snapshot.StartedBy == "" {
-			snapshot.StartedBy = snapshot.Run.Harness + ":" + owner
-		}
-	}
+	snapshot.AdoptOwner(owner)
 }
 
 func segmentSpan(snapshot registry.Snapshot, at time.Time) (pcommon.SpanID, bool) {

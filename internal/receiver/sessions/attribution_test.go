@@ -31,15 +31,16 @@ func TestConfigAttributionFiles(t *testing.T) {
 	}
 }
 
-// TestAttributionFilesReachTheRun polls with an attribution file under the user's home, then changes and removes it.
-func TestAttributionFilesReachTheRun(t *testing.T) {
-	f := newFixture(t, harness.StatusCompleted)
-	f.adapter.run.Owner = "owner"
-	path := filepath.Join(f.home, "humans", "ember.jsonl")
+// attributionFixture is a fixture whose run has owner, with config.yaml's default human and an ember attribution file at
+// ~/humans/ember.jsonl. write puts one started record for human in it, with modification time mod.
+func attributionFixture(t *testing.T, owner, defaultHuman string) (f *fixture, path string, write func(human string, mod time.Time), startedBy func() string) {
+	f = newFixture(t, harness.StatusCompleted)
+	f.adapter.run.Owner = owner
+	path = filepath.Join(f.home, "humans", "ember.jsonl")
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	write := func(human string, mod time.Time) {
+	write = func(human string, mod time.Time) {
 		t.Helper()
 		line := `{"at":"2026-01-01T00:00:01Z","human":"` + human + `","source":"slack","session_id":"run","role":"started"}` + "\n"
 		if err := os.WriteFile(path, []byte(line), 0o600); err != nil {
@@ -52,14 +53,14 @@ func TestAttributionFilesReachTheRun(t *testing.T) {
 	write("U1", time.Unix(1, 0))
 	config := f.coreConfig()
 	config.AttributionFiles = []AttributionFile{{Path: "~/humans/ember.jsonl", Format: "ember"}}
-	config.DefaultHuman = "os:default"
+	config.DefaultHuman = defaultHuman
 	c := newCore(config, []harness.Adapter{f.adapter})
 	c.registry, c.traces, c.logs, c.metrics, c.now, c.userHome = f.core.registry, f.traces, f.logs, f.metrics, f.core.now, f.home
 	if err := c.start(f.home); err != nil {
 		t.Fatal(err)
 	}
 	f.core = c
-	startedBy := func() string {
+	startedBy = func() string {
 		t.Helper()
 		snapshot, ok := f.core.registry.Get(registry.Key{Harness: "fake", RunID: "run"})
 		if !ok {
@@ -67,6 +68,12 @@ func TestAttributionFilesReachTheRun(t *testing.T) {
 		}
 		return snapshot.StartedBy
 	}
+	return f, path, write, startedBy
+}
+
+// TestAttributionFilesReachTheRun polls with an attribution file under the user's home, then changes and removes it.
+func TestAttributionFilesReachTheRun(t *testing.T) {
+	f, path, write, startedBy := attributionFixture(t, "owner", "os:default")
 	f.poll(t)
 	if got := startedBy(); got != "slack:U1" {
 		t.Fatalf("started by %q, want slack:U1 from the file", got)
@@ -90,5 +97,21 @@ func TestAttributionFilesReachTheRun(t *testing.T) {
 	f.poll(t)
 	if got := startedBy(); got != "fake:owner" {
 		t.Fatalf("started by %q without the file, want the owner", got)
+	}
+}
+
+// TestRemovedAttributionClearsStartedBy removes the only source of a run's human: no owner and no default follow.
+func TestRemovedAttributionClearsStartedBy(t *testing.T) {
+	f, path, _, startedBy := attributionFixture(t, "", "")
+	f.poll(t)
+	if got := startedBy(); got != "slack:U1" {
+		t.Fatalf("started by %q, want slack:U1 from the file", got)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	f.poll(t)
+	if got := startedBy(); got != "" {
+		t.Fatalf("started by %q after the file was removed, want none", got)
 	}
 }

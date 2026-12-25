@@ -59,6 +59,30 @@ func TestEnrich(t *testing.T) {
 		}
 	})
 
+	t.Run("a native owner replaces a fallback started by, not a record", func(t *testing.T) {
+		for _, tc := range []struct {
+			startedBy string
+			fallback  bool
+			want      string
+		}{
+			{"os:default", true, "synthetic:native-owner"},
+			{"slack:U1", false, "slack:U1"},
+		} {
+			p := newTestProcessor(harness.Mapping{})
+			snapshot := testSnapshot(p, "run")
+			snapshot.StartedBy, snapshot.StartedByFallback = tc.startedBy, tc.fallback
+			p.registry.Put(snapshot)
+			traces, resource := testTraces()
+			span := addSpan(resource, testTrace(1), testSpan(1), pcommon.SpanID{}, "interaction", "run")
+			span.Attributes().PutStr("owner.id", "native-owner")
+			processTestTraces(t, p, traces)
+			stored, _ := p.registry.Get(registry.Key{Harness: "synthetic", RunID: "run"})
+			if got := stringAttr(span.Attributes(), "ember.human.started_by"); got != tc.want || stored.StartedBy != tc.want {
+				t.Errorf("started by %q (span), %q (registry) from %q, want %q", got, stored.StartedBy, tc.startedBy, tc.want)
+			}
+		}
+	})
+
 	t.Run("logs receive only missing ids", func(t *testing.T) {
 		p := newTestProcessor(harness.Mapping{})
 		snapshot := testSnapshot(p, "run")

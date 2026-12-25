@@ -69,6 +69,9 @@ func TestAttribution(t *testing.T) {
 		eq(t, []string{nodes["solo"].StartedBy, nodes["solo-child"].StartedBy, nodes["bare"].StartedBy, nodes["owned"].StartedBy},
 			[]string{"test-harness:nazar", "test-harness:nazar", "os:default", "test-harness:own"})
 		eq(t, nodes["bare"].Active, []string{"os:default"})
+		// A run's own owner, learned later from native telemetry, outranks only an ancestor's owner or the default.
+		eq(t, []bool{nodes["solo"].StartedByFallback, nodes["solo-child"].StartedByFallback, nodes["bare"].StartedByFallback, nodes["owned"].StartedByFallback},
+			[]bool{false, true, true, false})
 		// An ancestor's started record beats a run's own owner, and a run's own owner beats its ancestor's.
 		started, startedChild := attributionRun("started", "", 0, time.Hour), attributionRun("started-child", "started", 0, time.Hour)
 		startedChild.Owner, owned.Owner = "os-user", "other"
