@@ -12,8 +12,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crucibledx/ember/internal/doctor"
+	"github.com/crucibledx/ember/internal/doctor/doctortest"
 	"github.com/crucibledx/ember/internal/setup"
 )
+
+func TestOSFilesContract(t *testing.T) {
+	doctortest.RunFiles(t, func(t *testing.T) (doctor.Files, string, func(string, string) error) {
+		return osFiles{}, t.TempDir(), os.Symlink
+	})
+}
 
 func TestCheckPort(t *testing.T) {
 	held, err := net.Listen("tcp", "127.0.0.1:0")

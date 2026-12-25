@@ -6,12 +6,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/crucibledx/ember/internal/setup"
+	"github.com/crucibledx/ember/internal/doctor"
 )
 
 // managedFiles serves the file at managed in place of Claude Code's Linux managed settings, which a test cannot write.
 type managedFiles struct {
-	setup.Files
+	doctor.Files
 	managed string
 }
 

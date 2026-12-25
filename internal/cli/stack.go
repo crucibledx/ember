@@ -26,17 +26,22 @@ const (
 const stackUnsupported = "config.yaml sets stack: true, but the local stack (--stack) is not supported on Windows; " +
 	"rerun ember setup --endpoint URL to export to a backend of your own"
 
+// stackDir is where the local stack's programs are unpacked.
+func stackDir(emberHome string) string {
+	return filepath.Join(emberHome, "stack")
+}
+
 // localStack is EMBER_HOME's local stack for this platform.
 func (s System) localStack(emberHome string) (stack.Stack, error) {
 	parts, err := s.stackParts()
 	if err != nil {
-		return stack.Stack{}, err
+		return stack.Stack{}, fmt.Errorf("%w. Rerun ember setup --endpoint URL to export to a backend of your own", err)
 	}
 	ports := s.StackPorts
 	if ports == (stack.Ports{}) {
 		ports = stack.DefaultPorts()
 	}
-	return stack.Stack{Dir: filepath.Join(emberHome, "stack"), LogDir: filepath.Join(emberHome, "logs"), Parts: parts,
+	return stack.Stack{Dir: stackDir(emberHome), LogDir: filepath.Join(emberHome, "logs"), Parts: parts,
 		Ports: ports}, nil
 }
 

@@ -51,8 +51,7 @@ func TestStackPinned(t *testing.T) {
 
 func TestStackParts(t *testing.T) {
 	_, err := Parts(Pinned(), "windows", "amd64")
-	if err == nil || err.Error() != "the local stack has no Prometheus for windows/amd64; it runs on darwin/amd64, darwin/arm64, linux/amd64, linux/arm64. "+
-		"Rerun ember setup --endpoint URL to export to a backend of your own" {
+	if err == nil || err.Error() != "the local stack has no Prometheus for windows/amd64; it runs on darwin/amd64, darwin/arm64, linux/amd64, linux/arm64" {
 		t.Errorf("err = %v", err)
 	}
 }

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"path/filepath"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -132,7 +131,7 @@ func runDown(ctx context.Context, out io.Writer, sys System) error {
 		return err
 	}
 	// An ember run that was killed, here or before, could not stop the stack programs it had started.
-	reaped, err := stack.Stack{Dir: filepath.Join(emberHome, "stack")}.Reap(stackGrace)
+	reaped, err := stack.Stack{Dir: stackDir(emberHome)}.Reap(stackGrace)
 	if err != nil || reaped == 0 {
 		return err
 	}

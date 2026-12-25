@@ -1,5 +1,5 @@
 // Package doctor runs the checks of `ember doctor` and returns each as data: an id, a status, a message and a fix.
-// It does no I/O: files go through setup.Files and the network through Network.
+// It does no I/O: files go through Files and the network through Network.
 package doctor
 
 import (
@@ -54,6 +54,14 @@ type Dropped struct {
 	Count uint64
 }
 
+// Files is the file access doctor needs: setup's, and Mode, which tells a program from a directory or a plain file.
+type Files interface {
+	setup.Files
+	// Mode returns the type and permission bits of the file a chain of symlinks ends at, with an error matching
+	// fs.ErrNotExist for a missing path. As for Perm, the permission bits are the ones the platform can change.
+	Mode(name string) (fs.FileMode, error)
+}
+
 // Network is what doctor asks of the network.
 type Network interface {
 	// Status asks the Ember status endpoint at addr (host:port).
@@ -77,11 +85,16 @@ type Request struct {
 	// LookupEnv reads the process environment. Variables it lacks come from EMBER_HOME/export.env, as for ember run.
 	LookupEnv config.Lookup
 	Now       time.Time
+	// StackDir holds the local stack's programs: StackPrograms, pinned for this platform, or none, and StackErr
+	// says why.
+	StackDir      string
+	StackPrograms []StackProgram
+	StackErr      error
 }
 
 type doctor struct {
 	req       Request
-	files     setup.Files
+	files     Files
 	network   Network
 	lookup    config.Lookup
 	setups    setup.Setups
@@ -89,7 +102,7 @@ type doctor struct {
 }
 
 // Run runs every check, in the order `ember doctor` prints them.
-func Run(ctx context.Context, req Request, files setup.Files, network Network) []Check {
+func Run(ctx context.Context, req Request, files Files, network Network) []Check {
 	d := &doctor{req: req, files: files, network: network}
 	var envErr error
 	d.lookup, envErr = d.exportEnvLookup()

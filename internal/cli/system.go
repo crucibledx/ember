@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/crucibledx/ember/internal/daemon"
+	"github.com/crucibledx/ember/internal/doctor"
 	"github.com/crucibledx/ember/internal/harness"
 	"github.com/crucibledx/ember/internal/setup"
 	"github.com/crucibledx/ember/internal/stack"
@@ -44,7 +45,7 @@ type System struct {
 	CheckPort func(addr string, owner setup.PortOwner) error
 	// Dial opens a network connection; doctor uses it to reach the export endpoint and the local stack.
 	Dial  func(ctx context.Context, network, address string) (net.Conn, error)
-	Files setup.Files
+	Files doctor.Files
 	// Executable is the ember binary that up starts as `ember run`.
 	Executable func() (string, error)
 	// DaemonTimeout is how long up waits for the status endpoint and down for the exit; zero means 10 s.
@@ -149,7 +150,7 @@ func ownEmberStart(statusAddr string) (time.Time, bool) {
 	return time.Now().Add(-time.Duration(*st.Uptime) * time.Second), true
 }
 
-// osFiles is setup.Files on the real filesystem. Writes go through a temp file and a rename, so a harness never reads
+// osFiles is doctor.Files on the real filesystem. Writes go through a temp file and a rename, so a harness never reads
 // a half-written settings file, and follow symlinks, so a profile linked from a dotfiles repository stays a link.
 type osFiles struct{}
 
@@ -167,6 +168,17 @@ func (osFiles) Perm(name string) (fs.FileMode, error) {
 		return info.Mode().Perm() & 0o700, nil
 	}
 	return info.Mode().Perm(), nil
+}
+
+func (osFiles) Mode(name string) (fs.FileMode, error) {
+	info, err := os.Stat(name)
+	if err != nil {
+		return 0, err
+	}
+	if runtime.GOOS == "windows" {
+		return info.Mode() &^ 0o077, nil
+	}
+	return info.Mode(), nil
 }
 
 func (osFiles) Remove(name string) error {

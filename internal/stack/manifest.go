@@ -57,8 +57,7 @@ func Parts(components []Component, goos, goarch string) ([]Part, error) {
 				supported = append(supported, p)
 			}
 			slices.Sort(supported)
-			return nil, fmt.Errorf("the local stack has no %s for %s; it runs on %s. Rerun ember setup --endpoint URL to export "+
-				"to a backend of your own", c.Title, platform,
+			return nil, fmt.Errorf("the local stack has no %s for %s; it runs on %s", c.Title, platform,
 				strings.Join(supported, ", "))
 		}
 		parts = append(parts, Part{Component: c, Archive: a})
