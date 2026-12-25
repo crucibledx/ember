@@ -15,7 +15,8 @@ cleanup() {
 	rm -rf "$work"
 }
 trap cleanup EXIT
-trap 'exit 130' INT TERM
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # install.sh finds curl, tar, awk, mktemp, uname and sysctl here on macOS and Linux.
 base_path=/usr/bin:/bin:/usr/sbin:/sbin
@@ -116,6 +117,16 @@ release 1.2.5
 for archive in "$work/releases/1.2.5"/*.tar.gz; do echo tampered >>"$archive"; done
 release 1.2.6
 : >"$work/releases/1.2.6/checksums.txt"
+# 1.2.7's archives have no bin/ember; 1.2.8's checksums.txt lists archives the server does not have.
+release 1.2.7
+: >"$work/releases/1.2.7/checksums.txt"
+for archive in "$work/releases/1.2.7"/*.tar.gz; do
+	target=${archive##*_1.2.7_}
+	tar -czf "$archive" -C "$work/stage/1.2.7/${target%.tar.gz}" share
+	printf '%s  %s\n' "$(sha256 "$archive")" "${archive##*/}" >>"$work/releases/1.2.7/checksums.txt"
+done
+release 1.2.8
+rm "$work/releases/1.2.8"/*.tar.gz
 echo 1.2.3 >"$work/releases/latest"
 
 (cd "$repo" && go build -o "$work/fakerelease" ./internal/tools/fakerelease)
@@ -131,6 +142,9 @@ url=$(cat "$work/url")
 
 host=$work/platform/host
 case $(uname -s) in Darwin) platform "$host" Darwin arm64 ;; *) platform "$host" Linux x86_64 ;; esac
+# install.sh must never call sudo; this one records that it did.
+printf '#!/bin/sh\necho "$*" >>"%s/sudo-calls"\nexit 1\n' "$work" >"$host/sudo"
+chmod 755 "$host/sudo"
 
 start latest-default-dir
 run PATH="$host:$base_path"
@@ -180,6 +194,20 @@ fails
 prints "checksums.txt of release 1.2.6 does not list"
 [ ! -e "$home/.local/bin" ] || fail "created $home/.local/bin"
 echo "ok   an archive missing from checksums.txt installs nothing"
+
+start archive-without-binary
+run PATH="$host:$base_path" EMBER_VERSION=1.2.7
+fails
+prints "has no bin/ember; nothing was installed"
+[ ! -e "$home/.local/bin/ember" ] || fail "installed $home/.local/bin/ember"
+echo "ok   an archive without bin/ember installs nothing"
+
+start missing-archive
+run PATH="$host:$base_path" EMBER_VERSION=1.2.8
+fails
+prints "cannot download ember_1.2.8_"
+[ ! -e "$home/.local/bin" ] || fail "created $home/.local/bin"
+echo "ok   a missing archive installs nothing"
 
 start missing-release
 run PATH="$host:$base_path" EMBER_VERSION=9.9.9
@@ -243,5 +271,8 @@ for p in "MINGW64_NT-10.0 x86_64 install.ps1" "FreeBSD amd64 no ember release fo
 	[ ! -e "$home/.local/bin" ] || fail "created $home/.local/bin"
 done
 echo "ok   Windows points to install.ps1, other platforms fail"
+
+[ ! -e "$work/sudo-calls" ] || fail "install.sh called sudo: $(cat "$work/sudo-calls")"
+echo "ok   sudo was never called"
 
 echo "install.sh: all cases passed"

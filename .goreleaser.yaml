@@ -59,8 +59,9 @@ checksum:
   algorithm: sha256
 
 snapshot:
-  # Still SemVer, as `ember version` promises: a prerelease of the last tag, with the commit as build metadata.
-  version_template: "{{ .Version }}-snapshot+{{ .ShortCommit }}"
+  # Still SemVer, as `ember version` promises: a prerelease of the next patch after the last tag (after a prerelease
+  # tag, of the same version), with the commit as build metadata, so it sorts after the last release.
+  version_template: "{{ incpatch .Version }}-snapshot+{{ .ShortCommit }}"
 
 changelog:
   sort: asc
@@ -68,4 +69,6 @@ changelog:
 release:
   # The maintainer reviews the notes and publishes the draft; install.sh only sees published releases.
   draft: true
+  # A rerun of a failed release job replaces its draft instead of adding a second one.
+  replace_existing_draft: true
   prerelease: auto

@@ -60,15 +60,17 @@ jobs:
         run: make lint
       - name: e2e
         run: make e2e
-      - name: shellcheck the install script
+      - name: shellcheck the install scripts
+        # The ubuntu image ships shellcheck; the scripts are the same on every OS.
         if: runner.os == 'Linux'
-        run: shellcheck install/install.sh install/test.sh
+        run: make shellcheck
+      # Last step: /usr/local stays read-only for the rest of the job.
       - name: install.sh against a fake release server, as a non-root user with /usr/local read-only (AC-40)
         if: runner.os != 'Windows'
         run: |
           sudo chmod a-w /usr/local /usr/local/bin
           if touch /usr/local/bin/.ember-write-probe 2>/dev/null; then echo "/usr/local/bin is still writable" >&2; exit 1; fi
-          install/test.sh
+          make install-test
 
   generate:
     name: generated files
@@ -132,6 +134,10 @@ jobs:
   build:
     name: release archives (GoReleaser snapshot)
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        # An explicit bash runs with pipefail, so a failing size gate fails make dist | tee.
+        shell: bash
     steps:
       - uses: actions/checkout@v7
         with:
@@ -153,11 +159,11 @@ jobs:
           make -s golangci-lint-version 'MAX_BINARY_MIB=$(shell touch "$$RUNNER_TEMP/ran")80' >/dev/null
           test ! -e "$RUNNER_TEMP/ran" || fail "make ran a command from an input"
       - name: GoReleaser snapshot of the five targets, sizes and the size gate
-        # bash runs with pipefail, so a failing build or size gate fails the step despite tee.
         run: make -s dist | tee "$RUNNER_TEMP/dist.txt"
       - name: Five archives and checksums.txt, every archive matching its checksum
         run: |
           cd dist
+          shopt -s nullglob
           set -- ./*.tar.gz ./*.zip
           test "$#" -eq 5
           test "$(wc -l < checksums.txt)" -eq 5
@@ -200,6 +206,12 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      # The pushed tag, even when the commit has another (an rc and its release, say).
+      GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@v7
         with:

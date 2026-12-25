@@ -64,6 +64,7 @@ Never edit `cmd/ember/components.go` by hand; it comes from [`builder-config.yam
 | `make generate` | ocb from `builder-config.yaml`, then `components.go`, `go.mod` and `go.sum` |
 | `make dashboards` | the Grafana JSON in `dashboards/` from `internal/dashboards` (CI fails when it differs) |
 | `make promql [PROMTOOL=path]` | the dashboard query scenarios in `internal/tools/promql/testdata/` with promtool (Prometheus version pinned as `PROMETHEUS_VERSION`; not part of `check`) |
+| `make shellcheck`, `make install-test` | `shellcheck` on `install/`; `install/test.sh`, `install.sh` against a fake release server (macOS, Linux; not part of `check`) |
 | `make dist` | GoReleaser snapshot from [`.goreleaser.yaml`](.goreleaser.yaml) (version pinned as `GORELEASER_VERSION`): five reproducible archives and `checksums.txt` in `dist/`, and the binary size gate |
 | `make clean` | removes `dist/` and `build/` |
 

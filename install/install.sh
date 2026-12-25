@@ -7,7 +7,7 @@
 # binary goes (default: ~/.local/bin). EMBER_RELEASES_URL replaces https://github.com/crucibledx/ember/releases with a
 # server of the same layout, such as a mirror or install/test.sh's fake one.
 #
-# Needs curl, tar and sha256sum or shasum, and no root: it never runs sudo. The archive's SHA-256 must match the
+# Needs curl, tar, awk and sha256sum or shasum, and no root: it never runs sudo. The archive's SHA-256 must match the
 # release's checksums.txt, or nothing is installed. It runs `ember setup --dry-run`, which changes nothing; harness
 # settings change only when you run `ember setup` yourself.
 #
@@ -89,16 +89,18 @@ install_binary() {
 	tar -xzf "$tmp/$archive" -C "$tmp" bin/ember || fail "$archive has no bin/ember; nothing was installed"
 	mkdir -p "$dir" 2>/dev/null && [ -w "$dir" ] ||
 		fail "cannot write to $dir; set EMBER_INSTALL_DIR to a directory you own (this script never uses sudo)"
-	cp "$tmp/bin/ember" "$dir/.ember.install.$$"
-	chmod 755 "$dir/.ember.install.$$"
-	mv -f "$dir/.ember.install.$$" "$dir/ember"
+	staged="$dir/.ember.install.$$"
+	if ! { cp "$tmp/bin/ember" "$staged" && chmod 755 "$staged" && mv -f "$staged" "$dir/ember"; }; then
+		fail "cannot write $dir/ember; the installed ember, if any, is unchanged"
+	fi
+	staged=
 }
 
 main() {
 	need curl
 	need tar
 	need awk
-	command -v sha256sum >/dev/null 2>&1 || need shasum
+	command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 || fail "needs sha256sum or shasum"
 	releases=${EMBER_RELEASES_URL:-https://github.com/crucibledx/ember/releases}
 	releases=${releases%/}
 	dir=${EMBER_INSTALL_DIR:-${HOME:?HOME is not set}/.local/bin}
@@ -107,8 +109,10 @@ main() {
 	resolve_version
 	archive="ember_${version}_${os}_${arch}.tar.gz"
 	tmp=$(mktemp -d "${TMPDIR:-/tmp}/ember-install.XXXXXX")
-	trap 'rm -rf "$tmp"' EXIT
-	trap 'exit 130' INT TERM
+	staged=
+	trap 'rm -rf "$tmp"; if [ -n "$staged" ]; then rm -f "$staged"; fi' EXIT
+	trap 'exit 130' INT
+	trap 'exit 143' TERM
 
 	say "Downloading ember $version for $os/$arch"
 	download checksums.txt

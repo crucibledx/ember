@@ -42,8 +42,12 @@ const PrebuiltEnv = "EMBER_E2E_BINARY"
 // m.Run and the cleanup.
 func Build() (*Binary, func()) {
 	if prebuilt := os.Getenv(PrebuiltEnv); prebuilt != "" {
-		path, err := filepath.Abs(prebuilt)
-		return &Binary{path: path, err: err}, func() {}
+		// go test runs in the package directory, so a relative path would not mean what the caller meant.
+		if !filepath.IsAbs(prebuilt) {
+			return &Binary{err: fmt.Errorf("%s must be an absolute path, got %q", PrebuiltEnv, prebuilt)}, func() {}
+		}
+		_, _ = fmt.Fprintf(os.Stderr, "e2e: testing %s from %s\n", prebuilt, PrebuiltEnv)
+		return &Binary{path: prebuilt}, func() {}
 	}
 	dir, err := os.MkdirTemp("", "ember-e2e-")
 	if err != nil {

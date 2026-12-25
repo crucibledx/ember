@@ -5,6 +5,8 @@
 #   make generate                regenerate cmd/ember/components.go, go.mod and go.sum from builder-config.yaml
 #   make dashboards              regenerate the Grafana dashboards in dashboards/ from internal/dashboards
 #   make promql [PROMTOOL=path]  run the dashboard query scenarios with promtool (not part of check)
+#   make install-test            install/install.sh against a fake release server (macOS, Linux; not part of check)
+#   make shellcheck              shellcheck the install scripts (needs shellcheck; not part of check)
 #   make dist                    GoReleaser snapshot: five archives, checksums.txt and the binary size gate
 #   make clean                   remove dist/ and build/
 
@@ -17,6 +19,7 @@ GOLANGCI_LINT_VERSION := v2.15.0
 PROMETHEUS_VERSION := 3.17.0
 PROMETHEUS_SHA256 := 9a73a05033c76ccec9dba2285eabdd897d347186908fa79417356f915fdb9427
 PROMTOOL ?= promtool
+SHELLCHECK ?= shellcheck
 # The one pin for GoReleaser, which make dist runs: CI downloads this release's Linux x86_64 tarball and checks it
 # against this SHA-256 (make goreleaser-pin). Locally, point GORELEASER at the same version; make dist checks it.
 GORELEASER_VERSION := 2.20.7
@@ -41,7 +44,7 @@ export MAX_BINARY_MIB
 
 .DEFAULT_GOAL := check
 .PHONY: check build vet test lint fmt e2e golangci-lint-version prometheus-pin goreleaser-pin promql generate \
-	dashboards dist release-inputs clean
+	dashboards install-test shellcheck dist release-inputs clean
 
 check: build vet test lint e2e
 
@@ -105,6 +108,13 @@ generate:
 
 dashboards:
 	$(GO) run ./internal/tools/dashboards dashboards
+
+# Not part of check: install.sh is POSIX sh for macOS and Linux, and Windows gets install.ps1.
+install-test:
+	install/test.sh
+
+shellcheck:
+	"$(SHELLCHECK)" install/install.sh install/test.sh
 
 # A snapshot never publishes. Its version is the last tag's with a -snapshot prerelease and the commit as build
 # metadata; a release on a tag (the Go workflow's release job) runs the same config without --snapshot.
