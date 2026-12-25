@@ -300,6 +300,18 @@ try {
     foreach ($file in $failOnce) { Assert-Missing "$file.fail-once" }
     Write-Host 'ok   a 503 from /latest, checksums.txt or the zip is retried and the install succeeds'
 
+    Start-Case connection-refused
+    $closed = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+    $closed.Start()
+    $closedUrl = "http://127.0.0.1:$($closed.LocalEndpoint.Port)"
+    $closed.Stop()
+    Invoke-Install @{ EMBER_VERSION = '1.2.3'; EMBER_RELEASES_URL = $closedUrl }
+    Assert-Failed
+    Assert-Output 'retrying in 4 s'
+    Assert-Output "cannot download checksums.txt of release 1.2.3 from $closedUrl"
+    Assert-Missing "$script:userHome\AppData\Local\Programs"
+    Write-Host 'ok   a refused connection is retried three times, then fails'
+
     Start-Case no-published-release
     Remove-Item -LiteralPath "$work\releases\latest"
     Invoke-Install

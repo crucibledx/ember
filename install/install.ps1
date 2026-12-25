@@ -146,7 +146,13 @@
             try {
                 return & $action
             } catch {
-                if ($try -gt 3 -or -not (Test-EmberTransient $_.Exception)) { throw }
+                $transient = Test-EmberTransient $_.Exception
+                # A WebException's response holds one of the two connections .NET Framework allows per host until it
+                # is closed, and closed, it no longer has a status code.
+                for ($e = $_.Exception; $e; $e = $e.InnerException) {
+                    if ($e -is [Net.WebException] -and $e.Response) { $e.Response.Close() }
+                }
+                if ($try -gt 3 -or -not $transient) { throw }
                 Write-Host "Could not get $what ($($_.Exception.Message)); retrying in $delay s"
                 Start-Sleep -Seconds $delay
                 $delay *= 2
@@ -154,12 +160,16 @@
         }
     }
 
-    # Transient: no connection, a timeout, a dropped connection, or a 408, 429 or 5xx response. A 404 or a TLS
-    # failure is not. Windows PowerShell 5.1 raises WebException; PowerShell 7 raises HttpResponseException for a
-    # response and HttpRequestException around a SocketException or IOException otherwise, or TaskCanceledException on
-    # a timeout. Each may come wrapped, as when a .NET method throws inside a script block, and PowerShell 7's
-    # WebRequest wraps the HttpRequestException in a WebException with status UnknownError.
+    # Transient: no connection, a timeout, a dropped connection, or a 408, 429 or 5xx response. A 404 is not, nor a
+    # failed TLS handshake .NET recognizes as one. Windows PowerShell 5.1 raises WebException; PowerShell 7 raises
+    # HttpResponseException for a response and HttpRequestException around a SocketException or IOException otherwise,
+    # or TaskCanceledException on a timeout. Each may come wrapped, as when a .NET method throws inside a script block,
+    # and PowerShell 7's WebRequest wraps the HttpRequestException in a WebException with status UnknownError. An
+    # IOException counts only when wrapped: unwrapped, it is -OutFile failing to write, such as on a full disk.
     function Test-EmberTransient([Exception]$exception) {
+        for ($e = $exception; $e; $e = $e.InnerException) {
+            if ($e -is [Security.Authentication.AuthenticationException]) { return $false }
+        }
         for ($e = $exception; $e; $e = $e.InnerException) {
             if ($e.PSObject.Properties['Response'] -and $e.Response) {
                 $code = [int]$e.Response.StatusCode
@@ -169,7 +179,6 @@
                     'ConnectionClosed', 'ReceiveFailure', 'SendFailure', 'KeepAliveFailure', 'PipelineFailure')) {
                 return $true
             }
-            if ($e -is [Security.Authentication.AuthenticationException]) { return $false }
             if ($e -is [Net.Sockets.SocketException] -or $e -is [TimeoutException] -or
                 $e -is [Threading.Tasks.TaskCanceledException]) { return $true }
             if ($e -is [IO.IOException] -and $exception -ne $e) { return $true }
