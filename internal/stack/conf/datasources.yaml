@@ -1,0 +1,43 @@
+# Written by ember run on every start from internal/stack; edits here are overwritten.
+apiVersion: 1
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    url: http://127.0.0.1:{{.Ports.Prometheus}}
+    isDefault: true
+  - name: Tempo
+    uid: tempo
+    type: tempo
+    url: http://127.0.0.1:{{.Ports.Tempo}}
+    jsonData:
+      tracesToLogsV2:
+        datasourceUid: loki
+        spanStartTimeShift: -1h
+        spanEndTimeShift: 1h
+        customQuery: true
+        # Span level: tool-call logs point at their execute_tool span, the rest at invoke_agent. $$ keeps Grafana's
+        # provisioning from expanding ${...} as an environment variable.
+        query: '{service_name=~".+"} | trace_id="$${__span.traceId}" | span_id="$${__span.spanId}"'
+      lokiSearch:
+        datasourceUid: loki
+      nodeGraph:
+        enabled: true
+      traceQuery:
+        timeShiftEnabled: true
+        spanStartTimeShift: -1h
+        spanEndTimeShift: 1h
+  - name: Loki
+    uid: loki
+    type: loki
+    url: http://127.0.0.1:{{.Ports.Loki}}
+    jsonData:
+      maxLines: 1000
+      # OTLP logs keep trace_id as structured metadata, not in the line.
+      derivedFields:
+        - name: TraceID
+          matcherType: label
+          matcherRegex: trace_id
+          datasourceUid: tempo
+          url: '$${__value.raw}'
+          urlDisplayLabel: View trace

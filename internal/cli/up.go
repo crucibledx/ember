@@ -10,6 +10,7 @@ import (
 
 	"github.com/crucibledx/ember/internal/config"
 	"github.com/crucibledx/ember/internal/daemon"
+	"github.com/crucibledx/ember/internal/stack"
 )
 
 func newUpCommand(sys System) *cobra.Command {
@@ -53,9 +54,16 @@ func runUp(ctx context.Context, out, errOut io.Writer, sys System, rescan time.D
 	if rescan > 0 {
 		args = append(args, "--rescan", rescan.String())
 	}
-	if cfg.Stack {
-		_, _ = fmt.Fprintln(errOut, "config.yaml sets stack: true, but this build does not run the local stack yet; "+
-			"start your backend yourself, or rerun ember setup with --endpoint URL")
+	var st *stack.Stack
+	switch {
+	case cfg.Stack && sys.OS == "windows":
+		_, _ = fmt.Fprintln(errOut, stackUnsupported) // a warning; up goes on
+	case cfg.Stack:
+		installed, err := installStack(ctx, out, sys, emberHome)
+		if err != nil {
+			return err
+		}
+		st = &installed
 	}
 	paths := daemon.PathsIn(emberHome)
 	// The child keeps this working directory, so relative paths in config.yaml, such as export.tls.ca_file, resolve as
@@ -67,10 +75,13 @@ func runUp(ctx context.Context, out, errOut io.Writer, sys System, rescan time.D
 	}
 	if started.Already {
 		_, err = fmt.Fprintf(out, "Ember is already running (pid %d).\n", started.PID)
+	} else {
+		_, err = fmt.Fprintf(out, "Ember is running (pid %d). Status: http://%s/status. Log: %s\n", started.PID, statusAddr, paths.Log)
+	}
+	if err != nil || st == nil {
 		return err
 	}
-	_, err = fmt.Fprintf(out, "Ember is running (pid %d). Status: http://%s/status. Log: %s\n", started.PID, statusAddr, paths.Log)
-	return err
+	return waitStack(ctx, out, sys, *st, started.Already)
 }
 
 func newDownCommand(sys System) *cobra.Command {

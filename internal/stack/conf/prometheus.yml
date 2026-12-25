@@ -1,0 +1,12 @@
+# Written by ember run on every start from internal/stack; edits here are overwritten.
+global:
+  scrape_interval: 15s
+storage:
+  tsdb:
+    # Backfills from session files carry old timestamps.
+    out_of_order_time_window: 30d
+otlp:
+  # The dashboards' metric names (ember_usage_tokens_total) assume this translation; pinned so a Prometheus release
+  # that changes the default cannot rename them.
+  translation_strategy: UnderscoreEscapingWithSuffixes
+  promote_all_resource_attributes: true

@@ -105,12 +105,12 @@ func (d *doctor) stack(ctx context.Context, cfg config.Config) []Check {
 	binaries := Check{ID: "stack.binaries", Status: OK, Message: "the stack's programs are in " + dir}
 	if len(missing) > 0 {
 		binaries = Check{ID: "stack.binaries", Status: Fail, Message: fmt.Sprintf("%s lacks %s", dir, strings.Join(missing, ", ")),
-			Fix: "install the local stack there (this build does not download it), " + later}
+			Fix: "install the local stack: run ember up, which downloads it, " + later}
 	}
 	running := Check{ID: "stack.running", Status: OK, Message: "the local stack answers on 127.0.0.1"}
 	if len(down) > 0 {
 		running = Check{ID: "stack.running", Status: Fail, Message: "the local stack is not running: nothing answers for " + strings.Join(down, ", "),
-			Fix: "start the local stack (this build's ember up does not start it), " + later}
+			Fix: "start the local stack: run ember up (or ember down, then ember up, if Ember is running), " + later}
 	}
 	return []Check{binaries, running}
 }

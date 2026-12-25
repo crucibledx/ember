@@ -1,0 +1,31 @@
+# Written by ember run on every start from internal/stack; edits here are overwritten.
+server:
+  http_listen_address: 127.0.0.1
+  http_listen_port: {{.Ports.Tempo}}
+  grpc_listen_address: 127.0.0.1
+  grpc_listen_port: {{.Ports.TempoGRPC}}
+  log_level: warn
+distributor:
+  receivers:
+    otlp:
+      protocols:
+        grpc:
+          endpoint: "127.0.0.1:{{.Ports.TempoOTLP}}"
+# Tempo 3.1's command-line flag for this is misnamed, so it is set here.
+backend_scheduler:
+  local_work_path: {{quote (.Data "tempo" "scheduler")}}
+memberlist:
+  bind_addr: [127.0.0.1]
+  bind_port: {{.Ports.TempoMemberlist}}
+querier:
+  frontend_worker:
+    frontend_address: "127.0.0.1:{{.Ports.TempoGRPC}}"
+storage:
+  trace:
+    backend: local
+    wal:
+      path: {{quote (.Data "tempo" "wal")}}
+    local:
+      path: {{quote (.Data "tempo" "blocks")}}
+usage_report:
+  reporting_enabled: false

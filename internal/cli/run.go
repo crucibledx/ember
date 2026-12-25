@@ -28,6 +28,8 @@ const internalMetricsKey = "service::telemetry::metrics"
 type runFlags struct {
 	mode, collectorConfig string
 	rescan                time.Duration
+	// own is a collector config named by --collector-config or --config, instead of the one rendered from config.yaml.
+	own bool
 }
 
 // newRunCommand is the upstream collector command (`validate`, `components`, `--config`) under `ember run`, with the
@@ -58,6 +60,7 @@ func newRunCommand(collector otelcol.CollectorSettings, sys System) *cobra.Comma
 			}
 		}
 		own := f.collectorConfig != "" || configFlag != nil && configFlag.Changed
+		f.own = own
 		switch {
 		case own && (f.mode != "" || f.rescan != 0):
 			return errors.New("--mode and --rescan apply only to the config rendered from config.yaml, not to --collector-config or --config")
@@ -76,6 +79,18 @@ func newRunCommand(collector otelcol.CollectorSettings, sys System) *cobra.Comma
 			return nil // a collector config of its own may run without a home directory, and so without export.env
 		}
 		return loadExportEnv(sys)
+	}
+	runCollector := cmd.RunE
+	cmd.RunE = func(c *cobra.Command, args []string) error {
+		if f.own {
+			return runCollector(c, args)
+		}
+		stop, err := startStack(c.Context(), c.ErrOrStderr(), sys, f.mode)
+		if err != nil {
+			return err
+		}
+		defer stop() // after the collector has flushed to the stack
+		return runCollector(c, args)
 	}
 	return cmd
 }
