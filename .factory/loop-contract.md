@@ -17,11 +17,13 @@ Read by the Crucible loop agents (`implement-spec`, `verifier`). Keep it accurat
   `internal/dashboards` tests and CI fail if it differs), and run `make promql` with promtool from Prometheus 3.17.0
   (`PROMETHEUS_VERSION` in the `Makefile`, which CI reads): it runs the scenarios in
   `internal/tools/promql/testdata/scenarios.yaml` against the committed dashboards' queries.
-  Release targets and the 80 MiB size gate: `make dist` (five stripped binaries, a reproducible darwin-arm64 tarball
-  and its SHA-256 checksum into `dist/`). Cross-builds
+  When `install/` changes (macOS or Linux, with shellcheck): `make shellcheck install-test`.
+  Release targets and the 80 MiB size gate: `make dist` (a GoReleaser snapshot: five reproducible archives and
+  `checksums.txt` into `dist/`; needs GoReleaser `GORELEASER_VERSION` from the `Makefile`). Cross-builds
   fill the Go build cache by several GB; run `go clean -cache` afterwards on machines short of disk.
 - **Commit style:** `chore: ...` / `docs: ...` until v0.1.0, then `feat(v0.x.y): ...` / `fix(v0.x.y): ...`.
 - **Specs:** `specs/NNNN-slug.md`, format and approval rules in [`specs/README.md`](../specs/README.md). Design drafts
   live in `docs/`.
-- **Release:** manual. Loop PRs never tag or publish. The `Go` workflow's `workflow_dispatch` release build (binaries
-  as workflow artifacts) is run by Nazar only; GoReleaser on a tag arrives in M3.
+- **Release:** manual. Loop PRs never tag or publish. Nazar pushes a `v*` tag; the `Go` workflow's release job then
+  runs GoReleaser and uploads the archives and `checksums.txt` to a draft release he publishes. Its
+  `workflow_dispatch` build (snapshot archives as workflow artifacts) is run by Nazar only.

@@ -15,7 +15,8 @@ import (
 // Spec 0001 §2 and AC-1: the text form of `ember version`.
 var versionLine = regexp.MustCompile(`^ember (\S+) \((\S+), (\S+)\) otelcol (\d+\.\d+\.\d+) (\S+)/(\S+)\n$`)
 
-// AC-1 promises a SemVer version without a leading v; the same grammar as scripts/check-version.sh.
+// AC-1 promises a SemVer version without a leading v. The release workflow runs the version tests against the
+// GoReleaser binaries too, which is what rejects a tag such as v01.2.3.
 // Numeric identifiers, prerelease ones included, have no leading zeros; build identifiers may.
 var semver = regexp.MustCompile(`^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)` +
 	`(-(0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?` +

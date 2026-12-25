@@ -37,15 +37,15 @@ func TestRun(t *testing.T) {
 	}{
 		{
 			name: "at the limit passes", args: []string{"80", at}, wantCode: 0,
-			wantStdout: "ok   at 80.0 MiB (83886080 bytes)\n",
+			wantStdout: "ok   " + at + " 80.0 MiB (83886080 bytes)\n",
 		},
 		{
 			name: "one byte over fails", args: []string{"80", at, over}, wantCode: 1,
-			wantStdout: "ok   at 80.0 MiB (83886080 bytes)\nFAIL over 80.0 MiB (83886081 bytes) exceeds 80 MiB\n",
+			wantStdout: "ok   " + at + " 80.0 MiB (83886080 bytes)\nFAIL " + over + " 80.0 MiB (83886081 bytes) exceeds 80 MiB\n",
 		},
 		{
 			name: "81 MiB fails", args: []string{"80", big}, wantCode: 1,
-			wantStdout: "FAIL big 81.0 MiB (84934656 bytes) exceeds 80 MiB\n",
+			wantStdout: "FAIL " + big + " 81.0 MiB (84934656 bytes) exceeds 80 MiB\n",
 		},
 		{
 			name: "missing file fails", args: []string{"80", filepath.Join(dir, "gone")}, wantCode: 1,
