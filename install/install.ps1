@@ -158,6 +158,8 @@
     function Install-EmberBinary([string]$binary, [string]$dir) {
         try {
             New-Item -ItemType Directory -Force -Path $dir | Out-Null
+            # Windows PowerShell 5.1 returns without an error when a file is in the way.
+            if (-not (Test-Path -LiteralPath $dir -PathType Container)) { throw "$dir is not a directory" }
         } catch {
             throw "cannot create $dir; set EMBER_INSTALL_DIR to a directory you can write ($($_.Exception.Message))"
         }
@@ -184,11 +186,13 @@
         return $target
     }
 
+    # A relative entry such as bin matches only in its current directory, so it never counts.
     function Test-EmberPathEntry([string]$path, [string]$dir) {
         $want = [IO.Path]::GetFullPath($dir).TrimEnd('\')
         foreach ($entry in $path -split ';') {
             if (-not $entry) { continue }
             $expanded = [Environment]::ExpandEnvironmentVariables($entry)
+            if ($expanded -notmatch '^([A-Za-z]:[\\/]|\\\\)') { continue }
             try { $expanded = [IO.Path]::GetFullPath($expanded) } catch { continue }
             if ($expanded.TrimEnd('\') -ieq $want) { return $true }
         }
@@ -225,8 +229,9 @@ public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint msg, UIntPtr wP
             }
             $result = [UIntPtr]::Zero
             # HWND_BROADCAST, WM_SETTINGCHANGE, SMTO_ABORTIFHUNG, at most 5 seconds.
-            [void][Ember.Native]::SendMessageTimeout([IntPtr]0xffff, 0x1a, [UIntPtr]::Zero, 'Environment', 2, 5000,
+            $sent = [Ember.Native]::SendMessageTimeout([IntPtr]0xffff, 0x1a, [UIntPtr]::Zero, 'Environment', 2, 5000,
                 [ref]$result)
+            if ($sent -eq [IntPtr]::Zero) { throw 'SendMessageTimeout failed or timed out' }
         } catch {
             Write-Host 'Could not notify Windows of the PATH change; sign out and in if new terminals miss ember.'
         }

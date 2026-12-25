@@ -252,11 +252,12 @@ try {
     Write-Host 'ok   upgrades replace a running ember twice, and the next one removes it'
 
     Start-Case relative-dir
+    Set-ItemProperty -LiteralPath $envKey -Name Path -Type ExpandString -Value '%USERPROFILE%\ember-test-keep;C:\ember-test-keep;bin'
     Invoke-Install @{ EMBER_INSTALL_DIR = 'bin' }
     Assert-Succeeded
     Assert-Installed "$script:userHome\bin\ember.exe" 1.2.3
-    Assert-UserPath "$script:userHome\bin"
-    Write-Host 'ok   a relative EMBER_INSTALL_DIR goes into the user PATH as a full path'
+    Assert-UserPath 'bin', "$script:userHome\bin"
+    Write-Host 'ok   a relative EMBER_INSTALL_DIR goes into the user PATH as a full path, a relative entry does not count'
 
     Start-Case checksum-mismatch-fresh
     Invoke-Install @{ EMBER_VERSION = '1.2.5' }
