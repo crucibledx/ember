@@ -36,9 +36,8 @@ on macOS, Linux and Windows. It is a first release: commands, config keys and em
 ## What you get
 
 Four Grafana dashboards, generated into [`dashboards/`](dashboards/). The local stack loads them for you; for a Grafana
-of your own, import the JSON and pick your data sources at the top of each dashboard (Prometheus; Loki and Tempo too for Agent tree
-and Tools and MCP). The
-screenshots show a test workstream.
+of your own, import the JSON and pick your data sources at the top of each dashboard (Prometheus; Loki and Tempo too
+for Agent tree and Tools and MCP). The screenshots show a test workstream.
 
 **Overview:** how many runs, tool calls, tool errors and tokens, per harness, kind of run, person and work item.
 
@@ -159,11 +158,11 @@ exits asking for `--endpoint`. All commands are non-interactive.
 
 **Droid.** Droid reads its telemetry settings only from the environment (`OTEL_TELEMETRY_ENDPOINT`,
 `OTEL_TELEMETRY_FORMAT=genai`, and `OTEL_LOG_MESSAGE_CONTENT=false`), so setup writes them to `EMBER_HOME/env.sh`,
-`env.fish` and `env.ps1`. `--profile` sources them from `~/.zshrc` (created if missing), `~/.bashrc` and `~/.bash_profile` when present,
-`~/.config/fish/conf.d/ember.fish` when fish is configured, and your PowerShell `$PROFILE`; each added line ends in
-`# ember setup`. Without `--profile`, source the file yourself before starting `droid`. The Factory App runs Droid from
-its own daemon, which reads `~/.config/droid/daemon.env`: `--factory-app` writes the same variables there, and you then
-restart the daemon. That file is not part of Factory's public docs.
+`env.fish` and `env.ps1`. `--profile` sources them from `~/.zshrc` (created if missing), `~/.bashrc` and
+`~/.bash_profile` when present, `~/.config/fish/conf.d/ember.fish` when fish is configured, and your PowerShell
+`$PROFILE`; each added line ends in `# ember setup`. Without `--profile`, source the file yourself before starting
+`droid`. The Factory App runs Droid from its own daemon, which reads `~/.config/droid/daemon.env`: `--factory-app`
+writes the same variables there, and you then restart the daemon. That file is not part of Factory's public docs.
 
 **Claude Code.** Setup edits the `env` object of `~/.claude/settings.json`, leaving every other key and their order
 alone: it turns telemetry on with traces (`CLAUDE_CODE_ENHANCED_TELEMETRY_BETA=1`), metrics and logs over
@@ -251,10 +250,9 @@ check fails. `--json` prints `{"checks":[{"id","status","message","fix"}]}` inst
 - **Human ids.** `privacy.human_identity: hash` (default) exports people and account ids as `h1:` plus 16 hex
   characters of an HMAC-SHA256 under a key per deployment; `plain` exports them as they are and `off` drops them.
   Setup takes the key from `EMBER_HASH_KEY` in the environment, else `--hash-key-file FILE`, else the one already in
-  `export.env`, and generates one only when there is none. A provided key that differs from the one in `export.env` is a conflict
-  (exit 2; `--force` replaces it). Copy `export.env` to every machine that sends to the same
-  backend, so one person gets one id everywhere; Ember tags its data with the key id (`ember.hash_key.id`, never the
-  key).
+  `export.env`, and generates one only when there is none. A provided key that differs from the one in `export.env`
+  is a conflict (exit 2; `--force` replaces it). Copy `export.env` to every machine that sends to the same backend,
+  so one person gets one id everywhere; Ember tags its data with the key id (`ember.hash_key.id`, never the key).
 - **Tool names.** Claude Code hides MCP tool names unless `OTEL_LOG_TOOL_DETAILS=1`, which also exports tool inputs.
   With `privacy.restore_tool_names: true` (default), Ember restores only the name, from the session file.
 
@@ -301,10 +299,11 @@ environment or `export.env`.
 ### Work items
 
 Each run's work item (`ember.work.id`) is, first match wins: the `ember.work.id` resource attribute the harness sends
-(for example from `OTEL_RESOURCE_ATTRIBUTES`), a branch pattern match on the run's git branch, the work item of the run that
-spawned it, its workstream id, or its root session id. The branch is the one the harness records, or else the `HEAD` of the checkout around the run's working
-directory. Ember ships one pattern, for issue keys such as `PROJ-123`. Patterns in `config.yaml` replace it; `$1` is the
-first group of the match and `{repo}` is the `owner/name` of the checkout's `origin`:
+(for example from `OTEL_RESOURCE_ATTRIBUTES`), a branch pattern match on the run's git branch, the work item of the
+run that spawned it, its workstream id, or its root session id. The branch is the one the harness records, or else the
+`HEAD` of the checkout around the run's working directory. Ember ships one pattern, for issue keys such as
+`PROJ-123`. Patterns in `config.yaml` replace it; `$1` is the first group of the match and `{repo}` is the
+`owner/name` of the checkout's `origin`:
 
 ```yaml
 work_id:
@@ -323,9 +322,10 @@ attribution files, else the run's owner as the harness records it (Droid's OS us
 {"at":"2026-01-05T09:30:00Z","human":"U012ABC","source":"slack","session_id":"<session id>","role":"started"}
 ```
 
-`role` is `started` or `active`, and the id becomes `<source>:<human>`. A `ledger` file has one JSON object per line with
-`at`, `event`, `user` and `agent` (a session id); `event: agent` means started, any other event means active, and
-the id becomes `slack:<user>`. Bad lines are skipped and counted, and files are read again when they change.
+`role` is `started` or `active`, and the id becomes `<source>:<human>`. A `ledger` file has one JSON object per
+line with `at`, `event`, `user` and `agent` (a session id); `event: agent` means started, any other event means
+active, and the id becomes `slack:<user>`. Bad lines are skipped and counted, and files are read again when they
+change.
 
 ## Start Ember at login
 
@@ -425,13 +425,14 @@ dashboards expect (`ember_usage_tokens_total`).
 
 When agents run on several machines, one Ember in `mode: gateway` (or `ember run --mode gateway`) receives what every
 machine's Ember exports and sends it on to the backend. It reads no session files; it applies the privacy rules again
-and moves an agent that ran on another machine than its orchestrator under the orchestrator's spawn call. To accept other
-machines, set `listen.grpc` and `listen.http` to a reachable address such as `0.0.0.0:4318`, and keep `listen.status`
-on `127.0.0.1` (`/status` has no auth, so `ember run validate` rejects it otherwise unless `gateway.insecure: true`).
-A gateway listening beyond loopback needs `gateway.token` and `gateway.tls.cert_file` and `key_file`, or
-`gateway.insecure: true`; requests without the token get 401. On each agent machine, set `export.endpoint` to the gateway and send the token,
-for example `headers: {Authorization: '${env:EMBER_GATEWAY_AUTH}'}` with `EMBER_GATEWAY_AUTH=Bearer <token>` in
-`export.env`, and use the gateway's `EMBER_HASH_KEY` in every `export.env`.
+and moves an agent that ran on another machine than its orchestrator under the orchestrator's spawn call. To accept
+other machines, set `listen.grpc` and `listen.http` to reachable addresses such as `0.0.0.0:4317` and `0.0.0.0:4318`,
+and keep `listen.status` on `127.0.0.1` (`/status` has no auth, so `ember run validate` rejects it otherwise unless
+`gateway.insecure: true`). A gateway listening beyond loopback needs `gateway.token` and `gateway.tls.cert_file` and
+`key_file`, or `gateway.insecure: true`; requests without the token get 401. On each agent machine, set
+`export.endpoint` to the gateway and send the token, for example
+`headers: {Authorization: '${env:EMBER_GATEWAY_AUTH}'}` with `EMBER_GATEWAY_AUTH=Bearer <token>` in `export.env`, and
+use the gateway's `EMBER_HASH_KEY` in every `export.env`.
 
 ## Uninstall
 
@@ -443,11 +444,12 @@ ember setup --undo    # repeat until it prints "Nothing to undo."
 Each undo restores the files of one setup, newest first: harness settings, Droid's `daemon.env` and your shell
 profiles. When it refuses a file you edited since that setup, it does not go on to older setups. Files under
 `EMBER_HOME`, such as a hand-edited `config.yaml` or `export.env`, are deleted below anyway, so when only those are
-refused, run `ember setup --undo --force` and go on. For a refused file elsewhere, `--undo --force` puts back its
-pre-setup copy and drops your later edits; to keep them, first remove Ember's lines by hand (the profile line ends in
-`# ember setup`; Claude Code's are the `OTEL_*` and `CLAUDE_CODE_*` keys in the `env` object of
-`~/.claude/settings.json`), then run `ember setup --undo --force`. Stop and delete a launchd or systemd service you
-added. Then delete `EMBER_HOME` (with the
+refused, run `ember setup --undo --force` and go on. For a refused file elsewhere, `--undo --force` replaces it with
+its pre-setup copy and keeps no copy of your later edits. To keep them, copy the file aside first (for example
+`cp ~/.zshrc ~/.zshrc.keep`), run `ember setup --undo --force`, and repeat `ember setup --undo` until it prints
+"Nothing to undo." Then copy the file back and remove Ember's lines from it: the profile line ends in
+`# ember setup`, and Claude Code's are the `OTEL_*` and `CLAUDE_CODE_*` keys in the `env` object of
+`~/.claude/settings.json`. Stop and delete a launchd or systemd service you added. Then delete `EMBER_HOME` (with the
 local stack and the hash key) and the binary:
 
 ```sh
