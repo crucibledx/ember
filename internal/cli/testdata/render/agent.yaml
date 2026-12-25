@@ -27,6 +27,7 @@ processors:
     batch: {}
     deltatocumulative: {}
     ember:
+        mode: agent
         privacy:
             allow: []
             content: false

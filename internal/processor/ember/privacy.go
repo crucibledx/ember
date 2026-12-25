@@ -34,7 +34,9 @@ func (p *emberProcessor) filter(policy *privacy.Policy, attrs pcommon.Map) {
 }
 
 func (p *emberProcessor) privacyResource(resource pcommon.Resource, policy *privacy.Policy) {
-	if id := p.hashKeyID(); id != "" {
+	_, sent := resource.Attributes().Get("ember.hash_key.id")
+	// A gateway keeps the id an agent hashed with, so the backend shows which key made each id.
+	if id := p.hashKeyID(); id != "" && (p.config.Mode != ModeGateway || !sent) {
 		resource.Attributes().PutStr("ember.hash_key.id", id)
 	}
 	p.filter(policy, resource.Attributes())

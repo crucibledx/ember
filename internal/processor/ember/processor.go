@@ -25,6 +25,7 @@ type emberProcessor struct {
 	adapters  []harness.Adapter
 	registry  *registry.Registry
 	cache     *remapCache
+	spawns    *remapCache
 	hashID    string
 	hashOnce  sync.Once
 	resolveFn func(context.Context, registry.Key, time.Time) (registry.Snapshot, error)
@@ -50,19 +51,37 @@ func (p *emberProcessor) Capabilities() consumer.Capabilities {
 }
 
 func (p *emberProcessor) ConsumeTraces(ctx context.Context, traces ptrace.Traces) error {
-	if err := p.processTraces(ctx, traces); err != nil {
+	var err error
+	if p.config.Mode == ModeGateway {
+		err = p.gatewayTraces(traces)
+	} else {
+		err = p.processTraces(ctx, traces)
+	}
+	if err != nil {
 		return err
 	}
 	return p.nextTraces.ConsumeTraces(ctx, traces)
 }
 func (p *emberProcessor) ConsumeMetrics(ctx context.Context, metrics pmetric.Metrics) error {
-	if err := p.processMetrics(ctx, metrics); err != nil {
+	var err error
+	if p.config.Mode == ModeGateway {
+		err = p.gatewayMetrics(metrics)
+	} else {
+		err = p.processMetrics(ctx, metrics)
+	}
+	if err != nil {
 		return err
 	}
 	return p.nextMetrics.ConsumeMetrics(ctx, metrics)
 }
 func (p *emberProcessor) ConsumeLogs(ctx context.Context, logs plog.Logs) error {
-	if err := p.processLogs(ctx, logs); err != nil {
+	var err error
+	if p.config.Mode == ModeGateway {
+		err = p.gatewayLogs(logs)
+	} else {
+		err = p.processLogs(ctx, logs)
+	}
+	if err != nil {
 		return err
 	}
 	return p.nextLogs.ConsumeLogs(ctx, logs)

@@ -83,6 +83,23 @@ only while that process answers on its status endpoint as your Ember; otherwise 
 running. A pid file whose status address refuses connections, as after a reboot, is stale: `up` and `down` remove it
 without signalling its pid. Nothing restarts Ember after a reboot; run `ember run` from launchd or systemd for that.
 
+## Merge machines with a gateway
+
+When agents run on several machines, one Ember in `mode: gateway` (or `ember run --mode gateway`) receives what every
+machine's Ember exports and sends it to the backend. It reads no session files; it splits MCP tool names, applies the
+privacy rules again and links agents to the spawn calls of orchestrators on other machines. An agent whose orchestrator
+ran elsewhere names its parent session but not the spawning call, so its Ember places it under the orchestrator's
+session span; the gateway moves it under the spawn span when that span arrived first and is in the same trace (Droid
+agents share their workstream's trace). It remembers spawn spans for 24 hours, up to 100,000 of them, and never
+changes a trace id.
+
+A gateway listening beyond loopback needs `gateway.token` (default `${env:EMBER_GATEWAY_TOKEN}`) and
+`gateway.tls.cert_file` and `key_file`, or `gateway.insecure: true`. Requests without the token get 401. On each
+agent, point `export.endpoint` at the gateway and send the token, for example
+`headers: {Authorization: '${env:EMBER_GATEWAY_AUTH}'}` with `EMBER_GATEWAY_AUTH=Bearer <token>` in `export.env`. Copy
+the gateway's `EMBER_HASH_KEY` to every agent's `export.env` so each human gets one id; `/status` on the gateway counts
+batches hashed with another key in `hash_key_mismatch`.
+
 ## Check the installation
 
 `ember doctor` prints one line per check, `ok`, `warn` or `fail`, with a fix for each problem, and exits 1 when any
