@@ -41,7 +41,7 @@ not marked context below is an adapter or tooling. No `util`, `common`, `helpers
 | `internal/daemon` | `up` and `down`: pid file, lifecycle lock, log file, waiting for `/status` | adapter | #10 |
 | `internal/dashboards`, `dashboards/` | build-time dashboard generator and its generated JSON | tooling | #11 |
 | `internal/problems` | workstream problem reports to log records | context | #16 |
-| `internal/stack` | local Docker-free backend for `ember up` | adapter | M3 |
+| `internal/stack` | local Docker-free backend for `ember up`: pinned Prometheus, Tempo, Loki and Grafana archives, download with SHA-256 check, unpacking into `EMBER_HOME/stack/` | adapter | #91 |
 | `internal/tools/<name>` | repo tooling run with `go run` (`binarysize`) | tooling | #18 |
 | `e2e/harness`, `e2e/commands`, `e2e/contracts` | end-to-end tests of the real binary (build tag `e2e`) | test | #18 |
 | `install/` | `install.sh` (macOS, Linux; POSIX sh, `shellcheck` clean) and `test.sh`; `install.ps1` (Windows PowerShell 5.1 and 7) and `test.ps1`; each runs its cases against `internal/tools/fakerelease` (CI: `test.sh` on macos and ubuntu, `test.ps1` on windows) | install | #89, #90 |
