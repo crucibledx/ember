@@ -44,6 +44,7 @@ not marked context below is an adapter or tooling. No `util`, `common`, `helpers
 | `internal/stack` | local Docker-free backend for `ember up` | adapter | M3 |
 | `internal/tools/<name>` | repo tooling run with `go run` (`binarysize`) | tooling | #18 |
 | `e2e/harness`, `e2e/commands`, `e2e/contracts` | end-to-end tests of the real binary (build tag `e2e`) | test | #18 |
+| `install/` | `install.sh` (macOS, Linux; POSIX sh, `shellcheck` clean) and `test.sh`, its cases against `internal/tools/fakerelease` (CI on macos and ubuntu) | install | #89 |
 
 Never edit `cmd/ember/components.go` by hand; it comes from [`builder-config.yaml`](builder-config.yaml).
 
@@ -63,13 +64,14 @@ Never edit `cmd/ember/components.go` by hand; it comes from [`builder-config.yam
 | `make generate` | ocb from `builder-config.yaml`, then `components.go`, `go.mod` and `go.sum` |
 | `make dashboards` | the Grafana JSON in `dashboards/` from `internal/dashboards` (CI fails when it differs) |
 | `make promql [PROMTOOL=path]` | the dashboard query scenarios in `internal/tools/promql/testdata/` with promtool (Prometheus version pinned as `PROMETHEUS_VERSION`; not part of `check`) |
-| `make dist [VERSION=x.y.z]` | five stripped release binaries with the size gate, plus a reproducible darwin-arm64 tarball and its SHA-256 checksum in `dist/` |
+| `make dist` | GoReleaser snapshot from [`.goreleaser.yaml`](.goreleaser.yaml) (version pinned as `GORELEASER_VERSION`): five reproducible archives and `checksums.txt` in `dist/`, and the binary size gate |
 | `make clean` | removes `dist/` and `build/` |
 
 Repo tooling that needs more than a recipe is a Go program in `internal/tools/<name>/`, run with `go run` and unit
-tested (`binarysize`, the 80 MiB gate; `releasearchive`, the reproducible offline tarball and checksum; `promql`, the
-promtool tests of the dashboard queries). One shell script stays: `scripts/check-version.sh` (the release version is
-SemVer; cases in `check-version_test.sh`, run in CI), which GoReleaser replaces in M3.
+tested (`binarysize`, the 80 MiB gate; `promql`, the promtool tests of the dashboard queries; `fakerelease`, the
+GitHub releases stand-in `install/test.sh` runs). Release archives come from GoReleaser: a snapshot on every pull
+request and push, and on a `v*` tag the maintainer pushes, a draft release after `e2e/contracts` checks that the
+tag's version is SemVer.
 
 ## Tests
 
@@ -108,7 +110,6 @@ result, maintenance, and cost in binary size. Candidates already picked for the 
 - #11: the Grafana Foundation SDK for Go instead of hand-built dashboard JSON.
 - #16: the contrib `filelog` receiver could read `problems.jsonl` without Ember code, but it is a new component (a
   spec line) and adds binary size; #16 decides.
-- M3: GoReleaser replaces `make dist`'s cross-builds and `scripts/check-version.sh`.
 
 ## How to work
 

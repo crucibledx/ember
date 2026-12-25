@@ -1,0 +1,71 @@
+# GoReleaser (version pinned as GORELEASER_VERSION in the Makefile). Spec 0001 §14: five archives and checksums.txt.
+# CI runs it as a snapshot on every pull request and push (make dist); the Go workflow's release job runs it on a tag
+# the maintainer pushes. Every timestamp comes from the commit, so the same commit and tag give byte-identical
+# archives.
+version: 2
+
+project_name: ember
+
+builds:
+  - id: ember
+    main: ./cmd/ember
+    # bin/ in the archive too, so it extracts into a prefix such as ~/.local (docs/install-offline.md).
+    binary: bin/ember
+    env:
+      - CGO_ENABLED=0
+    goos: [darwin, linux, windows]
+    goarch: [amd64, arm64]
+    ignore:
+      - goos: windows
+        goarch: arm64
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{ .Version }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - id: ember
+    ids: [ember]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    wrap_in_directory: false
+    builds_info:
+      mtime: "{{ .CommitDate }}"
+      mode: 0o755
+      owner: root
+      group: root
+    files:
+      - src: examples/collector.yaml
+        dst: share/ember/collector.yaml
+        info:
+          mtime: "{{ .CommitDate }}"
+          mode: 0o644
+          owner: root
+          group: root
+      - src: docs/install-offline.md
+        dst: share/doc/ember/INSTALL.md
+        info:
+          mtime: "{{ .CommitDate }}"
+          mode: 0o644
+          owner: root
+          group: root
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+snapshot:
+  # Still SemVer, as `ember version` promises: a prerelease of the last tag, with the commit as build metadata.
+  version_template: "{{ .Version }}-snapshot+{{ .ShortCommit }}"
+
+changelog:
+  sort: asc
+
+release:
+  # The maintainer reviews the notes and publishes the draft; install.sh only sees published releases.
+  draft: true
+  prerelease: auto

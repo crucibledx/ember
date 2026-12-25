@@ -33,9 +33,18 @@ type Result struct {
 	ExitCode int
 }
 
-// Build compiles ember into a new temporary directory and returns a cleanup that removes it. A build failure is
-// reported by every Run instead of being returned, so TestMain always reaches m.Run and the cleanup.
+// PrebuiltEnv names a release binary to test instead of building one, so CI can hold a GoReleaser build to the
+// same contracts (the SemVer version of AC-1, say).
+const PrebuiltEnv = "EMBER_E2E_BINARY"
+
+// Build compiles ember into a new temporary directory and returns a cleanup that removes it, or uses the binary
+// PrebuiltEnv names. A build failure is reported by every Run instead of being returned, so TestMain always reaches
+// m.Run and the cleanup.
 func Build() (*Binary, func()) {
+	if prebuilt := os.Getenv(PrebuiltEnv); prebuilt != "" {
+		path, err := filepath.Abs(prebuilt)
+		return &Binary{path: path, err: err}, func() {}
+	}
 	dir, err := os.MkdirTemp("", "ember-e2e-")
 	if err != nil {
 		return &Binary{err: fmt.Errorf("create build directory: %w", err)}, func() {}

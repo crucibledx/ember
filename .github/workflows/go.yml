@@ -1,18 +1,15 @@
-# Go checks and the release-target build. The Crucible loop workflow (crucible-loop.yml) is separate.
+# Go checks, the GoReleaser snapshot of the release archives and, on a v* tag, the release. The Crucible loop workflow
+# (crucible-loop.yml) is separate.
 name: Go
 
 on:
   pull_request:
   push:
     branches: [main]
-  # Manual release build: Nazar runs it to get the five binaries and the offline darwin-arm64 archive with its
-  # checksum as workflow artifacts. Nothing is tagged or published; agents never dispatch it.
+    tags: ["v*"]
+  # Manual build: Nazar runs it to get the snapshot archives and checksums.txt as workflow artifacts. Nothing is
+  # tagged or published; agents never dispatch it.
   workflow_dispatch:
-    inputs:
-      version:
-        description: Version stamped into the binaries (semver, no leading v)
-        required: true
-        default: 0.1.0-dev
 
 permissions:
   contents: read
@@ -63,6 +60,15 @@ jobs:
         run: make lint
       - name: e2e
         run: make e2e
+      - name: shellcheck the install script
+        if: runner.os == 'Linux'
+        run: shellcheck install/install.sh install/test.sh
+      - name: install.sh against a fake release server, as a non-root user with /usr/local read-only (AC-40)
+        if: runner.os != 'Windows'
+        run: |
+          sudo chmod a-w /usr/local /usr/local/bin
+          if touch /usr/local/bin/.ember-write-probe 2>/dev/null; then echo "/usr/local/bin is still writable" >&2; exit 1; fi
+          install/test.sh
 
   generate:
     name: generated files
@@ -124,53 +130,91 @@ jobs:
         run: make promql PROMTOOL="$RUNNER_TEMP/promtool"
 
   build:
-    name: build release targets
+    name: release archives (GoReleaser snapshot)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          # GoReleaser names the snapshot after the last tag.
+          fetch-depth: 0
       - uses: actions/setup-go@v7
         with:
           go-version: ${{ env.GO_VERSION }}
-      - name: The version check accepts only SemVer
-        run: scripts/check-version_test.sh
+      - uses: ./.github/actions/setup-goreleaser
       - name: make passes release inputs to the checks literally
         # Single quotes keep the shell from expanding these; make must not expand them either. If it did, $$ would become
         # $, so the injected touch would create the marker checked below.
         run: |
           fail() { echo "$1" >&2; exit 1; }
-          make -s release-inputs VERSION=1.2.3 || fail "rejected VERSION=1.2.3"
-          for bad in 'VERSION=$(shell touch "$$RUNNER_TEMP/ran")1.2.3' 'VERSION=$x' 'MAX_BINARY_MIB=$(shell touch "$$RUNNER_TEMP/ran")80'; do
-            if make -s release-inputs "$bad"; then fail "accepted $bad"; fi
-          done
+          make -s release-inputs MAX_BINARY_MIB=80 || fail "rejected MAX_BINARY_MIB=80"
+          if make -s release-inputs 'MAX_BINARY_MIB=$(shell touch "$$RUNNER_TEMP/ran")80'; then fail "accepted an injected MAX_BINARY_MIB"; fi
           if MAX_BINARY_MIB='$(shell touch "$$RUNNER_TEMP/ran")80' make -s release-inputs; then fail "accepted MAX_BINARY_MIB from the environment"; fi
-          # Any recipe exports VERSION to its shell; golangci-lint-version is the cheapest one.
-          make -s golangci-lint-version 'VERSION=$(shell touch "$$RUNNER_TEMP/ran")1.2.3' >/dev/null
+          # Any recipe exports MAX_BINARY_MIB to its shell; golangci-lint-version is the cheapest one.
+          make -s golangci-lint-version 'MAX_BINARY_MIB=$(shell touch "$$RUNNER_TEMP/ran")80' >/dev/null
           test ! -e "$RUNNER_TEMP/ran" || fail "make ran a command from an input"
-      - name: Build five targets, package darwin-arm64, print sizes, enforce the size gate
+      - name: GoReleaser snapshot of the five targets, sizes and the size gate
         # bash runs with pipefail, so a failing build or size gate fails the step despite tee.
-        shell: bash
-        env:
-          VERSION: ${{ inputs.version }}
+        run: make -s dist | tee "$RUNNER_TEMP/dist.txt"
+      - name: Five archives and checksums.txt, every archive matching its checksum
         run: |
-          # Outside the checkout: an untracked file would stamp the binaries' commit as -dirty.
-          # -s keeps make's command echo out of the size report.
-          make -s dist | tee "$RUNNER_TEMP/sizes.txt"
+          cd dist
+          set -- ./*.tar.gz ./*.zip
+          test "$#" -eq 5
+          test "$(wc -l < checksums.txt)" -eq 5
+          wc -c "$@" checksums.txt | tee "$RUNNER_TEMP/files.txt"
+          sha256sum -c checksums.txt
           {
-            echo "### ember release artifacts (binary limit ${MAX_BINARY_MIB} MiB)"
+            echo "### ember release archives (snapshot; binary limit ${MAX_BINARY_MIB} MiB)"
             echo '```'
-            cat "$RUNNER_TEMP/sizes.txt"
+            cat "$RUNNER_TEMP/files.txt" "$RUNNER_TEMP/dist.txt"
+            echo
+            cat checksums.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Version output of the linux/amd64 binary
         run: |
-          dist/ember_linux_amd64 version
-          dist/ember_linux_amd64 version --json
+          dist/ember_linux_amd64_v1/bin/ember version
+          dist/ember_linux_amd64_v1/bin/ember version --json
+      - name: The snapshot binary keeps the version contracts (SemVer, AC-1)
+        # go test runs in the package directory, so the path is absolute.
+        run: EMBER_E2E_BINARY="$PWD/dist/ember_linux_amd64_v1/bin/ember" go test -count=1 -tags e2e ./e2e/contracts -run '^TestVersion'
       - name: Validate the shipped offline collector config
-        run: dist/ember_linux_amd64 run validate --config examples/collector.yaml
-      - name: Upload binaries (manual release build only)
+        run: dist/ember_linux_amd64_v1/bin/ember run validate --config examples/collector.yaml
+      - name: Upload the archives (manual build only)
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v7
         with:
-          name: ember-${{ inputs.version }}
-          path: dist/
+          name: ember-snapshot-${{ github.sha }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/checksums.txt
           retention-days: 14
+
+  # Runs only on a v* tag, which the maintainer pushes. GoReleaser builds the same archives as the snapshot and
+  # uploads them with checksums.txt to a draft release, which the maintainer reviews and publishes.
+  release:
+    name: release (tag)
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [check, generate, promql, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - uses: ./.github/actions/setup-goreleaser
+      # GoReleaser accepts tags such as v01.2 that are not SemVer; this build stamps the tag's version, which the
+      # contracts then check before anything is uploaded.
+      - name: The tag's version is SemVer (AC-1)
+        run: |
+          goreleaser build --single-target --clean --output "$RUNNER_TEMP/ember"
+          EMBER_E2E_BINARY="$RUNNER_TEMP/ember" go test -count=1 -tags e2e ./e2e/contracts -run '^TestVersion'
+      - name: GoReleaser release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: goreleaser release --clean

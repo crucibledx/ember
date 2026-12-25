@@ -1,21 +1,22 @@
 # Offline install on Apple silicon
 
-Install a darwin-arm64 release without network access. Download the tarball and its checksum together from the GitHub
-release, then copy both files to the Mac. Replace `0.1.0-alpha.1` below with the release version.
+Install a darwin-arm64 release without network access. Download the tarball and `checksums.txt` together from the
+GitHub release, then copy both files to the Mac. Replace `0.1.0-alpha.1` below with the release version. The other
+archives of a release (darwin-amd64, linux-amd64 and linux-arm64 tarballs, a windows-amd64 zip) have the same layout.
 
 ```sh
 cd /path/to/the/copied/files
 VERSION=0.1.0-alpha.1
-shasum -a 256 -c "ember_${VERSION}_darwin_arm64.tar.gz.sha256" &&
+shasum -a 256 -c --ignore-missing checksums.txt &&
   mkdir -p "$HOME/.local" &&
   tar -xzf "ember_${VERSION}_darwin_arm64.tar.gz" -C "$HOME/.local" &&
   export PATH="$HOME/.local/bin:$PATH" &&
   ember version
 ```
 
-The checksum command must print `OK`. Do not install if it fails. The version output starts with
-`ember 0.1.0-alpha.1` and ends with `darwin/arm64`. If macOS quarantined the copied binary, remove that attribute only
-after the checksum passes:
+The checksum command must print `ember_0.1.0-alpha.1_darwin_arm64.tar.gz: OK`. Do not install if it fails. The version
+output starts with `ember 0.1.0-alpha.1` and ends with `darwin/arm64`. If macOS quarantined the copied binary, remove
+that attribute only after the checksum passes:
 
 ```sh
 xattr -d com.apple.quarantine "$HOME/.local/bin/ember"
