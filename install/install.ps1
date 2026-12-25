@@ -165,12 +165,16 @@
     # HttpResponseException for a response and HttpRequestException around a SocketException or IOException otherwise,
     # or TaskCanceledException on a timeout. Each may come wrapped, as when a .NET method throws inside a script block,
     # and PowerShell 7's WebRequest wraps the HttpRequestException in a WebException with status UnknownError. An
-    # IOException counts only when wrapped: unwrapped, it is -OutFile failing to write, such as on a full disk.
+    # IOException counts only from the HTTP stack: an HttpIOException, or one inside an HttpRequestException or
+    # WebException. Any other is -OutFile failing to write, such as on a full disk, which PowerShell 7 wraps in an
+    # AggregateException. Types are compared by name: Windows PowerShell 5.1 may not have loaded System.Net.Http.
     function Test-EmberTransient([Exception]$exception) {
         for ($e = $exception; $e; $e = $e.InnerException) {
             if ($e -is [Security.Authentication.AuthenticationException]) { return $false }
         }
+        $parent = ''
         for ($e = $exception; $e; $e = $e.InnerException) {
+            $type = $e.GetType().FullName
             if ($e.PSObject.Properties['Response'] -and $e.Response) {
                 $code = [int]$e.Response.StatusCode
                 return $code -eq 408 -or $code -eq 429 -or $code -ge 500
@@ -181,7 +185,9 @@
             }
             if ($e -is [Net.Sockets.SocketException] -or $e -is [TimeoutException] -or
                 $e -is [Threading.Tasks.TaskCanceledException]) { return $true }
-            if ($e -is [IO.IOException] -and $exception -ne $e) { return $true }
+            if ($e -is [IO.IOException] -and ($type -eq 'System.Net.Http.HttpIOException' -or
+                    $parent -in @('System.Net.Http.HttpRequestException', 'System.Net.WebException'))) { return $true }
+            $parent = $type
         }
         return $false
     }
