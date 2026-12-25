@@ -447,10 +447,13 @@ profiles. When it refuses a file you edited since that setup, it does not go on 
 refused, run `ember setup --undo --force` and go on. For a refused file elsewhere, `--undo --force` replaces it with
 its pre-setup copy and keeps no copy of your later edits. To keep them, copy the file aside first (for example
 `cp ~/.zshrc ~/.zshrc.keep`), run `ember setup --undo --force`, and repeat `ember setup --undo` until it prints
-"Nothing to undo." Then copy the file back and remove Ember's lines from it: the profile line ends in
-`# ember setup`, and Claude Code's are the `OTEL_*` and `CLAUDE_CODE_*` keys in the `env` object of
-`~/.claude/settings.json`. Stop and delete a launchd or systemd service you added. Then delete `EMBER_HOME` (with the
-local stack and the hash key) and the binary:
+"Nothing to undo." The file is then as it was before the first setup, with any values setup replaced put back. Compare
+it with your copy (`diff ~/.zshrc ~/.zshrc.keep`) and carry over only the edits you made yourself, leaving out what
+setup added: the profile line ending in `# ember setup`, or in `~/.claude/settings.json` the telemetry keys setup
+wrote to the `env` object (`CLAUDE_CODE_ENABLE_TELEMETRY`, `CLAUDE_CODE_ENHANCED_TELEMETRY_BETA`, the
+`OTEL_*_EXPORTER`, `OTEL_EXPORTER_OTLP_*` endpoint and protocol keys, and the four `OTEL_LOG_*` switches). Stop and
+delete a launchd or systemd service you added. Then delete `EMBER_HOME` (with the local stack and the hash key) and the
+binary:
 
 ```sh
 rm -rf ~/.ember ~/.local/bin/ember
