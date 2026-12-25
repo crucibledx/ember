@@ -16,6 +16,7 @@ import (
 
 	"github.com/crucibledx/ember/internal/config"
 	"github.com/crucibledx/ember/internal/doctor"
+	"github.com/crucibledx/ember/internal/doctor/doctortest"
 	"github.com/crucibledx/ember/internal/harness"
 	"github.com/crucibledx/ember/internal/harness/harnesstest"
 	"github.com/crucibledx/ember/internal/setup"
@@ -487,6 +488,12 @@ func conflictLines(conflicts []setup.Conflict) []string {
 		lines = append(lines, c.File+" "+c.Key+" "+c.Current+" -> "+c.Wanted)
 	}
 	return lines
+}
+
+func TestMemFilesContract(t *testing.T) {
+	doctortest.RunFiles(t, func(*testing.T) (doctor.Files, string, func(string, string) error) {
+		return memFiles{}, claudeHome, nil
+	})
 }
 
 // memFiles is doctor.Files in memory, keyed by absolute path; every file has mode 0644.
