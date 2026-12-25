@@ -81,6 +81,13 @@ func TestStackRun(t *testing.T) {
 	if err := s.Wait(ctx, http.DefaultClient); err != nil {
 		t.Fatal(err)
 	}
+	// running.pids names this ember run and the four programs, written whole, with no temporary file left.
+	if data, err := os.ReadFile(s.pidFile()); err != nil || len(strings.Fields(string(data))) != 5 {
+		t.Errorf("running.pids = %q, %v; want 5 pids", data, err)
+	}
+	if tmp, _ := filepath.Glob(filepath.Join(s.Dir, ".running.pids-*")); len(tmp) > 0 {
+		t.Errorf("temporary files left: %v", tmp)
+	}
 	// Every port of the stack is bound on 127.0.0.1, by the program its config gives it to.
 	for _, o := range s.Ports.all() {
 		name := strings.ToLower(o.title)

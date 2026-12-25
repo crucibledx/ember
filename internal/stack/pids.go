@@ -51,7 +51,20 @@ func (r *Running) record() error {
 	for _, p := range r.procs {
 		lines = append(lines, strconv.Itoa(p.cmd.Process.Pid))
 	}
-	if err := os.WriteFile(r.pidFile, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+	// A new file renamed over the old one, so a kill mid-write leaves the previous list rather than a truncated one.
+	tmp, err := os.CreateTemp(filepath.Dir(r.pidFile), ".running.pids-*")
+	if err != nil {
+		return fmt.Errorf("record the stack's pids: %w", err)
+	}
+	_, err = tmp.WriteString(strings.Join(lines, "\n") + "\n")
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = os.Rename(tmp.Name(), r.pidFile)
+	}
+	if err != nil {
+		_ = os.Remove(tmp.Name()) // a failed record leaves nothing behind
 		return fmt.Errorf("record the stack's pids: %w", err)
 	}
 	return nil

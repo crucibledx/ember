@@ -24,27 +24,31 @@ func (s Stack) checks() []check {
 	}
 }
 
-// Wait returns once every program answers as ready, or, when ctx ends first, an error naming those that do not and
-// their logs. Loki reports ready only some seconds after it starts, and Grafana's first start migrates its database,
-// so ctx should allow a minute or more.
+// Wait returns once every program answers as ready in the same pass, or, when ctx ends first, an error naming those
+// that did not in the last complete pass and their logs. Every pass checks every program, since one that answered
+// earlier may have exited since. Loki reports ready only some seconds after it starts, and Grafana's first start
+// migrates its database, so ctx should allow a minute or more.
 func (s Stack) Wait(ctx context.Context, client *http.Client) error {
-	pending := s.checks()
 	tick := time.NewTicker(250 * time.Millisecond)
 	defer tick.Stop()
+	var last []check // pending in the last pass that ctx did not cut short
 	for {
-		var still []check
-		for _, c := range pending {
+		var pending []check
+		for _, c := range s.checks() {
 			if !c.ready(ctx, client) {
-				still = append(still, c)
+				pending = append(pending, c)
 			}
 		}
-		if pending = still; len(pending) == 0 {
+		if len(pending) == 0 {
 			return nil
+		}
+		if ctx.Err() == nil || last == nil {
+			last = pending
 		}
 		select {
 		case <-ctx.Done():
 			var lines []string
-			for _, c := range pending {
+			for _, c := range last {
 				lines = append(lines, fmt.Sprintf("%s (%s%s; log %s)", c.title, c.url, c.tcp, s.log(c.name)))
 			}
 			return fmt.Errorf("the local stack is not ready: %s does not answer yet", strings.Join(lines, ", "))
