@@ -1,0 +1,300 @@
+package stack
+
+import (
+	"archive/tar"
+	"archive/zip"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+)
+
+// entry is one archive member: a directory when its name ends in /, a link when link is set.
+type entry struct {
+	name, body, link string
+	mode             int64
+}
+
+func tarGz(t *testing.T, entries ...entry) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	for _, e := range entries {
+		hdr := &tar.Header{Name: e.name, Mode: e.mode, Size: int64(len(e.body)), Typeflag: tar.TypeReg}
+		switch {
+		case e.link != "":
+			hdr.Typeflag, hdr.Linkname, hdr.Size = tar.TypeSymlink, e.link, 0
+		case strings.HasSuffix(e.name, "/"):
+			hdr.Typeflag, hdr.Mode = tar.TypeDir, 0o755
+		}
+		if err := tw.WriteHeader(hdr); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(e.body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func zipped(t *testing.T, entries ...entry) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, e := range entries {
+		hdr := &zip.FileHeader{Name: e.name, Method: zip.Deflate}
+		hdr.SetMode(os.FileMode(e.mode))
+		if e.link != "" {
+			hdr.SetMode(os.ModeSymlink | 0o777)
+		}
+		w, err := zw.CreateHeader(hdr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(e.body + e.link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// lockedBuffer is Install's output, read by the fake server while Install writes it.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// releases is a fake release server: it serves files by path, counts requests and records Install's output as it
+// was when the first request arrived.
+type releases struct {
+	*httptest.Server
+	mu           sync.Mutex
+	files        map[string][]byte
+	requests     map[string]int
+	out          *lockedBuffer
+	outAtRequest string
+}
+
+func newReleases(t *testing.T, files map[string][]byte) *releases {
+	t.Helper()
+	r := &releases{files: files, requests: map[string]int{}, out: &lockedBuffer{}}
+	r.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		r.mu.Lock()
+		if len(r.requests) == 0 {
+			r.outAtRequest = r.out.String()
+		}
+		r.requests[req.URL.Path]++
+		body, ok := r.files[req.URL.Path]
+		r.mu.Unlock()
+		if !ok {
+			http.NotFound(w, req)
+			return
+		}
+		_, _ = w.Write(body)
+	}))
+	t.Cleanup(r.Close)
+	return r
+}
+
+func (r *releases) count(path string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.requests[path]
+}
+
+func sum(b []byte) string {
+	s := sha256.Sum256(b)
+	return hex.EncodeToString(s[:])
+}
+
+// testParts are two parts served by r: alpha, a .tar.gz whose entries sit in a directory, and beta, a flat .zip.
+func testParts(r *releases, alpha, beta []byte) []Part {
+	r.files["/alpha-1.0.tar.gz"], r.files["/beta.zip"] = alpha, beta
+	return []Part{
+		{Component: Component{Name: "alpha", Title: "Alpha", Version: "1.0", DiskMB: 1500},
+			Archive: Archive{URL: r.URL + "/alpha-1.0.tar.gz", SHA256: sum(alpha), Size: int64(len(alpha)), Strip: "alpha-1.0", Exe: "bin/alpha"}},
+		{Component: Component{Name: "beta", Title: "Beta", Version: "2.0", DiskMB: 600},
+			Archive: Archive{URL: r.URL + "/beta.zip", SHA256: sum(beta), Size: int64(len(beta)), Exe: "beta-os-arch"}},
+	}
+}
+
+func goodArchives(t *testing.T) ([]byte, []byte) {
+	t.Helper()
+	alpha := tarGz(t, entry{name: "alpha-1.0/"}, entry{name: "alpha-1.0/bin/alpha", body: "alpha program", mode: 0o755},
+		entry{name: "alpha-1.0/conf/defaults.ini", body: "[server]", mode: 0o644})
+	beta := zipped(t, entry{name: "beta-os-arch", body: "beta program", mode: 0o755})
+	return alpha, beta
+}
+
+func TestStackInstall(t *testing.T) {
+	r := newReleases(t, map[string][]byte{})
+	alpha, beta := goodArchives(t)
+	parts := testParts(r, alpha, beta)
+	dir := filepath.Join(t.TempDir(), "stack")
+	if err := Install(context.Background(), r.Client(), dir, parts, r.out); err != nil {
+		t.Fatal(err)
+	}
+	wantSize := humanSize(int64(len(alpha) + len(beta)))
+	if !strings.HasPrefix(r.outAtRequest, "Downloading the local stack (Alpha 1.0, Beta 2.0) into "+dir+": "+wantSize+
+		", about 2.1 GB once unpacked.\n") {
+		t.Errorf("output before the first download = %q, want the size line", r.outAtRequest)
+	}
+	for _, p := range parts {
+		info, err := os.Stat(p.Executable(dir))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0o755 {
+			t.Errorf("%s mode %v, want 0755", p.Executable(dir), info.Mode().Perm())
+		}
+	}
+	if got, _ := os.ReadFile(filepath.Join(parts[0].Dir(dir), "conf", "defaults.ini")); string(got) != "[server]" {
+		t.Errorf("alpha conf/defaults.ini = %q", got)
+	}
+	assertOnly(t, dir, "alpha-1.0", "beta-2.0", "downloads")
+	assertOnly(t, filepath.Join(dir, "downloads"))
+
+	again := &lockedBuffer{}
+	if err := Install(context.Background(), r.Client(), dir, parts, again); err != nil {
+		t.Fatal(err)
+	}
+	if again.String() != "" || r.count("/alpha-1.0.tar.gz") != 1 || r.count("/beta.zip") != 1 {
+		t.Errorf("a second install printed %q and made %d, %d requests; want nothing", again.String(),
+			r.count("/alpha-1.0.tar.gz"), r.count("/beta.zip"))
+	}
+}
+
+func TestStackInstallChecksumMismatch(t *testing.T) {
+	r := newReleases(t, map[string][]byte{})
+	alpha, beta := goodArchives(t)
+	parts := testParts(r, alpha, beta)
+	parts[1].Archive.SHA256 = sum([]byte("another archive"))
+	dir := filepath.Join(t.TempDir(), "stack")
+	err := Install(context.Background(), r.Client(), dir, parts, r.out)
+	if err == nil || !strings.Contains(err.Error(), "checksum mismatch for beta.zip") ||
+		!strings.Contains(err.Error(), "nothing was unpacked or started") {
+		t.Fatalf("err = %v, want a checksum mismatch for beta.zip", err)
+	}
+	// Alpha verified, but nothing is unpacked while any archive fails.
+	assertOnly(t, dir, "downloads")
+	assertOnly(t, filepath.Join(dir, "downloads"), "alpha-1.0.tar.gz")
+
+	parts[1].Archive.SHA256 = sum(beta)
+	if err := Install(context.Background(), r.Client(), dir, parts, r.out); err != nil {
+		t.Fatal(err)
+	}
+	if r.count("/alpha-1.0.tar.gz") != 1 || r.count("/beta.zip") != 2 {
+		t.Errorf("requests alpha %d, beta %d; want the verified alpha reused", r.count("/alpha-1.0.tar.gz"), r.count("/beta.zip"))
+	}
+	assertOnly(t, dir, "alpha-1.0", "beta-2.0", "downloads")
+}
+
+func TestStackInstallRefuses(t *testing.T) {
+	tests := []struct {
+		name    string
+		alpha   func(t *testing.T) []byte
+		beta    func(t *testing.T) []byte
+		edit    func(parts []Part)
+		wantErr string
+	}{
+		{name: "missing archive", edit: func(parts []Part) { parts[1].Archive.URL += ".missing" },
+			wantErr: "beta.zip.missing: 404 Not Found"},
+		{name: "larger than pinned", edit: func(parts []Part) { parts[0].Archive.Size-- },
+			wantErr: "larger than the pinned"},
+		{name: "path out of the directory", alpha: func(t *testing.T) []byte {
+			return tarGz(t, entry{name: "alpha-1.0/../../escaped", body: "x", mode: 0o644})
+		}, wantErr: "alpha-1.0/../../escaped is not a plain relative path"},
+		{name: "entry outside the strip directory", alpha: func(t *testing.T) []byte {
+			return tarGz(t, entry{name: "other/alpha", body: "x", mode: 0o755})
+		}, wantErr: "other/alpha is outside alpha-1.0/"},
+		{name: "symlink in a tar", alpha: func(t *testing.T) []byte {
+			return tarGz(t, entry{name: "alpha-1.0/bin/alpha", link: "/etc/passwd"})
+		}, wantErr: "alpha-1.0/bin/alpha is a link or special file"},
+		{name: "symlink in a zip", beta: func(t *testing.T) []byte {
+			return zipped(t, entry{name: "beta-os-arch", link: "../../escaped"})
+		}, wantErr: "beta-os-arch is a link or special file"},
+		{name: "absolute path in a zip", beta: func(t *testing.T) []byte {
+			return zipped(t, entry{name: "/tmp/escaped", body: "x", mode: 0o644})
+		}, wantErr: "/tmp/escaped is not a plain relative path"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := newReleases(t, map[string][]byte{})
+			alpha, beta := goodArchives(t)
+			if tt.alpha != nil {
+				alpha = tt.alpha(t)
+			}
+			if tt.beta != nil {
+				beta = tt.beta(t)
+			}
+			parts := testParts(r, alpha, beta)
+			if tt.edit != nil {
+				tt.edit(parts)
+			}
+			base := t.TempDir()
+			dir := filepath.Join(base, "stack")
+			err := Install(context.Background(), r.Client(), dir, parts, r.out)
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("err = %v, want %q", err, tt.wantErr)
+			}
+			assertOnly(t, base, "stack")
+			for _, p := range parts {
+				if _, err := os.Stat(p.Dir(dir)); err == nil && p.Name == "beta" && tt.beta != nil {
+					t.Errorf("%s was unpacked", p.Dir(dir))
+				}
+			}
+			entries, _ := os.ReadDir(dir)
+			for _, e := range entries {
+				if strings.HasSuffix(e.Name(), ".partial") {
+					t.Errorf("left %s", e.Name())
+				}
+			}
+		})
+	}
+}
+
+// assertOnly fails unless dir holds exactly these names.
+func assertOnly(t *testing.T, dir string, want ...string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, e := range entries {
+		got = append(got, e.Name())
+	}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Errorf("%s holds %v, want %v", dir, got, want)
+	}
+}
