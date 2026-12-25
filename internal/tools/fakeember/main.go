@@ -1,6 +1,6 @@
 // Command fakeember stands in for ember in install/test.ps1, since Windows runs an executable, not a script. It
 // prints a version line, appends its arguments to the file EMBER_FAKE_CALLS names, and exits with dryRunExit for
-// `setup --dry-run`.
+// `setup --dry-run`. `wait` runs until its stdin closes, as a running ember that an upgrade must replace.
 //
 // Usage: go build -ldflags "-X main.version=1.2.3 -X main.dryRunExit=0" -o ember.exe ./internal/tools/fakeember
 package main
@@ -21,10 +21,10 @@ var (
 )
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Getenv("EMBER_FAKE_CALLS"), os.Stdout, os.Stderr))
+	os.Exit(run(os.Args[1:], os.Getenv("EMBER_FAKE_CALLS"), dryRunExit, os.Stdin, os.Stdout, os.Stderr))
 }
 
-func run(args []string, callsFile string, stdout, stderr io.Writer) int {
+func run(args []string, callsFile, dryRunExit string, stdin io.Reader, stdout, stderr io.Writer) int {
 	call := strings.Join(args, " ")
 	if callsFile != "" {
 		if err := appendLine(callsFile, call); err != nil {
@@ -44,6 +44,9 @@ func run(args []string, callsFile string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		return code
+	case "wait":
+		_, _ = io.Copy(io.Discard, stdin)
+		return 0
 	default:
 		_, _ = fmt.Fprintf(stderr, "unexpected arguments: %s\n", call)
 		return 64

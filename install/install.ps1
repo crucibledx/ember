@@ -11,7 +11,8 @@
 # release's checksums.txt, or nothing is installed. It runs `ember setup --dry-run`, which changes nothing; harness
 # settings change only when you run `ember setup` yourself.
 #
-# Everything runs inside one script block. Through iex a failure never calls exit, which would close the window.
+# Everything runs inside one script block. Through iex a failure throws rather than calling exit, which would close the
+# window; powershell -Command "irm ... | iex" still exits 1.
 
 & {
     function Install-Ember {
@@ -28,8 +29,7 @@
         $arch = Get-EmberArch
         $releases = 'https://github.com/crucibledx/ember/releases'
         if ($env:EMBER_RELEASES_URL) { $releases = $env:EMBER_RELEASES_URL.TrimEnd('/') }
-        $dir = Join-Path $env:LOCALAPPDATA 'Programs\ember'
-        if ($env:EMBER_INSTALL_DIR) { $dir = $env:EMBER_INSTALL_DIR }
+        $dir = Get-EmberInstallDir
         $version = Get-EmberVersion $releases
         $archive = "ember_${version}_windows_$arch.zip"
 
@@ -59,7 +59,7 @@
             Write-Host ''
             Write-Host "Added $dir to your user PATH. Open a new terminal to run ember from anywhere."
         }
-        $ember = "& '$target'"
+        $ember = "& '$($target.Replace("'", "''"))'"
         if (Test-EmberPathEntry $env:Path $dir) {
             $ember = 'ember'
         } else {
@@ -73,6 +73,21 @@
         Write-Host ''
         Write-Host 'Next, point your coding agents at Ember. Windows has no local stack, so setup needs --endpoint:'
         Write-Host "  $ember setup --endpoint <your OTLP/HTTP URL>"
+    }
+
+    # The directory goes into the user PATH for good, so it must not depend on the current directory, and ; would
+    # split it into two entries.
+    function Get-EmberInstallDir {
+        $dir = $env:EMBER_INSTALL_DIR
+        if (-not $dir) {
+            if (-not $env:LOCALAPPDATA) { throw 'LOCALAPPDATA is not set; set EMBER_INSTALL_DIR to where ember.exe should go' }
+            $dir = Join-Path $env:LOCALAPPDATA 'Programs\ember'
+        }
+        $full = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($dir)
+        if (-not [IO.Path]::IsPathRooted($full) -or $full.Contains(';')) {
+            throw "EMBER_INSTALL_DIR must be a directory path without ';', got '$dir'"
+        }
+        return $full
     }
 
     function Get-EmberArch {
@@ -93,7 +108,7 @@
     # is none yet (prereleases do not count).
     function Get-EmberVersion([string]$releases) {
         if ($env:EMBER_VERSION) {
-            $version = $env:EMBER_VERSION -replace '^v', ''
+            $version = $env:EMBER_VERSION -creplace '^v', ''
         } else {
             try {
                 $request = [Net.WebRequest]::Create("$releases/latest")
@@ -138,8 +153,8 @@
         }
     }
 
-    # Windows cannot overwrite a running ember.exe but can rename it, so the old one moves aside first. A failed
-    # install puts it back.
+    # Windows cannot overwrite a running ember.exe but can rename it, so the old one moves aside first, under a name
+    # of its own: one set aside by an earlier upgrade may still run. A failed install puts it back.
     function Install-EmberBinary([string]$binary, [string]$dir) {
         try {
             New-Item -ItemType Directory -Force -Path $dir | Out-Null
@@ -148,11 +163,12 @@
         }
         $target = Join-Path $dir 'ember.exe'
         $staged = Join-Path $dir ".ember.install.$PID.exe"
-        $old = Join-Path $dir 'ember.exe.old'
+        $old = Join-Path $dir ".ember.old.$([Guid]::NewGuid().ToString('N')).exe"
+        Get-ChildItem -LiteralPath $dir -Filter '.ember.old.*.exe' -Force |
+            Remove-Item -Force -ErrorAction SilentlyContinue
         try {
             Copy-Item -LiteralPath $binary -Destination $staged
             if (Test-Path -LiteralPath $target) {
-                Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
                 Move-Item -LiteralPath $target -Destination $old
             }
             Move-Item -LiteralPath $staged -Destination $target
@@ -188,7 +204,11 @@
         $kind = 'ExpandString'
         if ($raw) { $kind = $key.GetValueKind('Path') }
         $entries = @($raw -split ';' | Where-Object { $_ }) + $dir
-        Set-ItemProperty -LiteralPath 'HKCU:\Environment' -Name Path -Value ($entries -join ';') -Type $kind
+        try {
+            Set-ItemProperty -LiteralPath 'HKCU:\Environment' -Name Path -Value ($entries -join ';') -Type $kind
+        } catch {
+            throw "ember.exe is installed in $dir, but adding it to your user PATH failed; add it yourself ($($_.Exception.Message))"
+        }
         Send-EmberSettingChange
         return $true
     }
@@ -223,8 +243,12 @@ public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint msg, UIntPtr wP
     try {
         Install-Ember
     } catch {
-        Write-Host "ember install: $($_.Exception.Message)" -ForegroundColor Red
+        $message = "ember install: $($_.Exception.Message)"
         # Run as a file (powershell -File install.ps1), the exit code reports the failure.
-        if ($PSCommandPath) { exit 1 }
+        if ($PSCommandPath) {
+            [Console]::Error.WriteLine($message)
+            exit 1
+        }
+        throw $message
     }
 }

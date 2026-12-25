@@ -64,24 +64,28 @@ function Start-Case([string]$name) {
     Set-ItemProperty -LiteralPath $envKey -Name Path -Type ExpandString -Value '%USERPROFILE%\ember-test-keep;C:\ember-test-keep'
 }
 
-# Invoke-Install VARS [-Iex]: install.ps1 run as a file, or piped to iex as irm | iex does, with only these EMBER_
-# variables. Sets $script:out (stdout and stderr) and $script:status.
-function Invoke-Install([hashtable]$vars = @{}, [switch]$Iex) {
+# Invoke-Install VARS [-Command COMMAND]: install.ps1 run as a file, or COMMAND, in which IEX stands for
+# irm <install.ps1 on the fake server> | iex, with only these EMBER_ variables, in the case's home. Sets $script:out
+# (stdout and stderr) and $script:status.
+function Invoke-Install([hashtable]$vars = @{}, [string]$Command) {
     $psi = [Diagnostics.ProcessStartInfo]::new($shellPath)
     foreach ($arg in '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass') { $psi.ArgumentList.Add($arg) }
-    if ($Iex) {
+    if ($Command) {
         $psi.ArgumentList.Add('-Command')
-        $psi.ArgumentList.Add("Get-Content -Raw -LiteralPath '$here\install.ps1' | Invoke-Expression; 'still running after iex'")
+        $psi.ArgumentList.Add($Command.Replace('IEX', "irm '$url/download/vscript/install.ps1' | iex"))
     } else {
         $psi.ArgumentList.Add('-File')
         $psi.ArgumentList.Add("$here\install.ps1")
     }
     $psi.UseShellExecute = $false
+    $psi.WorkingDirectory = $script:userHome
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
     foreach ($name in @($psi.Environment.Keys)) {
         if ($name -like 'EMBER_*') { [void]$psi.Environment.Remove($name) }
     }
+    # Started as a command, pwsh would reset it; inherited, Windows PowerShell 5.1 would load pwsh's modules.
+    [void]$psi.Environment.Remove('PSModulePath')
     $psi.Environment['LOCALAPPDATA'] = "$script:userHome\AppData\Local"
     $psi.Environment['EMBER_RELEASES_URL'] = $url
     $psi.Environment['EMBER_FAKE_CALLS'] = "$script:userHome\ember-calls"
@@ -114,6 +118,29 @@ function Assert-Installed([string]$exe, [string]$version) {
     if ($left.Count) { Fail "left $($left[0].FullName)" }
 }
 
+# Get-SetAside DIR: the old binaries upgrades moved aside and could not remove yet.
+function Get-SetAside([string]$dir) { @(Get-ChildItem -LiteralPath $dir -Filter '.ember.old.*' -Force) }
+
+# Start-Ember EXE: EXE running until the process is killed, as an ember daemon would.
+function Start-Ember([string]$exe) {
+    $psi = [Diagnostics.ProcessStartInfo]::new($exe)
+    $psi.ArgumentList.Add('wait')
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardInput = $true
+    return [Diagnostics.Process]::Start($psi)
+}
+
+# Explorer reads the user PATH again after this broadcast, as after install.ps1's.
+function Send-SettingChange {
+    Add-Type -Namespace EmberTest -Name Native -MemberDefinition @'
+[DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint msg, UIntPtr wParam, string lParam, uint flags,
+    uint timeout, out UIntPtr result);
+'@
+    $result = [UIntPtr]::Zero
+    [void][EmberTest.Native]::SendMessageTimeout([IntPtr]0xffff, 0x1a, [UIntPtr]::Zero, 'Environment', 2, 5000, [ref]$result)
+}
+
 function Assert-Call([string]$want) {
     $file = "$script:userHome\ember-calls"
     $got = if (Test-Path -LiteralPath $file) { ((Get-Content -LiteralPath $file) -join "`n") } else { '' }
@@ -141,10 +168,12 @@ try {
     New-Release 1.2.8
     Remove-Item -LiteralPath "$work\releases\1.2.8\ember_1.2.8_windows_amd64.zip"
     Set-Content -LiteralPath "$work\releases\latest" -Value '1.2.3'
+    New-Item -ItemType Directory -Path "$work\releases\script" | Out-Null
+    Copy-Item -LiteralPath "$here\install.ps1" -Destination "$work\releases\script\install.ps1"
 
     Invoke-Go @('build', '-o', "$work\fakerelease.exe", './internal/tools/fakerelease')
     $server = Start-Process -PassThru -NoNewWindow -FilePath "$work\fakerelease.exe" `
-        -ArgumentList '-dir', "$work\releases", '-url-file', "$work\url", '-lifetime', '10m'
+        -ArgumentList '-dir', "`"$work\releases`"", '-url-file', "`"$work\url`"", '-lifetime', '10m'
     $deadline = (Get-Date).AddSeconds(10)
     while (-not (Test-Path -LiteralPath "$work\url")) {
         if ((Get-Date) -gt $deadline) { throw 'the fake release server did not start' }
@@ -152,6 +181,9 @@ try {
     }
     $url = (Get-Content -LiteralPath "$work\url" -Raw).Trim()
     Write-Host "install.ps1 under $Shell ($shellPath)"
+    $script:userHome = $work
+    Invoke-Install -Command "'Expand-Archive from Microsoft.PowerShell.Archive ' + (Get-Command Expand-Archive).Module.Version"
+    Write-Host $script:out.Trim()
 
     Start-Case latest-default-dir
     $default = "$script:userHome\AppData\Local\Programs\ember"
@@ -184,7 +216,7 @@ try {
     Invoke-Install @{ EMBER_INSTALL_DIR = $tools }
     Assert-Succeeded
     Assert-Installed "$tools\ember.exe" 1.2.3
-    Assert-Missing "$tools\ember.exe.old"
+    if ((Get-SetAside $tools).Count) { Fail 'left the replaced binary behind' }
     Write-Host 'ok   upgrade replaces the installed binary'
 
     Remove-Item -LiteralPath "$script:userHome\ember-calls"
@@ -194,6 +226,38 @@ try {
     Assert-Output 'nothing was installed'
     Assert-Installed "$tools\ember.exe" 1.2.3
     Assert-Call ''
+    Start-Case upgrade-while-running
+    $tools = "$script:userHome\tools"
+    Invoke-Install @{ EMBER_VERSION = '1.2.3'; EMBER_INSTALL_DIR = $tools }
+    Assert-Succeeded
+    $running = Start-Ember "$tools\ember.exe"
+    try {
+        Invoke-Install @{ EMBER_VERSION = '1.2.4-rc.1'; EMBER_INSTALL_DIR = $tools }
+        Assert-Succeeded
+        Assert-Installed "$tools\ember.exe" 1.2.4-rc.1
+        Invoke-Install @{ EMBER_INSTALL_DIR = $tools }
+        Assert-Succeeded
+        Assert-Installed "$tools\ember.exe" 1.2.3
+        if ((Get-SetAside $tools).Count -ne 1) { Fail "set aside: $(Get-SetAside $tools), want the running binary only" }
+        if ($running.HasExited) { Fail 'the running ember exited' }
+    } finally {
+        $running.Kill()
+        $running.WaitForExit()
+        # An antivirus scan can hold the exe a moment after its process ends.
+        Start-Sleep -Seconds 2
+    }
+    Invoke-Install @{ EMBER_INSTALL_DIR = $tools }
+    Assert-Succeeded
+    if ((Get-SetAside $tools).Count) { Fail "set aside: $(Get-SetAside $tools), want none once nothing runs" }
+    Write-Host 'ok   upgrades replace a running ember twice, and the next one removes it'
+
+    Start-Case relative-dir
+    Invoke-Install @{ EMBER_INSTALL_DIR = 'bin' }
+    Assert-Succeeded
+    Assert-Installed "$script:userHome\bin\ember.exe" 1.2.3
+    Assert-UserPath "$script:userHome\bin"
+    Write-Host 'ok   a relative EMBER_INSTALL_DIR goes into the user PATH as a full path'
+
     Start-Case checksum-mismatch-fresh
     Invoke-Install @{ EMBER_VERSION = '1.2.5' }
     Assert-Failed
@@ -207,6 +271,7 @@ try {
         'archive-without-binary' = @{ vars = @{ EMBER_VERSION = '1.2.7' }; text = 'has no bin/ember.exe; nothing was installed' }
         'missing-archive' = @{ vars = @{ EMBER_VERSION = '1.2.8' }; text = 'cannot download ember_1.2.8_windows_amd64.zip' }
         'missing-release' = @{ vars = @{ EMBER_VERSION = '9.9.9' }; text = 'cannot download checksums.txt of release 9.9.9' }
+        'dir-with-semicolon' = @{ vars = @{ EMBER_INSTALL_DIR = 'C:\ember;x' }; text = "EMBER_INSTALL_DIR must be a directory path without ';'" }
         'bad-version' = @{ vars = @{ EMBER_VERSION = '1.2.3/../x' }; text = 'EMBER_VERSION must be a release version' }
         'x86' = @{ vars = @{ PROCESSOR_ARCHITECTURE = 'x86' }; text = 'no ember release for x86 Windows' }
     }
@@ -254,15 +319,20 @@ try {
     Write-Host 'ok   Windows on Arm and 32-bit PowerShell get the amd64 build'
 
     Start-Case iex-failure
-    Invoke-Install @{ EMBER_VERSION = '9.9.9' } -Iex
+    Invoke-Install @{ EMBER_VERSION = '9.9.9' } -Command "IEX; 'still running after iex'"
+    Assert-Failed
     Assert-Output 'ember install: cannot download'
+    Assert-NoOutput 'still running after iex'
+    Invoke-Install @{ EMBER_VERSION = '9.9.9' } -Command "try { IEX } catch { 'caught: ' + `$_ }; 'still running after iex'"
+    Assert-Succeeded
+    Assert-Output 'caught: ember install: cannot download'
     Assert-Output 'still running after iex'
     Start-Case iex
-    Invoke-Install -Iex
+    Invoke-Install -Command "IEX; 'still running after iex'"
     Assert-Succeeded
     Assert-Output 'still running after iex'
     Assert-Installed "$script:userHome\AppData\Local\Programs\ember\ember.exe" 1.2.3
-    Write-Host 'ok   through iex, a failure leaves the session running and an install works'
+    Write-Host 'ok   irm | iex: a failure exits non-zero without closing the session, and an install works'
 
     Write-Host "install.ps1 under ${Shell}: all cases passed"
 } finally {
@@ -272,5 +342,6 @@ try {
     } else {
         Set-ItemProperty -LiteralPath $envKey -Name Path -Value $savedPath -Type $savedKind
     }
+    try { Send-SettingChange } catch { Write-Warning "user PATH restored; sign out and in if new terminals miss it ($_)" }
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
 }
