@@ -59,7 +59,7 @@ Always set `readers` with a free port: a `metrics` section without `readers` get
 `ember setup --dry-run` lists the harnesses it detected and the files it would change, and writes nothing. `ember setup`
 then writes `~/.ember/config.yaml` (`EMBER_HOME` moves it), the harness environment in `~/.ember/env.sh`, `env.fish`
 and `env.ps1`, and the human id hash key in `~/.ember/export.env` (mode 0600), and prints the next steps. Pass
-`--endpoint URL` to export to your own OTLP backend; without it setup exports to the local stack's loopback ports.
+`--endpoint URL` to export to your own OTLP backend; without it setup exports to the [local stack](#the-local-stack).
 `--profile` sources `env.sh` from your shell profiles; `--factory-app` also writes the Factory App daemon environment.
 
 Every file setup changes is saved first under `~/.ember/backups/<UTC time>/` with a manifest of content hashes, and a
@@ -84,6 +84,19 @@ only while that process answers on its status endpoint as your Ember; otherwise 
 running. A pid file whose status address refuses connections, as after a reboot, is stale: `up` and `down` remove it
 without signalling its pid. Nothing restarts Ember after a reboot; run `ember run` from launchd or systemd for that.
 
+## The local stack
+
+Without `--endpoint`, `ember setup` sets `stack: true` in `config.yaml` and exports to a local Prometheus, Tempo, Loki
+and Grafana on loopback ports, with no Docker. On macOS and Linux, `ember up` first downloads their pinned release
+archives into `~/.ember/stack/` (it prints the download size and the size once unpacked first), checks each archive's
+SHA-256 and unpacks it; later runs download nothing. `ember run` then writes their configs under
+`~/.ember/stack/conf/`, starts them with their data in `~/.ember/stack/data/` and their logs in
+`~/.ember/logs/stack-<name>.log`, and stops them when it exits, so `ember down` stops the stack too. `up` waits up to
+3 minutes for all four to answer and prints the Grafana address, `http://127.0.0.1:13000`, which opens on the Overview
+dashboard; the four Ember dashboards are in its Ember folder and need no login. The other ports are Prometheus 19090,
+Loki 13100, Tempo 13200 and Tempo's OTLP receiver 14317 (gRPC), all on 127.0.0.1; `ember run` exits naming the port
+when any of them is taken. Prometheus keeps 30 days of metrics. The local stack is not supported on Windows:
+`up` says so and starts Ember without it, so rerun `ember setup --endpoint URL` there.
 ## Merge machines with a gateway
 
 When agents run on several machines, one Ember in `mode: gateway` (or `ember run --mode gateway`) receives what every
