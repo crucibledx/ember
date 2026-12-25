@@ -8,6 +8,7 @@ import (
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/plog"
 	"go.opentelemetry.io/collector/pdata/pmetric"
+	"go.opentelemetry.io/collector/pdata/ptrace"
 
 	"github.com/crucibledx/ember/internal/extension/registry"
 	"github.com/crucibledx/ember/internal/harness"
@@ -79,6 +80,29 @@ func TestEnrich(t *testing.T) {
 			stored, _ := p.registry.Get(registry.Key{Harness: "synthetic", RunID: "run"})
 			if got := stringAttr(span.Attributes(), "ember.human.started_by"); got != tc.want || stored.StartedBy != tc.want {
 				t.Errorf("started by %q (span), %q (registry) from %q, want %q", got, stored.StartedBy, tc.startedBy, tc.want)
+			}
+		}
+	})
+
+	t.Run("a native owner replaces a fallback on every span of its batch", func(t *testing.T) {
+		for _, ownerFirst := range []bool{true, false} {
+			p := newTestProcessor(harness.Mapping{})
+			snapshot := testSnapshot(p, "run")
+			snapshot.StartedBy, snapshot.StartedByFallback = "os:default", true
+			p.registry.Put(snapshot)
+			traces, resource := testTraces()
+			first := addSpan(resource, testTrace(1), testSpan(1), pcommon.SpanID{}, "interaction", "run")
+			second := addSpan(resource, testTrace(1), testSpan(2), testSpan(1), "execution", "run")
+			owned := second
+			if ownerFirst {
+				owned = first
+			}
+			owned.Attributes().PutStr("owner.id", "native-owner")
+			processTestTraces(t, p, traces)
+			for name, span := range map[string]ptrace.Span{"first": first, "second": second} {
+				if got := stringAttr(span.Attributes(), "ember.human.started_by"); got != "synthetic:native-owner" {
+					t.Errorf("owner first %v: %s span started by %q", ownerFirst, name, got)
+				}
 			}
 		}
 	})
