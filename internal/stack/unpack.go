@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"archive/zip"
 	"compress/gzip"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -11,30 +12,20 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
 // unpack extracts the archive into a temporary directory next to the part's and renames it into place, so a part's
-// directory exists only once it is complete. Entries are written through os.Root and may only be directories and
-// regular files.
-func unpack(file string, p Part, stackDir string) error {
+// directory exists only once it is complete and holds its program. Entries are written through os.Root and may only
+// be directories and regular files.
+func unpack(ctx context.Context, file string, p Part, stackDir string) error {
 	tmp, err := os.MkdirTemp(stackDir, "."+p.Name+"-*.partial")
 	if err != nil {
 		return fmt.Errorf("unpack %s: %w", p.Title, err)
 	}
 	defer func() { _ = os.RemoveAll(tmp) }() // gone already once renamed
-	root, err := os.OpenRoot(tmp)
-	if err != nil {
-		return fmt.Errorf("unpack %s: %w", p.Title, err)
-	}
-	defer func() { _ = root.Close() }()
-	w := entryWriter{root: root, strip: p.Archive.Strip}
-	if strings.HasSuffix(p.Archive.URL, ".zip") {
-		err = w.zip(file)
-	} else {
-		err = w.tarGz(file)
-	}
-	if err != nil {
+	if err := extract(ctx, file, p.Archive, tmp); err != nil {
 		return fmt.Errorf("unpack %s from %s: %w", p.Title, filepath.Base(file), err)
 	}
 	if err := os.Rename(tmp, p.Dir(stackDir)); err != nil {
@@ -43,7 +34,36 @@ func unpack(file string, p Part, stackDir string) error {
 	return nil
 }
 
+// extract writes the archive's entries under dir and checks that its program is there. The root is closed before
+// unpack renames dir.
+func extract(ctx context.Context, file string, a Archive, dir string) (err error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if closeErr := root.Close(); err == nil && closeErr != nil {
+			err = closeErr
+		}
+	}()
+	w := entryWriter{ctx: ctx, root: root, strip: a.Strip}
+	if strings.HasSuffix(a.URL, ".zip") {
+		err = w.zip(file)
+	} else {
+		err = w.tarGz(file)
+	}
+	if err != nil {
+		return err
+	}
+	info, err := root.Stat(filepath.FromSlash(a.Exe))
+	if err != nil || !info.Mode().IsRegular() || runtime.GOOS != "windows" && info.Mode().Perm()&0o111 == 0 {
+		return fmt.Errorf("the archive holds no program %s", a.Exe)
+	}
+	return nil
+}
+
 type entryWriter struct {
+	ctx   context.Context // the call to unpack
 	root  *os.Root
 	strip string
 }
@@ -54,7 +74,7 @@ func (w entryWriter) tarGz(file string) error {
 		return err
 	}
 	defer func() { _ = f.Close() }()
-	gz, err := gzip.NewReader(f)
+	gz, err := gzip.NewReader(ctxReader{ctx: w.ctx, r: f})
 	if err != nil {
 		return err
 	}
@@ -89,6 +109,9 @@ func (w entryWriter) zip(file string) error {
 	}
 	defer func() { _ = zr.Close() }()
 	for _, f := range zr.File {
+		if err := w.ctx.Err(); err != nil {
+			return err
+		}
 		mode := f.Mode()
 		switch {
 		case mode.IsDir():

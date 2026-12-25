@@ -8,13 +8,17 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // entry is one archive member: a directory when its name ends in /, a link when link is set.
@@ -100,6 +104,7 @@ type releases struct {
 	*httptest.Server
 	mu           sync.Mutex
 	files        map[string][]byte
+	handlers     map[string]http.HandlerFunc // answer these paths instead of files
 	requests     map[string]int
 	out          *lockedBuffer
 	outAtRequest string
@@ -107,7 +112,7 @@ type releases struct {
 
 func newReleases(t *testing.T, files map[string][]byte) *releases {
 	t.Helper()
-	r := &releases{files: files, requests: map[string]int{}, out: &lockedBuffer{}}
+	r := &releases{files: files, handlers: map[string]http.HandlerFunc{}, requests: map[string]int{}, out: &lockedBuffer{}}
 	r.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		r.mu.Lock()
 		if len(r.requests) == 0 {
@@ -115,7 +120,12 @@ func newReleases(t *testing.T, files map[string][]byte) *releases {
 		}
 		r.requests[req.URL.Path]++
 		body, ok := r.files[req.URL.Path]
+		handler := r.handlers[req.URL.Path]
 		r.mu.Unlock()
+		if handler != nil {
+			handler(w, req)
+			return
+		}
 		if !ok {
 			http.NotFound(w, req)
 			return
@@ -165,8 +175,8 @@ func TestStackInstall(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantSize := humanSize(int64(len(alpha) + len(beta)))
-	if !strings.HasPrefix(r.outAtRequest, "Downloading the local stack (Alpha 1.0, Beta 2.0) into "+dir+": "+wantSize+
-		", about 2.1 GB once unpacked.\n") {
+	if !strings.HasPrefix(r.outAtRequest, "Installing the local stack (Alpha 1.0, Beta 2.0) into "+dir+": "+wantSize+
+		" to download, about 2.1 GB once unpacked.\n") {
 		t.Errorf("output before the first download = %q, want the size line", r.outAtRequest)
 	}
 	for _, p := range parts {
@@ -174,14 +184,14 @@ func TestStackInstall(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if info.Mode().Perm() != 0o755 {
+		if runtime.GOOS != "windows" && info.Mode().Perm() != 0o755 {
 			t.Errorf("%s mode %v, want 0755", p.Executable(dir), info.Mode().Perm())
 		}
 	}
 	if got, _ := os.ReadFile(filepath.Join(parts[0].Dir(dir), "conf", "defaults.ini")); string(got) != "[server]" {
 		t.Errorf("alpha conf/defaults.ini = %q", got)
 	}
-	assertOnly(t, dir, "alpha-1.0", "beta-2.0", "downloads")
+	assertOnly(t, dir, ".install.lock", "alpha-1.0", "beta-2.0", "downloads")
 	assertOnly(t, filepath.Join(dir, "downloads"))
 
 	again := &lockedBuffer{}
@@ -206,17 +216,21 @@ func TestStackInstallChecksumMismatch(t *testing.T) {
 		t.Fatalf("err = %v, want a checksum mismatch for beta.zip", err)
 	}
 	// Alpha verified, but nothing is unpacked while any archive fails.
-	assertOnly(t, dir, "downloads")
+	assertOnly(t, dir, ".install.lock", "downloads")
 	assertOnly(t, filepath.Join(dir, "downloads"), "alpha-1.0.tar.gz")
 
 	parts[1].Archive.SHA256 = sum(beta)
-	if err := Install(context.Background(), r.Client(), dir, parts, r.out); err != nil {
+	again := &lockedBuffer{}
+	if err := Install(context.Background(), r.Client(), dir, parts, again); err != nil {
 		t.Fatal(err)
+	}
+	if want := ": " + humanSize(int64(len(beta))) + " to download"; !strings.Contains(again.String(), want) {
+		t.Errorf("output %q, want %q: only beta is left to download", again.String(), want)
 	}
 	if r.count("/alpha-1.0.tar.gz") != 1 || r.count("/beta.zip") != 2 {
 		t.Errorf("requests alpha %d, beta %d; want the verified alpha reused", r.count("/alpha-1.0.tar.gz"), r.count("/beta.zip"))
 	}
-	assertOnly(t, dir, "alpha-1.0", "beta-2.0", "downloads")
+	assertOnly(t, dir, ".install.lock", "alpha-1.0", "beta-2.0", "downloads")
 }
 
 func TestStackInstallRefuses(t *testing.T) {
@@ -226,26 +240,31 @@ func TestStackInstallRefuses(t *testing.T) {
 		beta    func(t *testing.T) []byte
 		edit    func(parts []Part)
 		wantErr string
+		// wantDirs is what the stack directory holds afterwards: alpha unpacked only when every archive verified.
+		wantDirs []string
 	}{
 		{name: "missing archive", edit: func(parts []Part) { parts[1].Archive.URL += ".missing" },
-			wantErr: "beta.zip.missing: 404 Not Found"},
+			wantErr: "beta.zip.missing: 404 Not Found", wantDirs: []string{"downloads"}},
 		{name: "larger than pinned", edit: func(parts []Part) { parts[0].Archive.Size-- },
-			wantErr: "larger than the pinned"},
+			wantErr: "larger than the pinned", wantDirs: []string{"downloads"}},
 		{name: "path out of the directory", alpha: func(t *testing.T) []byte {
 			return tarGz(t, entry{name: "alpha-1.0/../../escaped", body: "x", mode: 0o644})
-		}, wantErr: "alpha-1.0/../../escaped is not a plain relative path"},
+		}, wantErr: "alpha-1.0/../../escaped is not a plain relative path", wantDirs: []string{"downloads"}},
 		{name: "entry outside the strip directory", alpha: func(t *testing.T) []byte {
 			return tarGz(t, entry{name: "other/alpha", body: "x", mode: 0o755})
-		}, wantErr: "other/alpha is outside alpha-1.0/"},
+		}, wantErr: "other/alpha is outside alpha-1.0/", wantDirs: []string{"downloads"}},
 		{name: "symlink in a tar", alpha: func(t *testing.T) []byte {
 			return tarGz(t, entry{name: "alpha-1.0/bin/alpha", link: "/etc/passwd"})
-		}, wantErr: "alpha-1.0/bin/alpha is a link or special file"},
+		}, wantErr: "alpha-1.0/bin/alpha is a link or special file", wantDirs: []string{"downloads"}},
+		{name: "no program", alpha: func(t *testing.T) []byte {
+			return tarGz(t, entry{name: "alpha-1.0/bin/other", body: "x", mode: 0o755})
+		}, wantErr: "the archive holds no program bin/alpha", wantDirs: []string{"downloads"}},
 		{name: "symlink in a zip", beta: func(t *testing.T) []byte {
 			return zipped(t, entry{name: "beta-os-arch", link: "../../escaped"})
-		}, wantErr: "beta-os-arch is a link or special file"},
+		}, wantErr: "beta-os-arch is a link or special file", wantDirs: []string{"alpha-1.0", "downloads"}},
 		{name: "absolute path in a zip", beta: func(t *testing.T) []byte {
 			return zipped(t, entry{name: "/tmp/escaped", body: "x", mode: 0o644})
-		}, wantErr: "/tmp/escaped is not a plain relative path"},
+		}, wantErr: "/tmp/escaped is not a plain relative path", wantDirs: []string{"alpha-1.0", "downloads"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -268,18 +287,102 @@ func TestStackInstallRefuses(t *testing.T) {
 				t.Fatalf("err = %v, want %q", err, tt.wantErr)
 			}
 			assertOnly(t, base, "stack")
-			for _, p := range parts {
-				if _, err := os.Stat(p.Dir(dir)); err == nil && p.Name == "beta" && tt.beta != nil {
-					t.Errorf("%s was unpacked", p.Dir(dir))
-				}
-			}
-			entries, _ := os.ReadDir(dir)
-			for _, e := range entries {
-				if strings.HasSuffix(e.Name(), ".partial") {
-					t.Errorf("left %s", e.Name())
-				}
-			}
+			assertOnly(t, dir, append([]string{".install.lock"}, tt.wantDirs...)...)
 		})
+	}
+}
+
+func TestStackInstallCleansLeftovers(t *testing.T) {
+	r := newReleases(t, map[string][]byte{})
+	alpha, beta := goodArchives(t)
+	parts := testParts(r, alpha, beta)
+	dir := filepath.Join(t.TempDir(), "stack")
+	downloads := filepath.Join(dir, "downloads")
+	// A killed install's partial download and unpacked directory, and a stale download whose SHA-256 is wrong.
+	for _, d := range []string{downloads, filepath.Join(dir, ".alpha-123.partial", "bin")} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, body := range map[string]string{"alpha-1.0.tar.gz.456.part": "half", "beta.zip": "truncated"} {
+		if err := os.WriteFile(filepath.Join(downloads, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := Install(context.Background(), r.Client(), dir, parts, r.out); err != nil {
+		t.Fatal(err)
+	}
+	if r.count("/beta.zip") != 1 {
+		t.Errorf("beta requests %d; want the wrong download fetched again", r.count("/beta.zip"))
+	}
+	assertOnly(t, dir, ".install.lock", "alpha-1.0", "beta-2.0", "downloads")
+	assertOnly(t, downloads)
+}
+
+func TestStackInstallCancelled(t *testing.T) {
+	alpha, beta := goodArchives(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r := newReleases(t, map[string][]byte{})
+	parts := testParts(r, alpha, beta)
+	release := make(chan struct{})
+	defer close(release)
+	r.mu.Lock()
+	r.handlers["/beta.zip"] = func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(beta[:10])
+		w.(http.Flusher).Flush()
+		cancel() // ember up interrupted halfway through a download
+		<-release
+	}
+	r.mu.Unlock()
+	dir := filepath.Join(t.TempDir(), "stack")
+	if err := Install(ctx, r.Client(), dir, parts, r.out); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	assertOnly(t, dir, ".install.lock", "downloads")
+	assertOnly(t, filepath.Join(dir, "downloads"), "alpha-1.0.tar.gz")
+}
+
+func TestStackInstallWaitsForAnother(t *testing.T) {
+	r := newReleases(t, map[string][]byte{})
+	alpha, beta := goodArchives(t)
+	parts := testParts(r, alpha, beta)
+	dir := filepath.Join(t.TempDir(), "stack")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := lockInstall(context.Background(), filepath.Join(dir, ".install.lock"), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	waiting := &lockedBuffer{}
+	go func() { done <- Install(context.Background(), r.Client(), dir, parts, waiting) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(waiting.String(), "Waiting for another ember up") {
+		if time.Now().After(deadline) {
+			t.Fatalf("output %q, want the wait announced", waiting.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n := r.count("/alpha-1.0.tar.gz"); n != 0 {
+		t.Fatalf("downloaded %d times while another install held the lock", n)
+	}
+	unlock()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	assertOnly(t, dir, ".install.lock", "alpha-1.0", "beta-2.0", "downloads")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	unlock, err = lockInstall(context.Background(), filepath.Join(dir, ".install.lock"), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	if err := Install(ctx, r.Client(), dir, parts, io.Discard); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("err = %v, want the wait to end with ctx", err)
 	}
 }
 
