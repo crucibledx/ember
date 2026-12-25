@@ -11,7 +11,7 @@ import (
 const environmentPrefix = "environment variable "
 
 // readSettings leaves out of base what managed settings decide, then reads which base settings are not in place and
-// which project settings win over them.
+// which project or managed settings win over them.
 func (h *harnessDoctor) readSettings() error {
 	var err error
 	if h.base, h.managed, err = setup.Unmanaged(h.files, h.base); err != nil {
@@ -21,8 +21,20 @@ func (h *harnessDoctor) readSettings() error {
 		return err
 	}
 	overrides, err := setup.Overrides(h.req.Env, h.files, h.base)
-	h.project = slices.DeleteFunc(overrides, func(m setup.Mismatch) bool { return !slices.Contains(m.Change.Overrides, m.Where) })
+	h.project = slices.DeleteFunc(overrides, func(m setup.Mismatch) bool {
+		return !slices.Contains(m.Change.Overrides, m.Where) && !managedBy(m)
+	})
 	return err
+}
+
+// managedBy reports whether a setting that wins over setup's is in a file an organization manages.
+func managedBy(m setup.Mismatch) bool {
+	return slices.Contains(m.Change.Managed, m.Where)
+}
+
+// askManager is the fix for a managed setting that wins over setup's.
+func askManager(m setup.Mismatch) string {
+	return fmt.Sprintf("ask whoever manages %s to set %s to %q or remove it", m.Where, m.Change.Key, m.Change.Value)
 }
 
 // differs fails on settings that are not setup's. A value read from the environment, which the harness reads ahead of
@@ -55,7 +67,15 @@ func (h *harnessDoctor) overruled() Check {
 	for _, m := range h.managed {
 		fixes = append(fixes, "ask whoever manages "+m.File+" to point it at Ember")
 	}
-	if len(h.project) > 0 {
+	project := false
+	for _, m := range h.project {
+		if managedBy(m) {
+			fixes = append(fixes, askManager(m))
+		} else {
+			project = true
+		}
+	}
+	if project {
 		fixes = append(fixes, "remove those keys from the project settings named, or start "+h.name+" in another directory")
 	}
 	return h.check("setup", Warn, "setup is applied, but settings it does not write win over it: "+strings.Join(h.overruling(), "; "),
@@ -73,3 +93,18 @@ func (h *harnessDoctor) overruling() []string {
 	}
 	return parts
 }
+
+// contentFix turns content capture off: in Ember's config, or, for a managed setting, by whoever manages it.
+func contentFix(mismatches []setup.Mismatch) string {
+	var fixes []string
+	for _, m := range mismatches {
+		if managedBy(m) {
+			fixes = append(fixes, askManager(m))
+		} else if !slices.Contains(fixes, contentOff) {
+			fixes = append([]string{contentOff}, fixes...)
+		}
+	}
+	return strings.Join(fixes, "; ")
+}
+
+const contentOff = "set privacy.content: false in config.yaml and rerun ember setup"

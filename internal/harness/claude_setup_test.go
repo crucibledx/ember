@@ -164,38 +164,32 @@ func TestClaudeSetup(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		none, logs := map[string]string{}, map[string]string{"X-Key": "${env:EMBER_EXPORT_LOGS_X_KEY}"}
+		// A signal's own headers add to the generic ones, as in Claude Code's exporter.
+		traces := map[string]string{"Authorization": "${env:EMBER_EXPORT_TRACES_AUTHORIZATION}"}
+		logs := map[string]string{"Authorization": "${env:EMBER_EXPORT_LOGS_AUTHORIZATION}", "X-Key": "${env:EMBER_EXPORT_LOGS_X_KEY}"}
 		want := config.Export{
 			Endpoint: "https://otlp.example", Protocol: config.ProtocolHTTP, Compression: "gzip",
 			Headers: map[string]string{"Authorization": "${env:EMBER_EXPORT_AUTHORIZATION}"},
-			Traces:  config.Signal{Endpoint: "https://traces.example", Protocol: config.ProtocolHTTP, Headers: &none},
+			Traces:  config.Signal{Endpoint: "https://traces.example", Protocol: config.ProtocolHTTP, Headers: &traces},
 			Logs:    config.Signal{Endpoint: "https://logs.example:4317", Protocol: config.ProtocolGRPC, Headers: &logs},
 		}
 		if !reflect.DeepEqual(cfg.Export, want) {
 			t.Errorf("export = %+v, want %+v", cfg.Export, want)
 		}
 		exportEnv := string(files[filepath.Join(emberHome, "export.env")])
-		for _, line := range []string{"EMBER_EXPORT_AUTHORIZATION=Bearer abc\n", "EMBER_EXPORT_LOGS_X_KEY=k\n"} {
+		for _, line := range []string{"EMBER_EXPORT_AUTHORIZATION=Bearer abc\n", "EMBER_EXPORT_TRACES_AUTHORIZATION=Bearer abc\n", "EMBER_EXPORT_LOGS_X_KEY=k\n"} {
 			if !strings.Contains(exportEnv, line) {
 				t.Errorf("export.env lacks %q:\n%s", line, exportEnv)
 			}
 		}
-		lookup := func(name string) (string, bool) { return map[string]string{}[name], false }
-		exporters := config.Render(cfg, config.RenderOptions{EmberHome: emberHome, Lookup: lookup})["exporters"].(map[string]any)
 		wantExporters := map[string]map[string]any{
-			"otlp_http/traces":  {"traces_endpoint": "https://traces.example"},
+			"otlp_http/traces":  {"traces_endpoint": "https://traces.example", "headers": map[string]any{"Authorization": "${env:EMBER_EXPORT_TRACES_AUTHORIZATION}"}},
 			"otlp_http/metrics": {"endpoint": "https://otlp.example", "headers": map[string]any{"Authorization": "${env:EMBER_EXPORT_AUTHORIZATION}"}},
-			"otlp_grpc/logs":    {"endpoint": "https://logs.example:4317", "headers": map[string]any{"X-Key": "${env:EMBER_EXPORT_LOGS_X_KEY}"}},
+			"otlp_grpc/logs": {"endpoint": "https://logs.example:4317", "headers": map[string]any{
+				"Authorization": "${env:EMBER_EXPORT_LOGS_AUTHORIZATION}", "X-Key": "${env:EMBER_EXPORT_LOGS_X_KEY}",
+			}},
 		}
-		for name, fields := range wantExporters {
-			exporter, _ := exporters[name].(map[string]any)
-			got := maps.Clone(exporter)
-			delete(got, "compression")
-			delete(got, "tls")
-			if !reflect.DeepEqual(got, fields) {
-				t.Errorf("exporter %s = %v, want %v", name, got, fields)
-			}
-		}
+		wantRendered(t, cfg, wantExporters)
 		if settings := string(files[claudeSettings]); !strings.Contains(settings, `"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "`+claudeListen+`/v1/traces"`) {
 			t.Errorf("settings.json does not point traces at Ember:\n%s", settings)
 		}
@@ -204,7 +198,7 @@ func TestClaudeSetup(t *testing.T) {
 		if !slices.Equal(plan.Unset, unset) {
 			t.Errorf("unset = %v, want %v", plan.Unset, unset)
 		}
-		check := claudeDoctorSetup(t, files, env)
+		check := claudeDoctorCheck(t, "setup", files, env)
 		fix := "unset OTEL_EXPORTER_OTLP_LOGS_ENDPOINT, OTEL_EXPORTER_OTLP_LOGS_PROTOCOL in the shell that starts " + claudeAdapterUnderTest(t).Name()
 		if check.Status != doctor.Fail || !strings.HasPrefix(check.Fix, fix) || strings.Contains(check.Fix, "--force") {
 			t.Errorf("setup check after adopting values from the environment = %+v", check)
@@ -228,6 +222,80 @@ func TestClaudeSetup(t *testing.T) {
 		}
 	})
 
+	t.Run("--adopt-existing reads each setting where Claude Code does", func(t *testing.T) {
+		// The environment wins over settings.json, a signal without its own protocol or headers uses the generic ones,
+		// and each setting is read on its own, wherever the endpoint came from.
+		settings := `{"env":{"OTEL_EXPORTER_OTLP_ENDPOINT":"https://stale.example","OTEL_EXPORTER_OTLP_PROTOCOL":"grpc",` +
+			`"OTEL_EXPORTER_OTLP_HEADERS":"Authorization=t","OTEL_EXPORTER_OTLP_TRACES_ENDPOINT":"https://traces.example:4317"}}`
+		env := map[string]string{"OTEL_EXPORTER_OTLP_ENDPOINT": "https://env.example:4317"}
+		want := []string{
+			"environment variable OTEL_EXPORTER_OTLP_ENDPOINT env.OTEL_EXPORTER_OTLP_ENDPOINT https://env.example:4317 -> " + claudeListen,
+			claudeSettings + " env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT https://traces.example:4317 -> " + claudeListen + "/v1/traces",
+		}
+		plan := claudeSetupPlan(t, memFiles{claudeSettings: []byte(settings)}, env, claudeOptions{})
+		if got := conflictLines(plan.Conflicts); !slices.Equal(got, want) {
+			t.Errorf("conflicts =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
+		files := memFiles{claudeSettings: []byte(settings)}
+		plan = claudeSetupPlan(t, files, env, claudeOptions{adopt: true})
+		if len(plan.Conflicts)+len(plan.Managed) > 0 {
+			t.Fatalf("conflicts %+v, managed %+v", plan.Conflicts, plan.Managed)
+		}
+		claudeApply(t, files, plan)
+		auth := func(variable string) map[string]any {
+			return map[string]any{"Authorization": "${env:" + variable + "}"}
+		}
+		wantRendered(t, plan.Config, map[string]map[string]any{
+			"otlp_grpc/traces":  {"endpoint": "https://traces.example:4317", "headers": auth("EMBER_EXPORT_TRACES_AUTHORIZATION")},
+			"otlp_grpc/metrics": {"endpoint": "https://env.example:4317", "headers": auth("EMBER_EXPORT_AUTHORIZATION")},
+		})
+
+		// A stale value in settings.json behind Ember's own in the environment is no conflict, and setup replaces it.
+		files = memFiles{claudeSettings: []byte(`{"env":{"OTEL_EXPORTER_OTLP_ENDPOINT":"https://stale.example"}}`)}
+		plan = claudeSetupPlan(t, files, map[string]string{"OTEL_EXPORTER_OTLP_ENDPOINT": claudeListen}, claudeOptions{})
+		if len(plan.Conflicts) > 0 {
+			t.Fatalf("conflicts %+v", plan.Conflicts)
+		}
+		claudeApply(t, files, plan)
+		if strings.Contains(string(files[claudeSettings]), "stale.example") {
+			t.Errorf("settings.json keeps the stale endpoint:\n%s", files[claudeSettings])
+		}
+	})
+
+	t.Run("--adopt-existing: one destination named two ways is not a conflict", func(t *testing.T) {
+		fake := harnesstest.NewFake()
+		for name, tc := range map[string]struct {
+			settings string
+			env      map[string]string
+			others   []harness.Adapter
+			traces   string
+		}{
+			// Another harness's generic OTLP/HTTP base and this one's traces URL reach the same traces endpoint.
+			"a generic base and a signal's URL": {`{"env":{"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT":"https://otel.example/v1/traces"}}`,
+				map[string]string{"FAKE_INSTALLED": "1", "FAKE_OTEL_ENDPOINT": "https://otel.example"}, []harness.Adapter{fake}, "https://otel.example/v1/traces"},
+			// The generic endpoint naming Ember's current export does not carry traces once traces has its own.
+			"the current export behind a signal's own endpoint": {`{"env":{"OTEL_EXPORTER_OTLP_ENDPOINT":"https://backend.example",` +
+				`"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT":"https://traces.example"}}`, nil, nil, "https://traces.example"},
+		} {
+			t.Run(name, func(t *testing.T) {
+				plan := claudeSetupPlan(t, memFiles{claudeSettings: []byte(tc.settings)}, tc.env, claudeOptions{adopt: true, others: tc.others})
+				if len(plan.Conflicts) > 0 || plan.Config.Export.Traces.Endpoint != tc.traces {
+					t.Errorf("conflicts %+v, export %+v", plan.Conflicts, plan.Config.Export)
+				}
+			})
+		}
+	})
+
+	t.Run("setup names the environment variables that keep its settings from taking effect", func(t *testing.T) {
+		env := map[string]string{"CLAUDE_CODE_ENABLE_TELEMETRY": "0", "OTEL_TRACES_EXPORTER": "none", "OTEL_LOG_USER_PROMPTS": "1", "OTEL_LOGS_EXPORTER": "otlp"}
+		for _, opts := range []claudeOptions{{}, {force: true}} {
+			plan := claudeSetupPlan(t, memFiles{}, env, opts)
+			want := []string{"CLAUDE_CODE_ENABLE_TELEMETRY", "OTEL_TRACES_EXPORTER", "OTEL_LOG_USER_PROMPTS"}
+			if len(plan.Conflicts) > 0 || !slices.Equal(plan.Unset, want) {
+				t.Errorf("%+v: conflicts %+v, unset %v, want %v", opts, plan.Conflicts, plan.Unset, want)
+			}
+		}
+	})
 	t.Run("managed settings decide their signals", func(t *testing.T) {
 		for _, tc := range []struct {
 			name, managed, decided string
@@ -289,11 +357,15 @@ func TestClaudeSetup(t *testing.T) {
 			if !strings.Contains(written, `"OTEL_EXPORTER_OTLP_ENDPOINT": "https://mine.example"`) || !strings.Contains(written, "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT") {
 				t.Errorf("%+v: settings.json =\n%s", opts, written)
 			}
-			traces, metrics := plan.Config.Export.Traces.Endpoint, plan.Config.Export.Metrics.Endpoint
-			if opts.adopt && (traces != "https://mine.example" || plan.Config.Export.Logs.Endpoint != traces || metrics != "" ||
-				plan.Config.Export.Endpoint != "https://backend.example") {
-				t.Errorf("--adopt-existing: export = %+v, want traces and logs to mine.example", plan.Config.Export)
+			if !opts.adopt {
+				continue
 			}
+			// A generic OTLP/HTTP endpoint is a base: each signal it carries gets its full URL.
+			wantRendered(t, plan.Config, map[string]map[string]any{
+				"otlp_http/traces":  {"traces_endpoint": "https://mine.example/v1/traces"},
+				"otlp_http/metrics": {"endpoint": "https://backend.example"},
+				"otlp_http/logs":    {"logs_endpoint": "https://mine.example/v1/logs"},
+			})
 		}
 	})
 
@@ -304,7 +376,7 @@ func TestClaudeSetup(t *testing.T) {
 			t.Fatalf("conflicts %+v, managed %+v", plan.Conflicts, plan.Managed)
 		}
 		claudeApply(t, files, plan)
-		if check := claudeDoctorSetup(t, files, nil); check.Status != doctor.OK {
+		if check := claudeDoctorCheck(t, "setup", files, nil); check.Status != doctor.OK {
 			t.Errorf("setup check = %+v", check)
 		}
 	})
@@ -312,20 +384,28 @@ func TestClaudeSetup(t *testing.T) {
 	t.Run("doctor warns about project and managed settings", func(t *testing.T) {
 		files := memFiles{}
 		claudeApply(t, files, claudeSetupPlan(t, files, nil, claudeOptions{}))
-		if check := claudeDoctorSetup(t, files, nil); check.Status != doctor.OK {
+		if check := claudeDoctorCheck(t, "setup", files, nil); check.Status != doctor.OK {
 			t.Fatalf("setup check before any override = %+v", check)
 		}
 		project := filepath.Join(claudeWorkDir, ".claude", "settings.local.json")
 		files[project] = []byte(`{"env":{"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT":"https://project.example"}}`)
-		check := claudeDoctorSetup(t, files, nil)
+		check := claudeDoctorCheck(t, "setup", files, nil)
 		if check.Status != doctor.Warn || !strings.Contains(check.Message, "env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT in "+project) {
 			t.Errorf("setup check with a project override = %+v", check)
 		}
 		delete(files, project)
 		files[claudeManaged] = []byte(`{"env":{"OTEL_EXPORTER_OTLP_TRACES_PROTOCOL":"grpc"}}`)
-		check = claudeDoctorSetup(t, files, nil)
+		check = claudeDoctorCheck(t, "setup", files, nil)
 		if check.Status != doctor.Warn || !strings.Contains(check.Message, "env.OTEL_EXPORTER_OTLP_TRACES_PROTOCOL in "+claudeManaged) {
 			t.Errorf("setup check with a managed protocol = %+v", check)
+		}
+		files[claudeManaged] = []byte(`{"env":{"OTEL_LOG_USER_PROMPTS":"1","CLAUDE_CODE_ENABLE_TELEMETRY":"0"}}`)
+		for id, key := range map[string]string{"setup": "CLAUDE_CODE_ENABLE_TELEMETRY", "content": "OTEL_LOG_USER_PROMPTS"} {
+			check = claudeDoctorCheck(t, id, files, nil)
+			if check.Status != doctor.Warn || !strings.Contains(check.Message, "env."+key+" in "+claudeManaged) ||
+				!strings.Contains(check.Fix, "ask whoever manages "+claudeManaged+" to set env."+key) {
+				t.Errorf("%s check with managed %s = %+v", id, key, check)
+			}
 		}
 	})
 
@@ -367,14 +447,15 @@ func claudeApply(t *testing.T, files memFiles, plan setup.Plan) {
 	}
 }
 
-// claudeDoctorSetup runs doctor an hour after setup, with env as its environment, and returns Claude Code's setup check.
-func claudeDoctorSetup(t *testing.T, files memFiles, env map[string]string) doctor.Check {
+// claudeDoctorCheck runs doctor an hour after setup, with env as its environment, and returns Claude Code's check
+// with the given id prefix, such as setup.
+func claudeDoctorCheck(t *testing.T, id string, files memFiles, env map[string]string) doctor.Check {
 	t.Helper()
 	checks := doctor.Run(context.Background(), doctor.Request{
 		EmberHome: filepath.Join(claudeHome, ".ember"), Env: claudeEnv(env), Adapters: []harness.Adapter{claudeAdapterUnderTest(t)},
 		LookupEnv: func(string) (string, bool) { return "", false }, Now: claudeNow.Add(time.Hour),
 	}, files, offlineNetwork{})
-	id := "setup." + claudeAdapterUnderTest(t).Name()
+	id += "." + claudeAdapterUnderTest(t).Name()
 	for _, c := range checks {
 		if c.ID == id {
 			return c
@@ -382,6 +463,22 @@ func claudeDoctorSetup(t *testing.T, files memFiles, env map[string]string) doct
 	}
 	t.Fatalf("no %s check in %+v", id, checks)
 	return doctor.Check{}
+}
+
+// wantRendered checks the rendered exporters named in want, apart from their compression and TLS settings.
+func wantRendered(t *testing.T, cfg config.Config, want map[string]map[string]any) {
+	t.Helper()
+	lookup := func(string) (string, bool) { return "", false }
+	exporters := config.Render(cfg, config.RenderOptions{EmberHome: filepath.Join(claudeHome, ".ember"), Lookup: lookup})["exporters"].(map[string]any)
+	for name, fields := range want {
+		exporter, _ := exporters[name].(map[string]any)
+		got := maps.Clone(exporter)
+		delete(got, "compression")
+		delete(got, "tls")
+		if !reflect.DeepEqual(got, fields) {
+			t.Errorf("exporter %s = %v, want %v", name, got, fields)
+		}
+	}
 }
 
 func conflictLines(conflicts []setup.Conflict) []string {

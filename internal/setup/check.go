@@ -73,7 +73,8 @@ func (b *builder) mismatch(change harness.Change) (Mismatch, bool, error) {
 
 // Overrides lists the settings that give a change's key another value and win over the place setup writes: a shell
 // variable set in the environment or a shell profile (a shell that sets one after sourcing env.sh gives the harness
-// that value), a JSON key's variable in the environment, and the key in one of the change's Overrides files.
+// that value), a JSON key's variable in the environment, and the key in one of the change's Managed or Overrides
+// files.
 func Overrides(env harness.Env, files Files, changes []harness.Change) ([]Mismatch, error) {
 	b := &builder{req: Request{Env: env}, files: files, edits: map[string]*Edit{}}
 	var out []Mismatch
@@ -102,7 +103,7 @@ func (b *builder) overriding(change harness.Change) ([]found, error) {
 	case change.Target == harness.JSONKey && change.Environment:
 		values = b.withEnvironment(change.Key, "", "")
 	}
-	for _, path := range change.Overrides {
+	for _, path := range slices.Concat(change.Managed, change.Overrides) {
 		data, err := b.content(path)
 		if err != nil {
 			return nil, err

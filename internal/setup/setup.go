@@ -145,8 +145,8 @@ type builder struct {
 	adopted map[string]adoption
 	// start is the export before any adoption: the existing config's, or --endpoint's.
 	start config.Config
-	// seen maps each value an exclusive harness key already has to where it was found.
-	seen map[string]string
+	// seen are the values exclusive harness keys already have.
+	seen []adoption
 	// harness is the adapter whose changes are being applied, and decided the signals its managed settings decide.
 	harness string
 	decided map[string]bool
@@ -155,7 +155,7 @@ type builder struct {
 
 // Build plans setup for req without writing anything.
 func Build(req Request, files Files) (Plan, error) {
-	b := &builder{req: req, files: files, edits: map[string]*Edit{}, adopted: map[string]adoption{}, seen: map[string]string{}}
+	b := &builder{req: req, files: files, edits: map[string]*Edit{}, adopted: map[string]adoption{}}
 	cfgPath := filepath.Join(req.EmberHome, configFile)
 	raw, err := b.content(cfgPath)
 	if err != nil {

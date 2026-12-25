@@ -32,6 +32,9 @@ func (claudeAdapter) Setup(env Env, opts SetupOptions) []Change {
 		change := set(prefix+"ENDPOINT", value)
 		change.Exclusive, change.Signal = true, signal
 		change.HeadersKey, change.ProtocolKey = "env."+prefix+"HEADERS", "env."+prefix+"PROTOCOL"
+		if signal != "" {
+			change.GenericHeadersKey, change.GenericProtocolKey = "env.OTEL_EXPORTER_OTLP_HEADERS", "env.OTEL_EXPORTER_OTLP_PROTOCOL"
+		}
 		return []Change{change, set(prefix+"PROTOCOL", "http/protobuf")}
 	}
 	changes := []Change{

@@ -16,8 +16,9 @@ import (
 
 const adoptFix = "point both at the same backend and rerun, or pass --endpoint URL instead of --adopt-existing"
 
-// adoption is an existing destination --adopt-existing made Ember's export target, where it was found, the signal of
-// the change it was found for (empty for all signals), and the harness of that change.
+// adoption is an existing value of an exclusive harness key with the protocol and headers that go with it: where it
+// was found, the signal of the change it was found for (empty for all signals), and the harness of that change.
+// --adopt-existing makes one Ember's export destination.
 type adoption struct {
 	endpoint, protocol          string
 	headers                     []header
@@ -26,8 +27,24 @@ type adoption struct {
 
 type header struct{ name, value string }
 
-func (a adoption) same(other adoption) bool {
-	return a.endpoint == other.endpoint && a.protocol == other.protocol && slices.Equal(a.headers, other.headers)
+// url is where a sends signal: a signal's own endpoint is a full URL, a generic OTLP/HTTP endpoint a base the exporter
+// appends /v1/<signal> to.
+func (a adoption) url(signal string) string {
+	if a.signal != "" {
+		return a.endpoint
+	}
+	return signalURL(a.endpoint, a.protocol, signal)
+}
+
+func signalURL(base, protocol, signal string) string {
+	if base == "" || protocol == config.ProtocolGRPC {
+		return base
+	}
+	return strings.TrimSuffix(base, "/") + "/v1/" + signal
+}
+
+func (a adoption) same(other adoption, signal string) bool {
+	return a.url(signal) == other.url(signal) && a.protocol == other.protocol && slices.Equal(a.headers, other.headers)
 }
 
 // ownWins reports whether one of two adoptions is a signal's own endpoint and the other the generic one of the same
@@ -37,18 +54,15 @@ func ownWins(a, other adoption) bool {
 }
 
 // adopt makes an existing endpoint Ember's export destination. Its headers move into export.env and the config only
-// references them, so no secret is written to config.yaml. Two different destinations adopted for one signal are a
-// conflict, unless ownWins: Ember has one destination per signal, so one of them would silently stop receiving.
-func (b *builder) adopt(change harness.Change, endpoint, where string, cfg *config.Config) error {
-	next, err := b.adoption(change, endpoint, where)
-	if err != nil {
-		return err
-	}
+// references them, so no secret is written to config.yaml. Two destinations adopted for one signal that send it to
+// different URLs are a conflict, unless ownWins: Ember has one destination per signal, so one of them would silently
+// stop receiving.
+func (b *builder) adopt(change harness.Change, next adoption, cfg *config.Config) error {
 	carried := b.carried(change)
 	for _, signal := range carried {
-		if previous, ok := b.adopted[signal]; ok && !previous.same(next) && !ownWins(previous, next) {
+		if previous, ok := b.adopted[signal]; ok && !previous.same(next, signal) && !ownWins(previous, next) {
 			b.conflicts = append(b.conflicts, Conflict{
-				File: where, Key: change.Key, Current: endpoint,
+				File: next.where, Key: change.Key, Current: next.endpoint,
 				Wanted: fmt.Sprintf("%s, adopted from %s", previous.endpoint, previous.where), Fix: adoptFix,
 			})
 			return nil
@@ -74,9 +88,12 @@ func (b *builder) adopt(change harness.Change, endpoint, where string, cfg *conf
 		return adoptInto(cfg, "", next, refs)
 	}
 	// A generic endpoint that carries only some signals, the others having their own or being managed, becomes the
-	// export of each signal it carries, so the shared export and the other signals' exports stay as they are.
+	// export of each signal it carries, at that signal's full URL, so the shared export and the other signals' exports
+	// stay as they are.
 	for _, signal := range taken {
-		if err := adoptInto(cfg, signal, next, maps.Clone(refs)); err != nil {
+		own := next
+		own.endpoint = next.url(signal)
+		if err := adoptInto(cfg, signal, own, maps.Clone(refs)); err != nil {
 			return err
 		}
 	}
@@ -84,7 +101,7 @@ func (b *builder) adopt(change harness.Change, endpoint, where string, cfg *conf
 }
 
 // checkMovedExports refuses an adoption that moves a signal away from Ember's current export while some harness
-// source still names that export, as after an earlier --adopt-existing whose value is still in the caller's
+// source still sends that signal there, as after an earlier --adopt-existing whose value is still in the caller's
 // environment: that harness's backend would silently stop receiving.
 func (b *builder) checkMovedExports() {
 	if b.start.Stack {
@@ -93,16 +110,29 @@ func (b *builder) checkMovedExports() {
 	for _, signal := range signals(harness.Change{}) {
 		adopted, ok := b.adopted[signal]
 		current := destination(b.start.Export, signal)
-		where, named := b.seen[current]
-		if !ok || current == "" || current == adopted.endpoint || !named {
+		if !ok || current == "" || current == adopted.url(signal) {
+			continue
+		}
+		i := slices.IndexFunc(b.seen, func(s adoption) bool { return s.url(signal) == current && b.sends(s, signal) })
+		if i < 0 {
 			continue
 		}
 		b.conflicts = append(b.conflicts, Conflict{
 			File: adopted.where, Key: adopted.key, Current: adopted.endpoint,
-			Wanted: fmt.Sprintf("%s, Ember's current %s export, which %s still names", current, signal, where), Fix: adoptFix,
+			Wanted: fmt.Sprintf("%s, Ember's current %s export, which %s still names", b.seen[i].endpoint, signal, b.seen[i].where),
+			Fix:    adoptFix,
 		})
 		return
 	}
+}
+
+// sends reports whether a harness sends signal to a value found for it: a generic endpoint does not carry a signal
+// the same harness has its own endpoint for.
+func (b *builder) sends(s adoption, signal string) bool {
+	if s.signal != "" {
+		return s.signal == signal
+	}
+	return !slices.ContainsFunc(b.seen, func(o adoption) bool { return o.harness == s.harness && o.signal == signal })
 }
 
 // carried are the signals of a change's endpoint that managed settings do not decide.
@@ -118,31 +148,41 @@ func signals(change harness.Change) []string {
 	return []string{"traces", "metrics", "logs"}
 }
 
-// destination is where Ember exports signal: its own endpoint, or the shared one.
+// destination is the URL Ember exports signal to: its own endpoint, or the shared one with /v1/<signal> for OTLP/HTTP.
 func destination(e config.Export, signal string) string {
-	return cmp.Or(map[string]string{"traces": e.Traces.Endpoint, "metrics": e.Metrics.Endpoint, "logs": e.Logs.Endpoint}[signal], e.Endpoint)
+	d := e.For(signal)
+	if d.Override {
+		return d.Endpoint
+	}
+	return signalURL(d.Endpoint, d.Protocol, signal)
 }
 
-// adoption reads the protocol and headers that go with an adopted endpoint. Header values are percent-decoded as
-// OTLP's W3C Baggage form, where '+' stays a plus.
+// adoption reads the protocol and headers that go with an existing endpoint, falling back to the generic protocol and
+// adding the generic headers a signal's own do not replace. Header values are percent-decoded as OTLP's W3C Baggage
+// form, where '+' stays a plus.
 func (b *builder) adoption(change harness.Change, endpoint, where string) (adoption, error) {
-	next := adoption{endpoint: endpoint, protocol: config.ProtocolHTTP, where: where, key: change.Key, signal: change.Signal, harness: b.harness}
-	if change.ProtocolKey != "" {
-		value, err := b.companion(change, change.ProtocolKey, where)
+	next := adoption{endpoint: endpoint, where: where, key: change.Key, signal: change.Signal, harness: b.harness}
+	values := map[string]string{}
+	for _, key := range []string{change.ProtocolKey, change.GenericProtocolKey, change.HeadersKey, change.GenericHeadersKey} {
+		value, err := b.companion(change, key, where)
 		if err != nil {
 			return adoption{}, err
 		}
-		if value != "" {
-			next.protocol = value
+		values[key] = value
+	}
+	next.protocol = cmp.Or(values[change.ProtocolKey], values[change.GenericProtocolKey], config.ProtocolHTTP)
+	own := parseHeaders(values[change.HeadersKey])
+	for _, h := range parseHeaders(values[change.GenericHeadersKey]) {
+		if !slices.ContainsFunc(own, func(o header) bool { return strings.EqualFold(o.name, h.name) }) {
+			next.headers = append(next.headers, h)
 		}
 	}
-	if change.HeadersKey == "" {
-		return next, nil
-	}
-	raw, err := b.companion(change, change.HeadersKey, where)
-	if err != nil {
-		return adoption{}, err
-	}
+	next.headers = append(next.headers, own...)
+	return next, nil
+}
+
+func parseHeaders(raw string) []header {
+	var headers []header
 	for _, pair := range strings.Split(raw, ",") {
 		name, value, ok := strings.Cut(pair, "=")
 		name, value = strings.TrimSpace(name), strings.TrimSpace(value)
@@ -152,11 +192,10 @@ func (b *builder) adoption(change harness.Change, endpoint, where string) (adopt
 		if decoded, err := url.PathUnescape(value); err == nil {
 			value = decoded
 		}
-		next.headers = append(next.headers, header{name, value})
+		headers = append(headers, header{name, value})
 	}
-	return next, nil
+	return headers
 }
-
 func adoptInto(cfg *config.Config, signal string, a adoption, refs map[string]string) error {
 	switch signal {
 	case "":

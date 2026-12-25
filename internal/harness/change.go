@@ -30,6 +30,10 @@ type Change struct {
 	// HeadersKey and ProtocolKey locate values used when adopting an existing export.
 	HeadersKey  string
 	ProtocolKey string
+	// GenericHeadersKey and GenericProtocolKey locate the generic values a signal's endpoint falls back to: the
+	// protocol when ProtocolKey is unset, and headers that HeadersKey adds to or replaces by name.
+	GenericHeadersKey  string
+	GenericProtocolKey string
 	// Signal is empty for all signals, or traces, metrics, or logs.
 	Signal string
 	// Environment means the harness also reads a JSONKey change's variable, the last dot-separated part of each key,

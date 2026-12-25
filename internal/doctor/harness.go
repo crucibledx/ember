@@ -26,8 +26,8 @@ type harnessDoctor struct {
 	// mismatches are the base settings not in place, read when the harness is detected.
 	mismatches  []setup.Mismatch
 	mismatchErr error
-	// managed are the values an organization's managed settings set instead of setup; project are the project
-	// settings in the working directory that win over setup's.
+	// managed are the endpoints and protocols an organization's managed settings set instead of setup; project are
+	// the other managed settings and the project settings in the working directory that win over setup's.
 	managed []setup.Conflict
 	project []setup.Mismatch
 	// base are the settings setup writes for the current config, content ones excepted; content are those that keep
@@ -211,6 +211,10 @@ func (h *harnessDoctor) missingStep() string {
 	}
 	if overrides, err := setup.Overrides(h.req.Env, h.files, h.base); err == nil {
 		for _, o := range overrides {
+			if managedBy(o) {
+				steps = append(steps, askManager(o)+"; it overrides Ember's")
+				continue
+			}
 			steps = append(steps, fmt.Sprintf("remove the setting that gives %s another value (%s); it overrides Ember's",
 				o.Change.Key, o.Where))
 		}
@@ -255,8 +259,7 @@ func (h *harnessDoctor) contentCheck() Check {
 		return h.check("content", Fail, "cannot read its settings: "+err.Error(), "make the file readable by this user")
 	}
 	if len(mismatches) > 0 {
-		return h.check("content", Warn, "content capture may be on: "+describe(mismatches),
-			"set privacy.content: false in config.yaml and rerun ember setup")
+		return h.check("content", Warn, "content capture may be on: "+describe(mismatches), contentFix(mismatches))
 	}
 	keys := make([]string, 0, len(h.content))
 	for _, c := range h.content {
