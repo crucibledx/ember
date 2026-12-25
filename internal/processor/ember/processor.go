@@ -29,6 +29,7 @@ type emberProcessor struct {
 	registry  *registry.Registry
 	cache     *spanCache[remap]
 	inbound   *spanCache[[]registry.Key]
+	adopting  sync.Mutex
 	hashID    string
 	hashOnce  sync.Once
 	resolveFn func(context.Context, registry.Key, time.Time) (registry.Snapshot, error)

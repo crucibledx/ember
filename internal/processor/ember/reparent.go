@@ -20,6 +20,7 @@ type spanEntry struct {
 	key                       registry.Key
 	snapshot                  registry.Snapshot
 	known                     bool
+	guessed                   bool
 	enrich                    bool
 	session                   string
 	agent                     string
@@ -173,7 +174,7 @@ func (p *emberProcessor) resolveGroup(ctx context.Context, entries []*spanEntry)
 	for _, entry := range entries {
 		if !entry.known && entry.session != "" && !entry.triedBase {
 			entry.triedBase = true
-			p.selectRun(ctx, entry, registry.Key{Harness: entry.adapter.Name(), RunID: entry.session})
+			entry.guessed = p.selectRun(ctx, entry, registry.Key{Harness: entry.adapter.Name(), RunID: entry.session})
 		}
 	}
 	resolveParents()
@@ -187,7 +188,7 @@ func (p *emberProcessor) resolveGroup(ctx context.Context, entries []*spanEntry)
 	if root != nil {
 		for _, entry := range entries {
 			if !entry.known && entry.session == "" {
-				p.selectRun(ctx, entry, root.key)
+				entry.guessed = p.selectRun(ctx, entry, root.key)
 			}
 		}
 	}
@@ -294,10 +295,7 @@ func (p *emberProcessor) calculatePlacement(ctx context.Context, group *traceGro
 		}
 		return externalPlacement(entry)
 	}
-	parent, ok := p.cache.get(spanKey{trace: entry.oldTrace, span: entry.span.ParentSpanID()})
-	if !ok {
-		p.awaitParent(entry)
-	}
+	parent, ok := p.parentRemap(entry)
 	if !ok || !parent.moved {
 		return externalPlacement(entry)
 	}
@@ -337,7 +335,9 @@ func (p *emberProcessor) recordParent(ctx context.Context, entry *spanEntry, par
 	if parent == entry.key {
 		return true
 	}
-	p.registry.RecordParent(entry.key, parent, call)
+	if !p.registry.RecordParent(entry.key, parent, call) {
+		return false
+	}
 	if !p.refreshPlacementSnapshot(ctx, entry) {
 		entry.enrich = false
 	}
@@ -355,12 +355,8 @@ func (p *emberProcessor) moveSpan(entry *spanEntry) {
 			entry.span.SetParentSpanID(pcommon.SpanID{})
 		}
 		entry.span.Attributes().PutStr("ember.original_trace_id", traceString(entry.oldTrace))
-		p.adoptWaiting(entry)
 	}
-	p.cache.put(spanKey{trace: entry.oldTrace, span: entry.oldSpan}, remap{
-		moved: placement.moved, run: entry.key, toolID: entry.call,
-		newTrace: placement.trace, newSpan: placement.newSpan,
-	})
+	p.publish(entry)
 }
 
 func (p *emberProcessor) remapLinks(entry *spanEntry) {

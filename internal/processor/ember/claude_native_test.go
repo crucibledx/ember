@@ -2,6 +2,7 @@ package ember
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -199,6 +200,67 @@ func TestClaudeNative(t *testing.T) {
 		processTestTraces(t, p, later)
 		if parentKey, call, ok := p.registry.Parent(registry.Key{Harness: adapter.Name(), RunID: "s"}); ok {
 			t.Errorf("run parent = %v %q, want none", parentKey, call)
+		}
+	})
+
+	t.Run("a subagent's execution sent before its tool does not make the session the subagent's child", func(t *testing.T) {
+		p, adapter := newClaudeNativeProcessor(t)
+		name := adapter.Name()
+		putClaudeRun(p, name, "s", "s", nil, "toolu_task")
+		// The subagent's files do not hold its tool call yet, so the execution can only guess its run from session.id.
+		putClaudeRun(p, name, "s/a1", "s", &harness.ParentRef{SessionID: "s", ToolCallID: "toolu_task"})
+		first, firstResource := claudeNativeTraces(adapter)
+		execution := addSpan(firstResource, testTrace(5), testSpan(5), testSpan(4), claudeExecution, "s")
+		execution.Attributes().PutStr("tool_use_id", "toolu_grep")
+		processTestTraces(t, p, first)
+		later, laterResource := claudeNativeTraces(adapter)
+		addSpan(laterResource, testTrace(5), testSpan(1), pcommon.SpanID{}, claudeInteraction, "s")
+		task := addSpan(laterResource, testTrace(5), testSpan(2), testSpan(1), claudeTool, "s")
+		task.Attributes().PutStr("tool_use_id", "toolu_task")
+		llm := addSpan(laterResource, testTrace(5), testSpan(3), testSpan(2), claudeLLM, "s")
+		llm.Attributes().PutStr("agent_id", "a1")
+		grep := addSpan(laterResource, testTrace(5), testSpan(4), testSpan(3), claudeTool, "s")
+		grep.Attributes().PutStr("agent_id", "a1")
+		grep.Attributes().PutStr("tool_use_id", "toolu_grep")
+		processTestTraces(t, p, later)
+
+		if parentKey, call, ok := p.registry.Parent(registry.Key{Harness: name, RunID: "s"}); ok {
+			t.Errorf("session parent = %v %q, want none", parentKey, call)
+		}
+		if grep.SpanID() != mustSpan(t, tree.ToolSpanID(name, "toolu_grep")) || grep.ParentSpanID() != testSpan(3) {
+			t.Errorf("subagent tool = %s parent %s, want its tool span id under the llm request", grep.SpanID(), grep.ParentSpanID())
+		}
+	})
+
+	t.Run("claude -p child and caller exported concurrently", func(t *testing.T) {
+		for i := range 1000 {
+			p, adapter := newClaudeNativeProcessor(t)
+			name := adapter.Name()
+			putClaudeRun(p, name, "s", "s", nil, "toolu_bash")
+			putClaudeRun(p, name, "c", "c", nil)
+			callerTraces, resource := claudeNativeTraces(adapter)
+			addSpan(resource, testTrace(6), testSpan(1), pcommon.SpanID{}, claudeInteraction, "s")
+			tool := addSpan(resource, testTrace(6), testSpan(2), testSpan(1), claudeTool, "s")
+			tool.Attributes().PutStr("tool_use_id", "toolu_bash")
+			execution := addSpan(resource, testTrace(6), testSpan(3), testSpan(2), claudeExecution, "s")
+			execution.Attributes().PutStr("tool_use_id", "toolu_bash")
+			childTraces, childResource := claudeNativeTraces(adapter)
+			addSpan(childResource, testTrace(6), testSpan(10), testSpan(3), claudeInteraction, "c")
+			start := make(chan struct{})
+			var wg sync.WaitGroup
+			for _, batch := range []ptrace.Traces{childTraces, callerTraces} {
+				wg.Go(func() {
+					<-start
+					if err := p.processTraces(context.Background(), batch); err != nil {
+						t.Error(err)
+					}
+				})
+			}
+			close(start)
+			wg.Wait()
+			if parentKey, call, ok := p.registry.Parent(registry.Key{Harness: name, RunID: "c"}); !ok || parentKey.RunID != "s" || call != "toolu_bash" {
+				t.Fatalf("round %d: child parent = %v %q %v, want s toolu_bash", i, parentKey, call, ok)
+			}
 		}
 	})
 
