@@ -45,6 +45,9 @@ type core struct {
 	dirty bool
 	// patterns are the compiled branch patterns; without any, work ids need no git metadata.
 	patterns []tree.BranchPattern
+	// attribution reads the attribution files, made on the first poll; humans are the records it last returned.
+	attribution *tree.Attributions
+	humans      []tree.AttributionRecord
 }
 
 func newCore(config *Config, adapters []harness.Adapter) *core {
@@ -159,6 +162,7 @@ func (c *core) Poll(ctx context.Context) error {
 			}
 		}
 	}
+	c.loadAttribution()
 	c.applyParents()
 	c.applyRegistryOwners()
 	c.applyRegistryWorkIDs()
@@ -282,7 +286,7 @@ func (c *core) forest(now time.Time) *tree.Forest {
 		work.Patterns, work.Git = c.patterns, newGitFiles()
 	}
 	forest := tree.BuildForest(runs, tree.Options{Now: now, Idle: c.config.Idle, Roots: &c.state.Roots,
-		Work: work, Segments: c.segments(now), LastRecord: c.lastRecord})
+		Work: work, Segments: c.segments(now), LastRecord: c.lastRecord, Attribution: c.humans, DefaultHuman: c.config.DefaultHuman})
 	if len(c.state.Roots.Roots) != pins || len(c.state.Roots.Missing) != missing {
 		c.dirty = true
 	}

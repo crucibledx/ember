@@ -135,7 +135,7 @@ func (r *sessionReceiver) newProblemTail(reg *registry.Registry, userHome string
 	for _, adapter := range r.core.adapters {
 		harnesses = append(harnesses, adapter.Name())
 	}
-	return &problemTail{path: problemsPath(r.config.ProblemsFile, userHome), home: r.config.Home,
+	return &problemTail{path: homePath(r.config.ProblemsFile, userHome), home: r.config.Home,
 		lookback: r.config.Lookback, logs: r.logs, registry: reg, harnesses: harnesses, resource: r.core.resource,
 		now: time.Now, log: r.core.logger()}
 }

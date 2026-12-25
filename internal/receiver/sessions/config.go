@@ -25,6 +25,16 @@ type Config struct {
 	// BranchPatterns are config.yaml's work_id.branch_patterns: the first whose match finds a run's branch gives its
 	// work id, with $1 and the like from the match and {repo} from the origin URL.
 	BranchPatterns []BranchPattern `mapstructure:"branch_patterns"`
+	// AttributionFiles are config.yaml's attribution.files, which say which human started or joined a run.
+	AttributionFiles []AttributionFile `mapstructure:"attribution_files"`
+	// DefaultHuman is config.yaml's attribution.default_human, the started-by of a run no file or owner names.
+	DefaultHuman string `mapstructure:"default_human"`
+}
+
+// AttributionFile is one attribution file and its format.
+type AttributionFile struct {
+	Path   string `mapstructure:"path"`
+	Format string `mapstructure:"format"`
 }
 
 // BranchPattern maps a branch name match to a work id.
@@ -67,6 +77,14 @@ func (c *Config) Validate() error {
 	}
 	if _, relative := homeRelative(c.ProblemsFile); c.ProblemsFile != "" && !filepath.IsAbs(c.ProblemsFile) && !relative {
 		return fmt.Errorf("problems_file must be an absolute path or start with ~/")
+	}
+	for i, f := range c.AttributionFiles {
+		if _, relative := homeRelative(f.Path); !filepath.IsAbs(f.Path) && !relative {
+			return fmt.Errorf("attribution_files[%d].path must be an absolute path or start with ~/", i)
+		}
+		if f.Format != tree.FormatEmber && f.Format != tree.FormatLedger {
+			return fmt.Errorf("attribution_files[%d].format must be %s or %s", i, tree.FormatEmber, tree.FormatLedger)
+		}
 	}
 	for i, p := range c.BranchPatterns {
 		if _, err := regexp.Compile(p.Match); err != nil {

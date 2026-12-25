@@ -86,6 +86,8 @@ type Node struct {
 	// Status is the status exported for the run: Status(Run, Options.Now, Options.Idle).
 	Status harness.RunStatus
 	parent *Node
+	// startedRecord and ownerHuman are the started-by candidates a child inherits when it has none of its own.
+	startedRecord, ownerHuman string
 }
 type Forest struct {
 	Roots []*Node

@@ -23,6 +23,21 @@ func TestRenderPassesBranchPatternsToTheSessionsReceiver(t *testing.T) {
 	}
 }
 
+func TestRenderPassesAttributionToTheSessionsReceiver(t *testing.T) {
+	cfg := Default()
+	if receiver := renderedSessionsReceiver(t, cfg); receiver["attribution_files"] != nil || receiver["default_human"] != nil {
+		t.Errorf("attribution in %#v without any in config.yaml, want none", receiver)
+	}
+	cfg.Attribution = Attribution{Files: []AttributionFile{{Path: "~/ledger.jsonl", Format: "ledger"}}, DefaultHuman: "os:someone"}
+	receiver := renderedSessionsReceiver(t, cfg)
+	if got, want := receiver["attribution_files"], []any{map[string]any{"path": "~/ledger.jsonl", "format": "ledger"}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("attribution_files = %#v, want %#v", got, want)
+	}
+	if got := receiver["default_human"]; got != "os:someone" {
+		t.Errorf("default_human = %#v, want os:someone", got)
+	}
+}
+
 func renderedSessionsReceiver(t *testing.T, cfg Config) map[string]any {
 	t.Helper()
 	rendered := Render(cfg, RenderOptions{EmberHome: "/ember", Lookup: func(string) (string, bool) { return "", false }})

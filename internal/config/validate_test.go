@@ -54,7 +54,7 @@ func TestValidate(t *testing.T) {
 				c.Export.Logs.Protocol, c.Export.Metrics.Endpoint = "udp", "ftp://x"
 				c.Privacy.HumanIdentity = "maybe"
 				c.WorkID.BranchPatterns = []BranchPattern{{Match: "(", ID: ""}}
-				c.Attribution.Files = []AttributionFile{{Path: "", Format: "csv"}}
+				c.Attribution.Files = []AttributionFile{{Path: "", Format: "csv"}, {Path: "ledger.jsonl", Format: "ledger"}, {Path: "~/ok.jsonl", Format: "ember"}}
 			},
 			errors: []string{
 				`mode: "proxy" is not one of agent, gateway`, `export.protocol: "thrift" is not one of http/protobuf, grpc`,
@@ -64,6 +64,7 @@ func TestValidate(t *testing.T) {
 				`privacy.human_identity: "maybe" is not one of hash, plain, off`,
 				"work_id.branch_patterns[0].match: not a regular expression", "work_id.branch_patterns[0].id: required",
 				"attribution.files[0].path: required", `attribution.files[0].format: "csv" is not one of ember, ledger`,
+				`attribution.files[1].path: "ledger.jsonl" is not an absolute path or one starting with ~/`,
 			},
 		},
 		{

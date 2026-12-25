@@ -9,6 +9,13 @@ import (
 	"github.com/crucibledx/ember/internal/harness"
 )
 
+// Roles of an attribution record.
+const (
+	RoleStarted = "started"
+	RoleActive  = "active"
+)
+
+// AttributionRecord says a human started or was active in a session at a time. Its human id is <Source>:<Human>.
 type AttributionRecord struct {
 	At        time.Time
 	Human     string
@@ -18,15 +25,20 @@ type AttributionRecord struct {
 }
 
 func (r AttributionRecord) id() string { return r.Source + ":" + r.Human }
+
+// applyAttribution sets StartedBy from, first found: the run's earliest started record, the nearest ancestor's,
+// the run's owner, the nearest ancestor's owner, fallback. Active is every human with a record for the run or a
+// descendant within the run's time range, plus StartedBy.
 func applyAttribution(node *Node, records []AttributionRecord, fallback string, now time.Time) {
-	node.StartedBy = earliestStarted(node.Run.SessionID, records)
-	if node.StartedBy == "" && node.parent != nil {
-		node.StartedBy = node.parent.StartedBy
+	node.startedRecord = earliestStarted(node.Run.SessionID, records)
+	if node.Run.Owner != "" {
+		node.ownerHuman = node.Run.Harness + ":" + node.Run.Owner
 	}
-	if node.StartedBy == "" && node.Run.Owner != "" {
-		node.StartedBy = node.Run.Harness + ":" + node.Run.Owner
+	if node.parent != nil {
+		node.startedRecord = cmp.Or(node.startedRecord, node.parent.startedRecord)
+		node.ownerHuman = cmp.Or(node.ownerHuman, node.parent.ownerHuman)
 	}
-	node.StartedBy = cmp.Or(node.StartedBy, fallback)
+	node.StartedBy = cmp.Or(node.startedRecord, node.ownerHuman, fallback)
 	active := map[string]bool{}
 	if node.StartedBy != "" {
 		active[node.StartedBy] = true
@@ -42,7 +54,7 @@ func earliestStarted(runID string, records []AttributionRecord) string {
 	var at time.Time
 	id := ""
 	for _, record := range records {
-		if record.SessionID == runID && record.Role == "started" && record.Human != "" &&
+		if record.SessionID == runID && record.Role == RoleStarted && record.Human != "" &&
 			(id == "" || record.At.Before(at)) {
 			at, id = record.At, record.id()
 		}
