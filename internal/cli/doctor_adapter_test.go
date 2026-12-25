@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/crucibledx/ember/internal/doctor"
+	"github.com/crucibledx/ember/internal/freeport"
 	"github.com/crucibledx/ember/internal/harness"
 	"github.com/crucibledx/ember/internal/harness/harnesstest"
 )
@@ -39,9 +40,10 @@ func TestFakeAdapterNeedsNoCoreChange(t *testing.T) {
 	ts.Adapters = func() []harness.Adapter { return append(harness.Adapters(), acmeAdapter{}) }
 	ts.LookupEnv = func(key string) (string, bool) { v, ok := ts.env[key]; return v, ok }
 	ts.Dial = (&net.Dialer{}).DialContext
-	endpoint := "http://" + freeAddr(t)
-	writeFile(t, filepath.Join(home, ".ember", "config.yaml"), "listen: {grpc: "+freeAddr(t)+", http: "+freeAddr(t)+
-		", status: "+freeAddr(t)+"}\nexport: {endpoint: "+endpoint+"}\nprivacy: {human_identity: off}\n")
+	addrs := freeport.Addrs(t, freeport.CLI, 4)
+	endpoint := "http://" + addrs[0]
+	writeFile(t, filepath.Join(home, ".ember", "config.yaml"), "listen: {grpc: "+addrs[1]+", http: "+addrs[2]+
+		", status: "+addrs[3]+"}\nexport: {endpoint: "+endpoint+"}\nprivacy: {human_identity: off}\n")
 
 	dry := ts.run("--dry-run", "--endpoint", endpoint)
 	mustContain(t, "setup --dry-run", dry.stdout, "  acme-test: detected 9.9.9", "create "+filepath.Join(home, ".ember", "env.sh"))

@@ -7,6 +7,8 @@ import (
 	"io/fs"
 	"os"
 	"time"
+
+	"github.com/crucibledx/ember/internal/process"
 )
 
 // Stopped is what down found and did. A zero PID means nothing was running.
@@ -76,11 +78,11 @@ func Down(ctx context.Context, paths Paths, grace time.Duration) (Stopped, error
 func stop(paths Paths, stopped Stopped) (Stopped, error) {
 	pid := stopped.PID
 	// An error from a process that exited meanwhile (ESRCH) is the outcome down wants.
-	if err := terminate(pid); err != nil && alive(pid) {
+	if err := terminate(pid); err != nil && process.Running(pid) {
 		return stopped, fmt.Errorf("stop pid %d: %w", pid, err)
 	}
 	if !waitExit(pid, stopped.Grace) {
-		if err := kill(pid); err != nil && alive(pid) {
+		if err := kill(pid); err != nil && process.Running(pid) {
 			return stopped, fmt.Errorf("kill pid %d: %w", pid, err)
 		}
 		stopped.Killed = true
@@ -93,7 +95,7 @@ func stop(paths Paths, stopped Stopped) (Stopped, error) {
 
 func waitExit(pid int, timeout time.Duration) bool {
 	deadline := time.Now().Add(timeout)
-	for alive(pid) {
+	for process.Running(pid) {
 		if time.Now().After(deadline) {
 			return false
 		}

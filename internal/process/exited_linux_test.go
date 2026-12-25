@@ -1,6 +1,6 @@
 //go:build linux
 
-package stack
+package process
 
 import (
 	"bytes"
@@ -38,7 +38,7 @@ func TestExitedStat(t *testing.T) {
 
 // leaderExitEnv makes this test binary end its main thread alone, so that it stays a zombie thread group leader while
 // the runtime's other threads run on.
-const leaderExitEnv = "EMBER_STACK_LEADER_EXIT"
+const leaderExitEnv = "EMBER_PROCESS_LEADER_EXIT"
 
 func init() {
 	if os.Getenv(leaderExitEnv) == "" {
@@ -66,15 +66,15 @@ func TestRunningWhileThreadsOutliveTheLeader(t *testing.T) {
 	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
 	pid := cmd.Process.Pid
 	waitStat(t, pid, "the leader to exit", func(state byte, _ bool) bool { return state == 'Z' })
-	if !running(pid) {
-		t.Errorf("running(%d) = false while its other threads run", pid)
+	if !Running(pid) {
+		t.Errorf("Running(%d) = false while its other threads run", pid)
 	}
 	if err := cmd.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
 	waitStat(t, pid, "all threads to exit", func(_ byte, exited bool) bool { return exited })
-	if running(pid) {
-		t.Errorf("running(%d) = true for a zombie", pid)
+	if Running(pid) {
+		t.Errorf("Running(%d) = true for a zombie", pid)
 	}
 }
 
@@ -91,5 +91,23 @@ func waitStat(t *testing.T, pid int, what string, done func(state byte, exited b
 		if time.Now().After(deadline) {
 			t.Fatalf("pid %d: timed out waiting for %s: %s", pid, what, stat)
 		}
+	}
+}
+
+// TestRunningIsFalseForAZombie starts a child that exits at once and is not reaped until cleanup, so it stays a zombie.
+func TestRunningIsFalseForAZombie(t *testing.T) {
+	cmd := exec.Command(os.Args[0], "-test.run=^$") //nolint:gosec // this test binary
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Wait() })
+	pid := cmd.Process.Pid
+	// Z alone is not enough: the leader can read Z while the runtime's other threads are still exiting.
+	waitStat(t, pid, "the child to exit", func(_ byte, exited bool) bool { return exited })
+	if err := syscall.Kill(pid, 0); err != nil {
+		t.Fatalf("signal 0 does not reach the zombie: %v", err)
+	}
+	if Running(pid) {
+		t.Errorf("Running(%d) = true for a zombie", pid)
 	}
 }

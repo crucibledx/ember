@@ -40,9 +40,10 @@ func TestDoctorJSONWithEmberAnswering(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(home, ".ember"), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	ports := freePorts(t, 2)
 	writeTestFile(t, filepath.Join(home, ".ember", "config.yaml"), fmt.Sprintf(
 		"listen: {grpc: 127.0.0.1:%d, http: 127.0.0.1:%d, status: %s}\nexport: {endpoint: %s}\nprivacy: {human_identity: off}\n",
-		freePort(t), freePort(t), strings.TrimPrefix(status.URL, "http://"), export.URL))
+		ports[0], ports[1], strings.TrimPrefix(status.URL, "http://"), export.URL))
 
 	// An empty PATH: no harness binary on this machine is detected or run.
 	res := ember.RunEnv(t, home, []string{"PATH=" + t.TempDir()}, "doctor", "--json")

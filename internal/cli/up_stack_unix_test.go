@@ -24,16 +24,19 @@ import (
 
 	"github.com/crucibledx/ember/internal/buildinfo"
 	"github.com/crucibledx/ember/internal/daemon"
+	"github.com/crucibledx/ember/internal/freeport"
 	"github.com/crucibledx/ember/internal/stack"
 )
 
 func TestRunStartsAndStopsStack(t *testing.T) {
-	sys, emberHome, status := upHome(t, "")
+	sys, emberHome, _ := upHome(t, "")
 	home := filepath.Dir(emberHome)
 	t.Setenv("HOME", home)
-	writeFile(t, filepath.Join(emberHome, "config.yaml"), fmt.Sprintf("listen: {grpc: %q, http: %q, status: %q}\n"+
-		"export: {endpoint: http://127.0.0.1:%d, protocol: http/protobuf}\nprivacy: {human_identity: off}\nstack: true\n",
-		freeAddr(t), freeAddr(t), status, freePort(t)))
+	p := freeport.Take(t, freeport.CLI, 12)
+	status := fmt.Sprintf("127.0.0.1:%d", p[11])
+	writeFile(t, filepath.Join(emberHome, "config.yaml"), fmt.Sprintf("listen: {grpc: 127.0.0.1:%d, http: 127.0.0.1:%d, "+
+		"status: %q}\nexport: {endpoint: http://127.0.0.1:%d, protocol: http/protobuf}\nprivacy: {human_identity: off}\n"+
+		"stack: true\n", p[0], p[1], status, p[2]))
 	// Each program writes its pid next to itself and waits.
 	const program = "#!/bin/sh\necho $$ > \"$0.pid\"\nexec sleep 60\n"
 	var parts []stack.Part
@@ -46,8 +49,8 @@ func TestRunStartsAndStopsStack(t *testing.T) {
 		parts = append(parts, p)
 	}
 	sys.StackParts = func() ([]stack.Part, error) { return parts, nil }
-	sys.StackPorts = stack.Ports{Grafana: freePort(t), Prometheus: freePort(t), Loki: freePort(t), Tempo: freePort(t),
-		TempoOTLP: freePort(t), LokiGRPC: freePort(t), TempoGRPC: freePort(t), TempoMemberlist: freePort(t)}
+	sys.StackPorts = stack.Ports{Grafana: p[3], Prometheus: p[4], Loki: p[5], Tempo: p[6],
+		TempoOTLP: p[7], LokiGRPC: p[8], TempoGRPC: p[9], TempoMemberlist: p[10]}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/crucibledx/ember/internal/process"
 )
 
 // pidRecord is the pid file: the pid on the first line and the status address it answers on on the second.
@@ -96,7 +98,7 @@ const (
 )
 
 func inspect(ctx context.Context, rec pidRecord) verdict {
-	if !alive(rec.pid) {
+	if !process.Running(rec.pid) {
 		return verdictExited
 	}
 	st, err := probe(ctx, rec.statusAddr)

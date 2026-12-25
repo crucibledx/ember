@@ -86,12 +86,22 @@ linters:
               desc: imports point inward; a context never imports an adapter
             - pkg: github.com/crucibledx/ember/internal/stack
               desc: imports point inward; a context never imports an adapter
+            - pkg: github.com/crucibledx/ember/internal/process
+              desc: imports point inward; a context never imports an adapter
             - pkg: github.com/crucibledx/ember/internal/dashboards
               desc: imports point inward; a context never imports tooling
             - pkg: github.com/crucibledx/ember/internal/tools
               desc: imports point inward; a context never imports tooling
             - pkg: github.com/crucibledx/ember/e2e
               desc: end-to-end test code is not imported by product code
+        # Test support stays out of the binary.
+        product:
+          files:
+            - "$all"
+            - "!$test"
+          deny:
+            - pkg: github.com/crucibledx/ember/internal/freeport
+              desc: test support is imported by tests only
     funlen:
       lines: 80
       statements: -1
