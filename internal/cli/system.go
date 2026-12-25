@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 	"github.com/crucibledx/ember/internal/daemon"
 	"github.com/crucibledx/ember/internal/harness"
 	"github.com/crucibledx/ember/internal/setup"
+	"github.com/crucibledx/ember/internal/stack"
 )
 
 // System is what the commands take from the operating system. Tests replace its parts to run against temp
@@ -47,6 +49,14 @@ type System struct {
 	Executable func() (string, error)
 	// DaemonTimeout is how long up waits for the status endpoint and down for the exit; zero means 10 s.
 	DaemonTimeout time.Duration
+	// StackParts are the local stack's programs for this platform; nil means the pinned ones.
+	StackParts func() ([]stack.Part, error)
+	// StackClient downloads the local stack and asks whether it is ready; nil means http.DefaultClient.
+	StackClient *http.Client
+	// StackPorts are the local stack's ports; zero means spec 0001 §14's.
+	StackPorts stack.Ports
+	// StackWait is how long up waits for a local stack it started to answer; zero means 3 minutes.
+	StackWait time.Duration
 }
 
 // NewSystem returns the real operating system.

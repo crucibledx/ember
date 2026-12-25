@@ -1,0 +1,11 @@
+# Written by ember run on every start from internal/stack; edits here are overwritten.
+apiVersion: 1
+providers:
+  - name: ember
+    folder: Ember
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 30
+    options:
+      path: {{quote (.Conf "dashboards")}}
