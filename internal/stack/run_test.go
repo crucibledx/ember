@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"os"
@@ -53,19 +54,33 @@ func fakeStack(t *testing.T) Stack {
 	if err := Install(context.Background(), r.Client(), s.Dir, s.Parts, r.out); err != nil {
 		t.Fatal(err)
 	}
-	s.Ports = Ports{Grafana: freePort(t), Prometheus: freePort(t), Loki: freePort(t), Tempo: freePort(t),
-		TempoOTLP: freePort(t), LokiGRPC: freePort(t), TempoGRPC: freePort(t), TempoMemberlist: freePort(t)}
+	p := freePorts(t, 8)
+	s.Ports = Ports{Grafana: p[0], Prometheus: p[1], Loki: p[2], Tempo: p[3],
+		TempoOTLP: p[4], LokiGRPC: p[5], TempoGRPC: p[6], TempoMemberlist: p[7]}
 	return s
 }
 
-func freePort(t *testing.T) int {
+// Test ports come from below the ephemeral ranges (Linux 32768-60999, macOS 49152-65535). The OS gives an ephemeral
+// port to any bind to port 0 or outgoing connection, also those of the test binaries go test runs alongside this one,
+// so one picked there and released could be taken before the fake program binds it, or picked twice in one stack.
+// The walk starts at random so that two runs of these tests at once rarely meet.
+const firstTestPort, testPorts = 20000, 5000
+
+func freePorts(t *testing.T, n int) []int {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	start := rand.IntN(testPorts)
+	ports := make([]int, 0, n)
+	for i := 0; i < testPorts && len(ports) < n; i++ {
+		port := firstTestPort + (start+i)%testPorts
+		if l, err := net.Listen("tcp", loopback(port)); err == nil {
+			_ = l.Close()
+			ports = append(ports, port)
+		}
 	}
-	defer func() { _ = l.Close() }()
-	return l.Addr().(*net.TCPAddr).Port
+	if len(ports) < n {
+		t.Fatalf("no %d free ports in %d-%d", n, firstTestPort, firstTestPort+testPorts-1)
+	}
+	return ports
 }
 
 func TestStackRun(t *testing.T) {
