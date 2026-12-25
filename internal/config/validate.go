@@ -232,6 +232,16 @@ func (v *validator) problems(p Problems) {
 	v.filePath("problems.file", p.File, file, "~/crucible-agents/.workstream/problems.jsonl")
 }
 
+// HomePath expands a leading ~/ (or ~\ on Windows) in path to home.
+func HomePath(path, home string) string {
+	for _, prefix := range []string{"~/", `~\`} {
+		if rest, ok := strings.CutPrefix(path, prefix); ok {
+			return filepath.Join(home, rest)
+		}
+	}
+	return path
+}
+
 // filePath checks that file, raw expanded, is absolute or starts with ~/: the collector has no working directory to
 // resolve a relative path against.
 func (v *validator) filePath(key, raw, file, example string) {

@@ -78,18 +78,16 @@ func (d *doctor) attribution(cfg config.Config) Check {
 	var failed, bad []string
 	for _, f := range files {
 		path, _ := config.Expand(f.Path, d.lookup)
-		for _, prefix := range []string{"~/", `~\`} {
-			if rest, ok := strings.CutPrefix(path, prefix); ok {
-				path = filepath.Join(d.req.Env.Home, rest)
+		path = config.HomePath(path, d.req.Env.Home)
+		data, err := d.files.ReadFile(path)
+		if err == nil {
+			var skipped int
+			if _, skipped, err = tree.ParseAttribution(bytes.NewReader(data), f.Format); err == nil && skipped > 0 {
+				bad = append(bad, fmt.Sprintf("%d in %s", skipped, path))
 			}
 		}
-		data, err := d.files.ReadFile(path)
 		if err != nil {
 			failed = append(failed, err.Error())
-			continue
-		}
-		if _, skipped, _ := tree.ParseAttribution(bytes.NewReader(data), f.Format); skipped > 0 {
-			bad = append(bad, fmt.Sprintf("%d in %s", skipped, path))
 		}
 	}
 	if len(failed) > 0 {

@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -74,6 +75,14 @@ func TestAttributionFilesReachTheRun(t *testing.T) {
 	f.poll(t)
 	if got := startedBy(); got != "slack:U2" {
 		t.Fatalf("started by %q after the file changed, want slack:U2", got)
+	}
+	// A session the registry resolves between polls sees a file written since the last poll.
+	write("U3", time.Unix(3, 0))
+	if _, err := f.core.Resolve(context.Background(), registry.Key{Harness: "fake", RunID: "run"}, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := startedBy(); got != "slack:U3" {
+		t.Fatalf("started by %q after Resolve, want slack:U3", got)
 	}
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)

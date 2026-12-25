@@ -52,6 +52,7 @@ type attributionCache struct {
 	err     string
 }
 
+// NewAttributions returns the Attributions of files; nothing is read until Load.
 func NewAttributions(files []AttributionFile) *Attributions {
 	return &Attributions{files: files, cached: make([]attributionCache, len(files))}
 }

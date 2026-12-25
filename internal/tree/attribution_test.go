@@ -69,6 +69,15 @@ func TestAttribution(t *testing.T) {
 		eq(t, []string{nodes["solo"].StartedBy, nodes["solo-child"].StartedBy, nodes["bare"].StartedBy, nodes["owned"].StartedBy},
 			[]string{"test-harness:nazar", "test-harness:nazar", "os:default", "test-harness:own"})
 		eq(t, nodes["bare"].Active, []string{"os:default"})
+		// An ancestor's started record beats a run's own owner, and a run's own owner beats its ancestor's.
+		started, startedChild := attributionRun("started", "", 0, time.Hour), attributionRun("started-child", "started", 0, time.Hour)
+		startedChild.Owner, owned.Owner = "os-user", "other"
+		o.Attribution = []tree.AttributionRecord{{At: ten, Human: "U1", Source: "slack", SessionID: "started", Role: tree.RoleStarted}}
+		nodes = tree.BuildForest([]harness.Run{started, startedChild, solo, owned}, o).Nodes
+		eq(t, nodes["started-child"].StartedBy, "slack:U1")
+		owned.Parent = &harness.ParentRef{SessionID: "solo"}
+		eq(t, tree.BuildForest([]harness.Run{solo, owned}, o).Nodes["owned"].StartedBy, "test-harness:other")
+		o.Attribution = nil
 		o.DefaultHuman = ""
 		eq(t, tree.BuildForest([]harness.Run{bare}, o).Nodes["bare"].Active, []string{})
 	})

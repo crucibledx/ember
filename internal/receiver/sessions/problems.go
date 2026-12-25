@@ -63,14 +63,6 @@ func homeRelative(path string) (string, bool) {
 	return "", false
 }
 
-// homePath expands a leading ~ to the user's home.
-func homePath(path, userHome string) string {
-	if rest, ok := homeRelative(path); ok {
-		return filepath.Join(userHome, rest)
-	}
-	return path
-}
-
 func (t *problemTail) Poll(ctx context.Context) error {
 	if t.state == nil {
 		state, err := loadProblemState(t.home)

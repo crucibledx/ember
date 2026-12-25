@@ -48,6 +48,8 @@ type core struct {
 	// attribution reads the attribution files, made on the first poll; humans are the records it last returned.
 	attribution *tree.Attributions
 	humans      []tree.AttributionRecord
+	// attributionSkipped is the bad line count of each attribution file's last read.
+	attributionSkipped map[string]int
 }
 
 func newCore(config *Config, adapters []harness.Adapter) *core {
@@ -318,6 +320,9 @@ func (c *core) Resolve(ctx context.Context, key registry.Key, after time.Time) (
 			return registry.Snapshot{}, err
 		}
 	}
+	// A session the Slack bridge just launched sends native spans before the next poll; its ledger line is already
+	// written, so its spans get the right human.
+	c.loadAttribution()
 	c.applyParents()
 	c.applyRegistryOwners()
 	c.applyRegistryWorkIDs()

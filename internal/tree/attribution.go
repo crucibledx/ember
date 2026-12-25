@@ -29,8 +29,8 @@ func (r AttributionRecord) id() string { return r.Source + ":" + r.Human }
 // applyAttribution sets StartedBy from, first found: the run's earliest started record, the nearest ancestor's,
 // the run's owner, the nearest ancestor's owner, fallback. Active is every human with a record for the run or a
 // descendant within the run's time range, plus StartedBy.
-func applyAttribution(node *Node, records []AttributionRecord, fallback string, now time.Time) {
-	node.startedRecord = earliestStarted(node.Run.SessionID, records)
+func applyAttribution(node *Node, byRun map[string][]AttributionRecord, fallback string, now time.Time) {
+	node.startedRecord = earliestStarted(byRun[node.Run.SessionID])
 	if node.Run.Owner != "" {
 		node.ownerHuman = node.Run.Harness + ":" + node.Run.Owner
 	}
@@ -43,18 +43,27 @@ func applyAttribution(node *Node, records []AttributionRecord, fallback string, 
 	if node.StartedBy != "" {
 		active[node.StartedBy] = true
 	}
-	collectActive(node, records, active, node.Run.StartedAt, attributionEnd(node.Run, node.LastRecord, now))
+	collectActive(node, byRun, active, node.Run.StartedAt, attributionEnd(node.Run, node.LastRecord, now))
 	node.Active = make([]string, 0, len(active))
 	for id := range active {
 		node.Active = append(node.Active, id)
 	}
 	sort.Strings(node.Active)
 }
-func earliestStarted(runID string, records []AttributionRecord) string {
+
+// attributionByRun groups records by session id, so each run reads only its own.
+func attributionByRun(records []AttributionRecord) map[string][]AttributionRecord {
+	out := map[string][]AttributionRecord{}
+	for _, record := range records {
+		out[record.SessionID] = append(out[record.SessionID], record)
+	}
+	return out
+}
+func earliestStarted(records []AttributionRecord) string {
 	var at time.Time
 	id := ""
 	for _, record := range records {
-		if record.SessionID == runID && record.Role == RoleStarted && record.Human != "" &&
+		if record.Role == RoleStarted && record.Human != "" &&
 			(id == "" || record.At.Before(at)) {
 			at, id = record.At, record.id()
 		}
@@ -67,15 +76,15 @@ func attributionEnd(run harness.Run, last, now time.Time) time.Time {
 	}
 	return now
 }
-func collectActive(node *Node, records []AttributionRecord, active map[string]bool, start, end time.Time) {
-	for _, record := range records {
-		if record.SessionID == node.Run.SessionID && record.Human != "" &&
+func collectActive(node *Node, byRun map[string][]AttributionRecord, active map[string]bool, start, end time.Time) {
+	for _, record := range byRun[node.Run.SessionID] {
+		if record.Human != "" &&
 			!record.At.Before(start) && !record.At.After(end) {
 			active[record.id()] = true
 		}
 	}
 	for _, child := range node.Children {
-		collectActive(child, records, active, start, end)
+		collectActive(child, byRun, active, start, end)
 	}
 }
 func ActiveHumanIDs(ids []string) string { return strings.Join(ids, ",") }

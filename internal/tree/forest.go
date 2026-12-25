@@ -58,6 +58,8 @@ type Options struct {
 	Segments func(harness.Run) []Segment
 	// LastRecord, when set, replaces LastRecord(run), so a caller can reuse it across builds.
 	LastRecord func(harness.Run) time.Time
+	// attributionByRun is Attribution grouped by session id, set by BuildForest.
+	attributionByRun map[string][]AttributionRecord
 }
 
 func (o Options) lastRecord(run harness.Run) time.Time {
@@ -99,6 +101,7 @@ func BuildForest(runs []harness.Run, options Options) *Forest {
 	if options.Roots == nil {
 		options.Roots = &RootPins{}
 	}
+	options.attributionByRun = attributionByRun(options.Attribution)
 	forest := &Forest{Nodes: map[string]*Node{}}
 	ordered := append([]harness.Run(nil), runs...)
 	sort.Slice(ordered, func(i, j int) bool {
@@ -223,7 +226,7 @@ func assignLineage(node *Node, root, rootSession, inheritedWS string, preserveRo
 	if node.WorkID == "" {
 		node.WorkID = rootSession
 	}
-	applyAttribution(node, options.Attribution, options.DefaultHuman, options.Now)
+	applyAttribution(node, options.attributionByRun, options.DefaultHuman, options.Now)
 	slices.SortFunc(node.Children, func(a, b *Node) int {
 		return cmp.Or(a.Run.StartedAt.Compare(b.Run.StartedAt), strings.Compare(a.Run.SessionID, b.Run.SessionID))
 	})
