@@ -119,7 +119,21 @@ func sessionsReceiver(cfg Config, opts RenderOptions) map[string]any {
 		}
 		receiver["branch_patterns"] = patterns
 	}
+	attributionReceiver(receiver, cfg.Attribution)
 	return receiver
+}
+
+func attributionReceiver(receiver map[string]any, a Attribution) {
+	if len(a.Files) > 0 {
+		files := make([]any, 0, len(a.Files))
+		for _, f := range a.Files {
+			files = append(files, map[string]any{"path": f.Path, "format": f.Format})
+		}
+		receiver["attribution_files"] = files
+	}
+	if a.DefaultHuman != "" {
+		receiver["default_human"] = a.DefaultHuman
+	}
 }
 
 // literal escapes $ as $$, which the collector's config resolver turns back into $, so a regular expression's $ anchor

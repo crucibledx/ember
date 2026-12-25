@@ -24,9 +24,27 @@ type Snapshot struct {
 	Idle                                    time.Duration
 	LastRecord                              time.Time
 	StartedBy                               string
-	WorkstreamID                            string
-	Active                                  []string
+	// StartedByFallback is set when StartedBy came from an ancestor's owner or the default human, which the run's
+	// own owner outranks once native telemetry names it.
+	StartedByFallback bool
+	WorkstreamID      string
+	Active            []string
 }
+
+// AdoptOwner records owner as the run's owner when it has none, and as StartedBy when that is empty or a fallback.
+func (s *Snapshot) AdoptOwner(owner string) {
+	if s.Run.Owner != "" || owner == "" {
+		return
+	}
+	s.Run.Owner = owner
+	s.ownerStartedBy()
+}
+func (s *Snapshot) ownerStartedBy() {
+	if s.Run.Owner != "" && (s.StartedBy == "" || s.StartedByFallback) {
+		s.StartedBy, s.StartedByFallback = s.Run.Harness+":"+s.Run.Owner, false
+	}
+}
+
 type Source interface {
 	Resolve(context.Context, Key, time.Time) (Snapshot, error)
 }
@@ -109,17 +127,12 @@ func (r *Registry) Put(snapshot Snapshot) {
 	defer r.mu.Unlock()
 	snapshot = copySnapshot(snapshot)
 	key := Key{snapshot.Run.Harness, snapshot.Run.SessionID}
+	// The receiver's snapshot is authoritative for StartedBy, so a removed attribution record clears it; only an
+	// owner learned from native telemetry carries over.
 	if previous, ok := r.snaps[key]; ok {
-		if snapshot.Run.Owner == "" {
-			snapshot.Run.Owner = previous.Run.Owner
-		}
-		if snapshot.StartedBy == "" {
-			snapshot.StartedBy = previous.StartedBy
-		}
+		snapshot.AdoptOwner(previous.Run.Owner)
 	}
-	if snapshot.StartedBy == "" && snapshot.Run.Owner != "" {
-		snapshot.StartedBy = snapshot.Run.Harness + ":" + snapshot.Run.Owner
-	}
+	snapshot.ownerStartedBy()
 	if workID := r.nativeWorkIDs[key]; workID != "" {
 		snapshot.WorkID = workID
 	}
@@ -232,10 +245,7 @@ func (r *Registry) NoteOwner(key Key, owner string) {
 	r.mu.Lock()
 	s, ok := r.snaps[key]
 	if ok && s.Run.Owner == "" {
-		s.Run.Owner = owner
-		if s.StartedBy == "" {
-			s.StartedBy = s.Run.Harness + ":" + owner
-		}
+		s.AdoptOwner(owner)
 		r.snaps[key] = s
 	}
 	r.mu.Unlock()

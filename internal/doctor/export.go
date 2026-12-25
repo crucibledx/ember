@@ -1,6 +1,7 @@
 package doctor
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"net/url"
@@ -9,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/crucibledx/ember/internal/config"
+	"github.com/crucibledx/ember/internal/tree"
 )
 
 // stackParts are the local stack's programs and the fixed loopback addresses they answer on (spec 0001 §14).
@@ -73,16 +75,28 @@ func (d *doctor) attribution(cfg config.Config) Check {
 	if len(files) == 0 {
 		return Check{ID: "attribution", Status: OK, Message: "no attribution files configured"}
 	}
-	var failed []string
+	var failed, bad []string
 	for _, f := range files {
 		path, _ := config.Expand(f.Path, d.lookup)
-		if _, err := d.files.ReadFile(path); err != nil {
+		path = config.HomePath(path, d.req.Env.Home)
+		data, err := d.files.ReadFile(path)
+		if err == nil {
+			var skipped int
+			if _, skipped, err = tree.ParseAttribution(bytes.NewReader(data), f.Format); err == nil && skipped > 0 {
+				bad = append(bad, fmt.Sprintf("%d in %s", skipped, path))
+			}
+		}
+		if err != nil {
 			failed = append(failed, err.Error())
 		}
 	}
 	if len(failed) > 0 {
 		return Check{ID: "attribution", Status: Fail, Message: "cannot read " + strings.Join(failed, "; "),
 			Fix: "fix the path in attribution.files of config.yaml, or make the file readable by this user"}
+	}
+	if len(bad) > 0 {
+		return Check{ID: "attribution", Status: Warn, Message: "bad lines skipped: " + strings.Join(bad, ", "),
+			Fix: "fix or remove the lines that are not records of the file's format in attribution.files of config.yaml"}
 	}
 	return Check{ID: "attribution", Status: OK, Message: fmt.Sprintf("%d attribution files readable", len(files))}
 }

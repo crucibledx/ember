@@ -45,6 +45,11 @@ type core struct {
 	dirty bool
 	// patterns are the compiled branch patterns; without any, work ids need no git metadata.
 	patterns []tree.BranchPattern
+	// attribution reads the attribution files, made on the first poll; humans are the records it last returned.
+	attribution *tree.Attributions
+	humans      []tree.AttributionRecord
+	// attributionSkipped is the bad line count of each attribution file's last read.
+	attributionSkipped map[string]int
 }
 
 func newCore(config *Config, adapters []harness.Adapter) *core {
@@ -159,6 +164,7 @@ func (c *core) Poll(ctx context.Context) error {
 			}
 		}
 	}
+	c.loadAttribution()
 	c.applyParents()
 	c.applyRegistryOwners()
 	c.applyRegistryWorkIDs()
@@ -282,7 +288,7 @@ func (c *core) forest(now time.Time) *tree.Forest {
 		work.Patterns, work.Git = c.patterns, newGitFiles()
 	}
 	forest := tree.BuildForest(runs, tree.Options{Now: now, Idle: c.config.Idle, Roots: &c.state.Roots,
-		Work: work, Segments: c.segments(now), LastRecord: c.lastRecord})
+		Work: work, Segments: c.segments(now), LastRecord: c.lastRecord, Attribution: c.humans, DefaultHuman: c.config.DefaultHuman})
 	if len(c.state.Roots.Roots) != pins || len(c.state.Roots.Missing) != missing {
 		c.dirty = true
 	}
@@ -300,7 +306,7 @@ func (c *core) publish(forest *tree.Forest, keys map[string]nodeKey) {
 		for _, call := range node.Run.ToolCalls {
 			spans[call.ID] = registry.SpanRef{TraceID: node.TraceID(), SpanID: tree.ToolSpanID(node.Run.Harness, call.ID)}
 		}
-		c.registry.Put(registry.Snapshot{Run: node.Run, TraceID: node.TraceID(), RootKey: node.RootKey, RootSessionID: node.RootSessionID, WorkID: node.WorkID, WorkstreamID: node.WorkstreamID, Segments: node.Segments, ToolSpans: spans, Idle: node.Idle, LastRecord: node.LastRecord, StartedBy: node.StartedBy, Active: append([]string(nil), node.Active...)})
+		c.registry.Put(registry.Snapshot{Run: node.Run, TraceID: node.TraceID(), RootKey: node.RootKey, RootSessionID: node.RootSessionID, WorkID: node.WorkID, WorkstreamID: node.WorkstreamID, Segments: node.Segments, ToolSpans: spans, Idle: node.Idle, LastRecord: node.LastRecord, StartedBy: node.StartedBy, StartedByFallback: node.StartedByFallback, Active: append([]string(nil), node.Active...)})
 	}
 }
 func (c *core) Resolve(ctx context.Context, key registry.Key, after time.Time) (registry.Snapshot, error) {
@@ -314,6 +320,9 @@ func (c *core) Resolve(ctx context.Context, key registry.Key, after time.Time) (
 			return registry.Snapshot{}, err
 		}
 	}
+	// A session the Slack bridge just launched sends native spans before the next poll; its ledger line is already
+	// written, so its spans get the right human.
+	c.loadAttribution()
 	c.applyParents()
 	c.applyRegistryOwners()
 	c.applyRegistryWorkIDs()

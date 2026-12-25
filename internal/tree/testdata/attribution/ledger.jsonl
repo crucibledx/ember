@@ -1,0 +1,6 @@
+{"at":"2026-01-02T10:10:00.123Z","event":"agent","user":"U1","agent":"agent","ws":"ember","issue":87}
+{"at":"2026-01-02T10:25:00Z","event":"reply","user":"U2","agent":"sub","thread_ts":"1.2"}
+{"at":"2026-01-02T10:12:00Z","event":"route","user":"U3","channel":"C1"}
+{"at":"2026-01-02T10:13:00Z","event":"pr","agent":"agent","pr":95}
+{"at":"2026-01-02T10:14Z","event":"reply","user":"U4","agent":"agent"}
+{"at":"2026-01-02T10:15:00Z","event":"reply","user":"U5","ag
