@@ -76,7 +76,7 @@ func Render(cfg Config, opts RenderOptions) map[string]any {
 		"receivers":  receivers,
 		"processors": map[string]any{
 			"memory_limiter":    map[string]any{"check_interval": "1s", "limit_mib": 512, "spike_limit_mib": 128},
-			registryID:          emberProcessor(cfg.Privacy, hashKeyID),
+			registryID:          emberProcessor(cfg.Mode, cfg.Privacy, hashKeyID),
 			"deltatocumulative": map[string]any{},
 			"batch":             map[string]any{},
 		},
@@ -119,7 +119,21 @@ func sessionsReceiver(cfg Config, opts RenderOptions) map[string]any {
 		}
 		receiver["branch_patterns"] = patterns
 	}
+	attributionReceiver(receiver, cfg.Attribution)
 	return receiver
+}
+
+func attributionReceiver(receiver map[string]any, a Attribution) {
+	if len(a.Files) > 0 {
+		files := make([]any, 0, len(a.Files))
+		for _, f := range a.Files {
+			files = append(files, map[string]any{"path": f.Path, "format": f.Format})
+		}
+		receiver["attribution_files"] = files
+	}
+	if a.DefaultHuman != "" {
+		receiver["default_human"] = a.DefaultHuman
+	}
 }
 
 // literal escapes $ as $$, which the collector's config resolver turns back into $, so a regular expression's $ anchor
@@ -128,7 +142,7 @@ func literal(s string) string {
 	return strings.ReplaceAll(s, "$", "$$")
 }
 
-func emberProcessor(p Privacy, hashKeyID string) map[string]any {
+func emberProcessor(mode string, p Privacy, hashKeyID string) map[string]any {
 	settings := map[string]any{
 		"content": p.Content, "allow": anySlice(p.Allow), "deny": anySlice(p.Deny),
 		"human_identity": p.HumanIdentity, "restore_tool_names": p.RestoreToolNames,
@@ -137,7 +151,7 @@ func emberProcessor(p Privacy, hashKeyID string) map[string]any {
 		settings["hash_key"] = "${env:" + HashKeyVar + "}"
 		settings["hash_key_id"] = hashKeyID
 	}
-	return map[string]any{"registry": registryID, "privacy": settings}
+	return map[string]any{"registry": registryID, "mode": mode, "privacy": settings}
 }
 
 // Destination is where one signal goes: its override, else the shared value, for endpoint, protocol and headers.

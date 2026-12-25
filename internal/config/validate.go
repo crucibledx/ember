@@ -43,8 +43,10 @@ func Validate(cfg Config, lookup Lookup) error {
 	v.privacy(cfg.Privacy)
 	for i, f := range cfg.Attribution.Files {
 		key := fmt.Sprintf("attribution.files[%d]", i)
-		if v.value(key+".path", f.Path) == "" {
+		if path, ok := v.expanded(key+".path", f.Path); ok && path == "" {
 			v.fail(key+".path", "required; the attribution file to read")
+		} else if ok {
+			v.filePath(key+".path", f.Path, path, "~/.ember/attribution.jsonl")
 		}
 		v.oneOf(key+".format", f.Format, "ember", "ledger")
 	}
@@ -227,9 +229,24 @@ func (v *validator) problems(p Problems) {
 	if !ok || file == "" {
 		return
 	}
+	v.filePath("problems.file", p.File, file, "~/crucible-agents/.workstream/problems.jsonl")
+}
+
+// HomePath expands a leading ~/ (or ~\ on Windows) in path to home.
+func HomePath(path, home string) string {
+	for _, prefix := range []string{"~/", `~\`} {
+		if rest, ok := strings.CutPrefix(path, prefix); ok {
+			return filepath.Join(home, rest)
+		}
+	}
+	return path
+}
+
+// filePath checks that file, raw expanded, is absolute or starts with ~/: the collector has no working directory to
+// resolve a relative path against.
+func (v *validator) filePath(key, raw, file, example string) {
 	if !filepath.IsAbs(file) && !strings.HasPrefix(file, "~/") && !strings.HasPrefix(file, `~\`) {
-		v.fail("problems.file", "%s is not an absolute path or one starting with ~/, e.g. "+
-			"~/crucible-agents/.workstream/problems.jsonl", shown(p.File, file))
+		v.fail(key, "%s is not an absolute path or one starting with ~/, e.g. "+example, shown(raw, file))
 	}
 }
 

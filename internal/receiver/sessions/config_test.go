@@ -42,8 +42,8 @@ func TestConfigProblemsFile(t *testing.T) {
 		paths = append(paths, `~\a\b.jsonl`)
 	}
 	for _, path := range paths {
-		if got, want := problemsPath(path, home), filepath.Join(home, "a", "b.jsonl"); got != want {
-			t.Errorf("problemsPath(%q) = %q, want %q", path, got, want)
+		if got, want := config.HomePath(path, home), filepath.Join(home, "a", "b.jsonl"); got != want {
+			t.Errorf("config.HomePath(%q) = %q, want %q", path, got, want)
 		}
 	}
 }

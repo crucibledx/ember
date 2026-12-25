@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crucibledx/ember/internal/buildinfo"
 	"github.com/crucibledx/ember/internal/config"
 )
 
@@ -22,9 +23,15 @@ import (
 // of EMBER_HOME/config.yaml, "stubborn" does too but ignores SIGTERM, "silent" never answers, "fail" exits at once.
 const fakeRunEnv = "EMBER_TEST_FAKE_RUN"
 
+// realRunEnv makes this test binary act as the ember binary itself, with the real components.
+const realRunEnv = "EMBER_TEST_REAL_RUN"
+
 func TestMain(m *testing.M) {
 	if mode := os.Getenv(fakeRunEnv); mode != "" {
 		os.Exit(fakeRun(mode))
+	}
+	if os.Getenv(realRunEnv) != "" {
+		os.Exit(ExitCode(NewRootCommand(buildinfo.Info{}, testCollectorSettings(), NewSystem()).Execute()))
 	}
 	os.Exit(m.Run())
 }

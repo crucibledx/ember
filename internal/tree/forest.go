@@ -58,6 +58,8 @@ type Options struct {
 	Segments func(harness.Run) []Segment
 	// LastRecord, when set, replaces LastRecord(run), so a caller can reuse it across builds.
 	LastRecord func(harness.Run) time.Time
+	// attributionByRun is Attribution grouped by session id, set by BuildForest.
+	attributionByRun map[string][]AttributionRecord
 }
 
 func (o Options) lastRecord(run harness.Run) time.Time {
@@ -76,16 +78,20 @@ type Node struct {
 	RootSessionID string
 	WorkID        string
 	StartedBy     string
-	Active        []string
-	Held          bool
-	Detached      bool
-	Segments      []Segment
-	Idle          time.Duration
+	// StartedByFallback is set when StartedBy came from an ancestor's owner or the default human.
+	StartedByFallback bool
+	Active            []string
+	Held              bool
+	Detached          bool
+	Segments          []Segment
+	Idle              time.Duration
 	// LastRecord is LastRecord(Run), or Options.LastRecord(Run) when that is set.
 	LastRecord time.Time
 	// Status is the status exported for the run: Status(Run, Options.Now, Options.Idle).
 	Status harness.RunStatus
 	parent *Node
+	// startedRecord and ownerHuman are the started-by candidates a child inherits when it has none of its own.
+	startedRecord, ownerHuman string
 }
 type Forest struct {
 	Roots []*Node
@@ -97,6 +103,7 @@ func BuildForest(runs []harness.Run, options Options) *Forest {
 	if options.Roots == nil {
 		options.Roots = &RootPins{}
 	}
+	options.attributionByRun = attributionByRun(options.Attribution)
 	forest := &Forest{Nodes: map[string]*Node{}}
 	ordered := append([]harness.Run(nil), runs...)
 	sort.Slice(ordered, func(i, j int) bool {
@@ -221,7 +228,7 @@ func assignLineage(node *Node, root, rootSession, inheritedWS string, preserveRo
 	if node.WorkID == "" {
 		node.WorkID = rootSession
 	}
-	applyAttribution(node, options.Attribution, options.DefaultHuman, options.Now)
+	applyAttribution(node, options.attributionByRun, options.DefaultHuman, options.Now)
 	slices.SortFunc(node.Children, func(a, b *Node) int {
 		return cmp.Or(a.Run.StartedAt.Compare(b.Run.StartedAt), strings.Compare(a.Run.SessionID, b.Run.SessionID))
 	})

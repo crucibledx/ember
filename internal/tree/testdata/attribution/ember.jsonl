@@ -1,0 +1,9 @@
+{"at":"2026-01-02T10:05:00Z","human":"bob","source":"os","session_id":"orch","role":"started"}
+{"at":"2026-01-02T10:00:00Z","human":"alice","source":"os","session_id":"orch","role":"started"}
+{"at":"2026-01-02T10:30:00Z","human":"carol","source":"slack","session_id":"sub","role":"active"}
+{"at":"2026-01-02T13:00:00Z","human":"dave","source":"os","session_id":"agent","role":"active"}
+
+not json
+{"at":"2026-01-02T10:00:00Z","human":"erin","source":"os","session_id":"orch"}
+{"at":"2026-01-02T10:00:00Z","human":"erin","source":"os","session_id":"orch","role":"owner"}
+{"at":"yesterday","human":"erin","source":"os","session_id":"orch","role":"active"}

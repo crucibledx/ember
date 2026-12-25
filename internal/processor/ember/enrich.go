@@ -37,14 +37,21 @@ func putNonempty(attrs pcommon.Map, key, value string) {
 
 func (p *emberProcessor) noteOwner(snapshot *registry.Snapshot, key registry.Key, mapping harness.Mapping, attrs, resource pcommon.Map) {
 	owner := attribute(attrs, resource, mapping.OwnerKeys...)
-	if owner == "" {
-		return
+	if owner != "" {
+		p.registry.NoteOwner(key, owner)
+	} else {
+		// The snapshot may predate an owner that another record of the same batch reported.
+		owner, _ = p.registry.Owner(key)
 	}
-	p.registry.NoteOwner(key, owner)
-	if snapshot.Run.Owner == "" {
-		snapshot.Run.Owner = owner
-		if snapshot.StartedBy == "" {
-			snapshot.StartedBy = snapshot.Run.Harness + ":" + owner
+	snapshot.AdoptOwner(owner)
+}
+
+func (p *emberProcessor) noteTraceOwners(group *traceGroup) {
+	for _, entry := range group.entries {
+		if entry.known {
+			if owner := attribute(entry.span.Attributes(), entry.resource.Attributes(), entry.mapping.OwnerKeys...); owner != "" {
+				p.registry.NoteOwner(entry.key, owner)
+			}
 		}
 	}
 }

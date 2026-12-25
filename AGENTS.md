@@ -44,7 +44,7 @@ not marked context below is an adapter or tooling. No `util`, `common`, `helpers
 | `internal/stack` | local Docker-free backend for `ember up`: pinned Prometheus, Tempo, Loki and Grafana archives, download with SHA-256 check, unpacking into `EMBER_HOME/stack/`; their configs (`conf/` templates) and dashboard provisioning, the processes `ember run` starts and stops, and readiness | adapter | #91 |
 | `internal/tools/<name>` | repo tooling run with `go run` (`binarysize`) | tooling | #18 |
 | `e2e/harness`, `e2e/commands`, `e2e/contracts` | end-to-end tests of the real binary (build tag `e2e`) | test | #18 |
-| `install/` | `install.sh` (macOS, Linux; POSIX sh, `shellcheck` clean) and `test.sh`, its cases against `internal/tools/fakerelease` (CI on macos and ubuntu) | install | #89 |
+| `install/` | `install.sh` (macOS, Linux; POSIX sh, `shellcheck` clean) and `test.sh`; `install.ps1` (Windows PowerShell 5.1 and 7) and `test.ps1`; each runs its cases against `internal/tools/fakerelease` (CI: `test.sh` on macos and ubuntu, `test.ps1` on windows) | install | #89, #90 |
 
 Never edit `cmd/ember/components.go` by hand; it comes from [`builder-config.yaml`](builder-config.yaml).
 
@@ -65,12 +65,13 @@ Never edit `cmd/ember/components.go` by hand; it comes from [`builder-config.yam
 | `make dashboards` | the Grafana JSON in `dashboards/` from `internal/dashboards` (CI fails when it differs) |
 | `make promql [PROMTOOL=path]` | the dashboard query scenarios in `internal/tools/promql/testdata/` with promtool (Prometheus version pinned as `PROMETHEUS_VERSION`; not part of `check`) |
 | `make shellcheck`, `make install-test` | `shellcheck` on `install/`; `install/test.sh`, `install.sh` against a fake release server (macOS, Linux; not part of `check`) |
+| `make install-test-windows` | `install/test.ps1`, `install.ps1` against a fake release server under Windows PowerShell and `pwsh` (Windows; not part of `check`) |
 | `make dist` | GoReleaser snapshot from [`.goreleaser.yaml`](.goreleaser.yaml) (version pinned as `GORELEASER_VERSION`): five reproducible archives and `checksums.txt` in `dist/`, and the binary size gate |
 | `make clean` | removes `dist/` and `build/` |
 
 Repo tooling that needs more than a recipe is a Go program in `internal/tools/<name>/`, run with `go run` and unit
 tested (`binarysize`, the 80 MiB gate; `promql`, the promtool tests of the dashboard queries; `fakerelease`, the
-GitHub releases stand-in `install/test.sh` runs). Release archives come from GoReleaser: a snapshot on every pull
+GitHub releases stand-in the install tests run; `fakeember`, the stand-in binary `install/test.ps1` installs). Release archives come from GoReleaser: a snapshot on every pull
 request and push, and on a `v*` tag the maintainer pushes, a draft release after `e2e/contracts` checks that the
 tag's version is SemVer.
 

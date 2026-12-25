@@ -45,9 +45,9 @@ func runHome(t *testing.T, config string) (string, System) {
 	return home, sys
 }
 
-// runCollectorCommand runs `ember run args…` in-process with the real component factories.
-func runCollectorCommand(sys System, args ...string) (string, error) {
-	settings := otelcol.CollectorSettings{
+// testCollectorSettings are the binary's collector settings (cmd/ember) with the real component factories.
+func testCollectorSettings() otelcol.CollectorSettings {
+	return otelcol.CollectorSettings{
 		BuildInfo: component.BuildInfo{Command: "ember", Version: "test"},
 		Factories: collectorFactories,
 		ConfigProviderSettings: otelcol.ConfigProviderSettings{ResolverSettings: confmap.ResolverSettings{
@@ -55,7 +55,11 @@ func runCollectorCommand(sys System, args ...string) (string, error) {
 			DefaultScheme:     "env",
 		}},
 	}
-	root := NewRootCommand(buildinfo.Info{}, settings, sys)
+}
+
+// runCollectorCommand runs `ember run args…` in-process with the real component factories.
+func runCollectorCommand(sys System, args ...string) (string, error) {
+	root := NewRootCommand(buildinfo.Info{}, testCollectorSettings(), sys)
 	var out bytes.Buffer
 	root.SetOut(&out)
 	root.SetErr(&out)

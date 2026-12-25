@@ -468,6 +468,9 @@ func TestDoctor(t *testing.T) {
 		wantLine(t, res.stdout, doctor.Fail, "attribution", "cannot read", "ledger.jsonl", "Fix: fix the path in attribution.files")
 		writeFile(t, ledger, "")
 		wantLine(t, de.doctor().stdout, doctor.OK, "attribution", "1 attribution files readable")
+		writeFile(t, ledger, "not json\n"+`{"at":"2026-01-02T03:04:05Z","event":"agent","user":"U1","agent":"s-1"}`+"\n")
+		de.config(t, "attribution: {files: [{path: ~/ledger.jsonl, format: ledger}]}\n")
+		wantLine(t, de.doctor().stdout, doctor.Warn, "attribution", "bad lines skipped: 1 in", "ledger.jsonl", "Fix: fix or remove")
 	})
 
 	t.Run("a configured stack that is not running fails", func(t *testing.T) {

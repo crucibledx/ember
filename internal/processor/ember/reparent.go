@@ -84,6 +84,9 @@ func (p *emberProcessor) processTraces(ctx context.Context, traces ptrace.Traces
 		p.noteUnresolvedTraceGroup(group)
 	}
 	for _, group := range order {
+		p.noteTraceOwners(group)
+	}
+	for _, group := range order {
 		p.enrichTraceGroup(group)
 	}
 	for _, group := range order {
