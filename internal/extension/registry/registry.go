@@ -166,15 +166,40 @@ func (r *Registry) ToolCall(key Key, id string) (harness.ToolCall, bool) {
 	}
 	return harness.ToolCall{}, false
 }
-func (r *Registry) RecordParent(key, parentKey Key, callID string) {
+
+// RecordParent records parentKey and its tool call as key's parent and reports whether key has that parent now. It
+// refuses an edge that would make key its own ancestor through recorded parents or the parents in the runs' files.
+func (r *Registry) RecordParent(key, parentKey Key, callID string) bool {
 	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.descends(parentKey, key) {
+		return false
+	}
 	previous := r.parents[key]
 	if previous.key == parentKey && previous.call == callID {
-		r.mu.Unlock()
-		return
+		return true
 	}
 	r.parents[key] = parent{key: parentKey, call: callID, revision: previous.revision + 1}
-	r.mu.Unlock()
+	return true
+}
+
+// descends reports whether key is ancestor or one of its descendants. r.mu must be held.
+func (r *Registry) descends(key, ancestor Key) bool {
+	seen := map[Key]bool{}
+	for !seen[key] {
+		if key == ancestor {
+			return true
+		}
+		seen[key] = true
+		if p, ok := r.parents[key]; ok {
+			key = p.key
+		} else if s, ok := r.snaps[key]; ok && s.Run.Parent != nil && s.Run.Parent.SessionID != key.RunID {
+			key = Key{Harness: key.Harness, RunID: s.Run.Parent.SessionID}
+		} else {
+			return false
+		}
+	}
+	return false
 }
 func (r *Registry) Parent(key Key) (Key, string, bool) {
 	r.mu.RLock()

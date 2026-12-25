@@ -29,8 +29,10 @@ type Adapter interface {
 type Env struct {
 	Home string
 	// FS is rooted at Home and supplies filesystem discovery without direct adapter I/O.
-	FS       fs.FS
-	OS       string
+	FS fs.FS
+	OS string
+	// Dir is the working directory, where a harness started here reads project settings; empty when unknown.
+	Dir      string
 	Getenv   func(string) string
 	LookPath func(string) (string, error)
 	Command  func(ctx context.Context, name string, args ...string) (string, error)

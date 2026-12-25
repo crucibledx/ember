@@ -8,6 +8,7 @@ import (
 	"go.opentelemetry.io/collector/consumer"
 	"go.opentelemetry.io/collector/processor"
 
+	"github.com/crucibledx/ember/internal/extension/registry"
 	"github.com/crucibledx/ember/internal/harness"
 	"github.com/crucibledx/ember/internal/processor/ember/internal/metadata"
 )
@@ -32,5 +33,6 @@ func NewFactory() processor.Factory {
 }
 
 func newProcessor(cfg *Config, set processor.Settings) *emberProcessor {
-	return &emberProcessor{config: cfg, settings: set, adapters: harness.Adapters(), cache: newRemapCache(100000, remapTTL)}
+	return &emberProcessor{config: cfg, settings: set, adapters: harness.Adapters(), cache: newSpanCache[remap](remapEntries, remapTTL),
+		inbound: newSpanCache[[]registry.Key](inboundEntries, inboundTTL)}
 }

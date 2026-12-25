@@ -2,6 +2,7 @@ package ember
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -256,7 +257,7 @@ func TestReparent(t *testing.T) {
 
 	t.Run("cache expiry and eviction", func(t *testing.T) {
 		now := testBase
-		cache := newRemapCache(2, time.Minute)
+		cache := newSpanCache[remap](2, time.Minute)
 		cache.now = func() time.Time { return now }
 		one, two, three := spanKey{span: testSpan(1)}, spanKey{span: testSpan(2)}, spanKey{span: testSpan(3)}
 		cache.put(one, remap{})
@@ -269,6 +270,19 @@ func TestReparent(t *testing.T) {
 		now = now.Add(2 * time.Minute)
 		if _, ok := cache.get(one); ok {
 			t.Fatal("expired entry survived")
+		}
+		waiting := newSpanCache[[]string](2, time.Minute)
+		waiting.now = func() time.Time { return now }
+		add := func(run string) func([]string) []string {
+			return func(runs []string) []string { return append(runs, run) }
+		}
+		waiting.update(one, add("a"))
+		waiting.update(one, add("b"))
+		if runs, ok := waiting.take(one); !ok || !slices.Equal(runs, []string{"a", "b"}) {
+			t.Fatalf("take = %v %v, want [a b]", runs, ok)
+		}
+		if _, ok := waiting.take(one); ok {
+			t.Fatal("take left the entry")
 		}
 	})
 }

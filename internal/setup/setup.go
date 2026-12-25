@@ -82,6 +82,9 @@ type Plan struct {
 	Harnesses []Harness
 	Edits     []Edit
 	Conflicts []Conflict
+	// Managed are the values an organization's managed settings set, which decide their signals instead of setup:
+	// it writes nothing for those signals, with or without --force and --adopt-existing.
+	Managed   []Conflict
 	Config    config.Config
 	HashKeyID string
 	// Backfill counts the sessions newer than sessions.lookback that the first run exports.
@@ -91,6 +94,9 @@ type Plan struct {
 	EnvScript string
 	// Restart lists the harness files setup changes; whatever reads them must be restarted.
 	Restart []Restart
+	// Unset are environment variables whose value setup replaced or adopted for a harness that reads the environment
+	// ahead of its settings file: until they are unset where the harness starts, it still sends there.
+	Unset []string
 	// Applied are the exclusive harness values the plan writes, recorded in the backup manifest.
 	Applied []AppliedChange
 }
@@ -131,6 +137,7 @@ type builder struct {
 	edits     map[string]*Edit
 	order     []string
 	conflicts []Conflict
+	managed   []Conflict
 	shell     []harness.Change
 	restart   []Restart
 	applied   []AppliedChange
@@ -138,13 +145,17 @@ type builder struct {
 	adopted map[string]adoption
 	// start is the export before any adoption: the existing config's, or --endpoint's.
 	start config.Config
-	// seen maps each value an exclusive harness key already has to where it was found.
-	seen map[string]string
+	// seen are the values exclusive harness keys already have.
+	seen []adoption
+	// harness is the adapter whose changes are being applied, and decided the signals its managed settings decide.
+	harness string
+	decided map[string]bool
+	unset   []string
 }
 
 // Build plans setup for req without writing anything.
 func Build(req Request, files Files) (Plan, error) {
-	b := &builder{req: req, files: files, edits: map[string]*Edit{}, adopted: map[string]adoption{}, seen: map[string]string{}}
+	b := &builder{req: req, files: files, edits: map[string]*Edit{}, adopted: map[string]adoption{}}
 	cfgPath := filepath.Join(req.EmberHome, configFile)
 	raw, err := b.content(cfgPath)
 	if err != nil {
@@ -195,7 +206,8 @@ func Build(req Request, files Files) (Plan, error) {
 		}
 		b.put(cfgPath, encoded, 0o644)
 	}
-	plan.Config, plan.Conflicts, plan.Edits, plan.Applied = cfg, b.conflicts, b.changed(), b.applied
+	plan.Config, plan.Conflicts, plan.Managed, plan.Edits, plan.Applied = cfg, b.conflicts, b.managed, b.changed(), b.applied
+	plan.Unset = b.unset
 	for _, r := range b.restart {
 		changed := slices.ContainsFunc(plan.Edits, func(e Edit) bool { return e.Path == r.Path })
 		if changed && !slices.ContainsFunc(plan.Restart, func(p Restart) bool { return p.Path == r.Path }) {
@@ -240,11 +252,17 @@ func (b *builder) applyHarnesses(plan *Plan, cfg *config.Config, earlier []Appli
 		if !detection.Installed {
 			continue
 		}
+		b.harness = adapter.Name()
 		opts := harness.SetupOptions{ListenHTTP: cfg.Listen.HTTP, FactoryApp: b.req.FactoryApp, Content: cfg.Privacy.Content}
-		for _, change := range adapter.Setup(b.req.Env, opts) {
-			if len(change.OS) > 0 && !slices.Contains(change.OS, b.req.Env.OS) {
-				continue
-			}
+		changes := slices.DeleteFunc(adapter.Setup(b.req.Env, opts), func(c harness.Change) bool {
+			return len(c.OS) > 0 && !slices.Contains(c.OS, b.req.Env.OS)
+		})
+		changes, managed, err := b.unmanaged(changes)
+		if err != nil {
+			return fmt.Errorf("%s: %w", adapter.Name(), err)
+		}
+		b.managed = append(b.managed, managed...)
+		for _, change := range changes {
 			if err := b.apply(change, cfg, earlier); err != nil {
 				return fmt.Errorf("%s: %w", adapter.Name(), err)
 			}
