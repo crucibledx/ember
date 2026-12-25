@@ -2,6 +2,7 @@ package ember
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"go.opentelemetry.io/collector/pdata/pmetric"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 
+	"github.com/crucibledx/ember/internal/config"
 	"github.com/crucibledx/ember/internal/harness"
 	"github.com/crucibledx/ember/internal/privacy"
 	"github.com/crucibledx/ember/internal/tree"
@@ -18,7 +20,7 @@ import (
 
 func newGatewayProcessor() *emberProcessor {
 	p := newTestProcessor(harness.Mapping{})
-	p.config.Mode = ModeGateway
+	p.config.Mode = config.ModeGateway
 	return p
 }
 
@@ -134,16 +136,26 @@ func TestGatewaySpawnLinks(t *testing.T) {
 		}
 	})
 
-	t.Run("a spawn is forgotten after its TTL", func(t *testing.T) {
+	t.Run("a spawn is kept for 24 hours, then forgotten", func(t *testing.T) {
 		p := newGatewayProcessor()
+		if spawnTTL != 24*time.Hour || p.spawns.limit != 100_000 {
+			t.Fatalf("spawns kept for %s, at most %d; want 24h and 100000", spawnTTL, p.spawns.limit)
+		}
 		now := testBase
 		p.spawns.now = func() time.Time { return now }
 		traces, resource := emberSpans()
-		addSpawn(resource, testTrace(1), testSpan(9), "agent-a")
+		addSpawn(resource, testTrace(1), testSpan(9), "agent-a,agent-b")
 		gatewayTestTraces(t, p, traces)
-		now = now.Add(spawnTTL)
+		now = now.Add(spawnTTL - time.Second)
+		before, resource := emberSpans()
+		kept := addAgentSession(t, resource, testTrace(1), "agent-a")
+		gatewayTestTraces(t, p, before)
+		if kept.ParentSpanID() != testSpan(9) {
+			t.Error("a spawn within its TTL did not re-parent an agent")
+		}
+		now = testBase.Add(spawnTTL)
 		later, resource := emberSpans()
-		agent := addAgentSession(t, resource, testTrace(1), "agent-a")
+		agent := addAgentSession(t, resource, testTrace(1), "agent-b")
 		gatewayTestTraces(t, p, later)
 		if agent.ParentSpanID() != orchestratorSpan(t) {
 			t.Error("a spawn older than its TTL re-parented an agent")
@@ -212,20 +224,23 @@ func TestGatewayHashKeys(t *testing.T) {
 		}
 	})
 
-	t.Run("matching or absent key ids are not counted", func(t *testing.T) {
+	t.Run("matching, absent or empty key ids are not counted", func(t *testing.T) {
 		p := newHashing()
-		batch := traces(own, "")
+		batch := traces(own, "", "")
+		batch.ResourceSpans().At(2).Resource().Attributes().PutStr("ember.hash_key.id", "")
 		if err := p.gatewayTraces(batch); err != nil {
 			t.Fatal(err)
 		}
 		if got := registryCounter(p.registry, "hashMismatch"); got != 0 {
 			t.Errorf("hash_key_mismatch = %d, want 0", got)
 		}
-		if got := stringAttr(batch.ResourceSpans().At(1).Resource().Attributes(), "ember.hash_key.id"); got != own {
-			t.Errorf("resource without a key id got %q, want the gateway's %q", got, own)
+		for i := 1; i < 3; i++ {
+			if got := stringAttr(batch.ResourceSpans().At(i).Resource().Attributes(), "ember.hash_key.id"); got != own {
+				t.Errorf("resource %d without a key id got %q, want the gateway's %q", i, got, own)
+			}
 		}
 		started := stringAttr(batch.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes(), "ember.human.started_by")
-		if started == "h1:0011223344556677,slack:U1" || started[:len("h1:0011223344556677,h1:")] != "h1:0011223344556677,h1:" {
+		if started == "h1:0011223344556677,slack:U1" || !strings.HasPrefix(started, "h1:0011223344556677,h1:") {
 			t.Errorf("started by %q: want the agent-hashed id unchanged and the plain one hashed", started)
 		}
 	})
@@ -236,11 +251,13 @@ func TestGatewayHashKeys(t *testing.T) {
 		logs.ResourceLogs().AppendEmpty().Resource().Attributes().PutStr("ember.hash_key.id", "other")
 		metrics := pmetric.NewMetrics()
 		metrics.ResourceMetrics().AppendEmpty().Resource().Attributes().PutStr("ember.hash_key.id", "other")
-		if err := p.gatewayLogs(logs); err != nil {
-			t.Fatal(err)
+		logSink, metricSink := new(consumertest.LogsSink), new(consumertest.MetricsSink)
+		p.nextLogs, p.nextMetrics = logSink, metricSink
+		if err := p.ConsumeLogs(context.Background(), logs); err != nil || logSink.LogRecordCount() != 0 || len(logSink.AllLogs()) != 1 {
+			t.Fatalf("ConsumeLogs: %v, %d batches passed on", err, len(logSink.AllLogs()))
 		}
-		if err := p.gatewayMetrics(metrics); err != nil {
-			t.Fatal(err)
+		if err := p.ConsumeMetrics(context.Background(), metrics); err != nil || len(metricSink.AllMetrics()) != 1 {
+			t.Fatalf("ConsumeMetrics: %v, %d batches passed on", err, len(metricSink.AllMetrics()))
 		}
 		if got := registryCounter(p.registry, "hashMismatch"); got != 2 {
 			t.Errorf("hash_key_mismatch = %d, want 2", got)
@@ -251,7 +268,7 @@ func TestGatewayHashKeys(t *testing.T) {
 func TestConfigMode(t *testing.T) {
 	cfg := createDefaultConfig().(*Config)
 	cfg.Privacy.HashKey = "key"
-	if cfg.Mode != ModeAgent || cfg.Validate() != nil {
+	if cfg.Mode != config.ModeAgent || cfg.Validate() != nil {
 		t.Fatalf("default mode %q does not validate", cfg.Mode)
 	}
 	cfg.Mode = "proxy"

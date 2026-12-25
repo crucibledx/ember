@@ -15,6 +15,7 @@ import (
 	"go.opentelemetry.io/collector/pdata/ptrace"
 
 	"github.com/crucibledx/ember/internal/harness"
+	"github.com/crucibledx/ember/internal/privacy"
 	"github.com/crucibledx/ember/internal/tree"
 )
 
@@ -24,6 +25,7 @@ const (
 	orchestrator1, agent1, remoteAgent = "10000000-0000-4000-8000-000000000001", "10000000-0000-4000-8000-000000000011", "10000000-0000-4000-8000-000000000014"
 	orchestrator2, earlyAgent          = "10000000-0000-4000-8000-000000000002", "10000000-0000-4000-8000-000000000022"
 	orchestrator3, nativeAgent         = "10000000-0000-4000-8000-000000000003", "10000000-0000-4000-8000-000000000033"
+	otherKeyAgent                      = "10000000-0000-4000-8000-000000000005"
 )
 
 // TestGatewayMerge runs a gateway and two agents, one with orchestrators and one with the agents they spawned, as on
@@ -60,6 +62,9 @@ func TestGatewayMerge(t *testing.T) {
 
 	t.Run("an agent sent after its spawn span is under it, in the orchestrator's trace", func(t *testing.T) {
 		spawn := backend.wait(t, "the spawn span", toolSpanOf("toolu_1"))
+		if spawn.spawned != agent1+","+remoteAgent {
+			t.Fatalf("spawn span spawned %q, want %s and %s", spawn.spawned, agent1, remoteAgent)
+		}
 		session := backend.wait(t, "the orchestrator's session span", sessionSpanOf(orchestrator1))
 		agents.write(agent1, "agent", "w-1", orchestrator1, droidUserText)
 		agent := backend.wait(t, "the agent's session span", sessionSpanOf(agent1))
@@ -71,9 +76,13 @@ func TestGatewayMerge(t *testing.T) {
 			t.Errorf("agent session span's parent %s, want the spawn span %s", agent.parent, spawn.id)
 		}
 		want := humanHash(adapter.Name() + ":owner-1")
-		if session.startedBy != want || agent.startedBy != want {
-			t.Errorf("started by %q (orchestrator, agent A) and %q (agent, agent B), want the shared key's %q for both",
-				session.startedBy, agent.startedBy, want)
+		for _, span := range []backendSpan{session, agent} {
+			if span.startedBy != want || span.active != want {
+				t.Errorf("session %s: started by %q, active %q; want the shared key's %q from both agents", span.session, span.startedBy, span.active, want)
+			}
+			if span.hashKeyID != privacy.KeyID(sharedKey) {
+				t.Errorf("session %s arrived with hash key id %q, want the shared key's %q", span.session, span.hashKeyID, privacy.KeyID(sharedKey))
+			}
 		}
 	})
 
@@ -86,11 +95,16 @@ func TestGatewayMerge(t *testing.T) {
 	})
 
 	t.Run("an agent sent before its spawn span stays under the orchestrator's session span", func(t *testing.T) {
-		early := backend.wait(t, "the early agent's session span", sessionSpanOf(earlyAgent))
+		backend.wait(t, "the early agent's session span", sessionSpanOf(earlyAgent))
 		orchestrators.write(orchestrator2, "orchestrator", "w-2", "", droidUserText, droidSpawn("toolu_2"), droidSpawned("toolu_2", earlyAgent))
 		spawn := backend.wait(t, "the later spawn span", toolSpanOf("toolu_2"))
-		if early.parent != tree.SessionSpanID(adapter.Name(), orchestrator2) || early.trace != spawn.trace {
-			t.Errorf("early agent span under %s in trace %s, want the orchestrator's session span in trace %s", early.parent, early.trace, spawn.trace)
+		if spawn.spawned != earlyAgent {
+			t.Fatalf("spawn span spawned %q, want %s", spawn.spawned, earlyAgent)
+		}
+		for _, span := range backend.all(sessionSpanOf(earlyAgent)) {
+			if span.parent != tree.SessionSpanID(adapter.Name(), orchestrator2) || span.trace != spawn.trace {
+				t.Errorf("early agent span under %s in trace %s, want the orchestrator's session span in trace %s", span.parent, span.trace, spawn.trace)
+			}
 		}
 	})
 
@@ -102,15 +116,17 @@ func TestGatewayMerge(t *testing.T) {
 			t.Fatalf("native span to the agent: status %d", status)
 		}
 		orchestrators.append(orchestrator3, 1, droidSpawn("toolu_3"), droidSpawned("toolu_3", nativeAgent))
-		// The agent re-parses a run at most once a second and polls every second: let it parse the spawn call.
-		time.Sleep(2 * time.Second)
-		if status := postTraces(t, orchestratorHTTP, "", droidNative(adapter, orchestrator3, "toolu_3", start.Add(time.Minute))); status != http.StatusOK {
-			t.Fatalf("native spawn span to the agent: status %d", status)
+		// Until the agent has parsed the spawn call, the native span arrives without the spawned agent: resend it.
+		spawned := func(s backendSpan) bool { return s.call == "toolu_3" && s.spawned == nativeAgent }
+		for deadline := time.Now().Add(30 * time.Second); len(backend.all(spawned)) == 0; time.Sleep(500 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("the native spawn span never named the spawned agent; got %+v", backend.all(toolSpanOf("toolu_3")))
+			}
+			if status := postTraces(t, orchestratorHTTP, "", droidNative(adapter, orchestrator3, "toolu_3", start.Add(time.Minute))); status != http.StatusOK {
+				t.Fatalf("native spawn span to the agent: status %d", status)
+			}
 		}
-		spawn := backend.wait(t, "the native spawn span", toolSpanOf("toolu_3"))
-		if spawn.service != adapter.Mapping().Resource["service.name"][0] || spawn.spawned != nativeAgent {
-			t.Fatalf("spawn span %+v, want the native span with ember.spawned.session_ids %s", spawn, nativeAgent)
-		}
+		spawn := backend.wait(t, "the native spawn span", spawned)
 		if want := humanHash("owner-1"); spawn.userID != want {
 			t.Errorf("native user.id %q, want the agent's hash %q unchanged", spawn.userID, want)
 		}
@@ -119,8 +135,10 @@ func TestGatewayMerge(t *testing.T) {
 		if agent.parent != spawn.id || agent.trace != spawn.trace {
 			t.Errorf("agent span under %s in trace %s, want the native spawn span %s in trace %s", agent.parent, agent.trace, spawn.id, spawn.trace)
 		}
-		if spans := backend.all(toolSpanOf("toolu_3")); len(spans) != 1 {
-			t.Errorf("spawn call exported %d times, want only the native span: %+v", len(spans), spans)
+		for _, span := range backend.all(toolSpanOf("toolu_3")) {
+			if span.service != adapter.Mapping().Resource["service.name"][0] || span.id != spawn.id {
+				t.Errorf("spawn call exported as %+v, want only the native span", span)
+			}
 		}
 	})
 
@@ -128,13 +146,12 @@ func TestGatewayMerge(t *testing.T) {
 		if got := hashKeyMismatch(t, gatewayStatus); got != 0 {
 			t.Fatalf("hash_key_mismatch = %d with every agent on the shared key", got)
 		}
-		other := droidNative(adapter, orchestrator3, "", start)
-		other.ResourceSpans().At(0).Resource().Attributes().PutStr("ember.hash_key.id", "0badc0de")
-		if status := postTraces(t, gatewayHTTP, "Bearer "+gatewayToken, other); status != http.StatusOK {
-			t.Fatalf("batch from an agent with another key: status %d", status)
-		}
-		if got := hashKeyMismatch(t, gatewayStatus); got != 1 {
-			t.Errorf("hash_key_mismatch = %d, want 1", got)
+		other := droidSessions{t, t.TempDir(), start}
+		other.write(otherKeyAgent, "orchestrator", "w-5", "", droidUserText)
+		startEmber(t, other.home, agentConfig("127.0.0.1:0"), "EMBER_EXPORT_AUTH=Bearer "+gatewayToken, "EMBER_HASH_KEY=another-hash-key")
+		backend.wait(t, "the other key's session span", sessionSpanOf(otherKeyAgent))
+		if got := hashKeyMismatch(t, gatewayStatus); got < 1 {
+			t.Errorf("hash_key_mismatch = %d after an agent with another key exported, want at least 1", got)
 		}
 	})
 }
@@ -181,7 +198,11 @@ func humanHash(id string) string {
 
 func hashKeyMismatch(t *testing.T, status string) uint64 {
 	t.Helper()
-	resp, err := http.Get("http://" + status + "/status")
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+status+"/status", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}

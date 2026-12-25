@@ -33,5 +33,5 @@ func NewFactory() processor.Factory {
 
 func newProcessor(cfg *Config, set processor.Settings) *emberProcessor {
 	return &emberProcessor{config: cfg, settings: set, adapters: harness.Adapters(), cache: newRemapCache(100000, remapTTL),
-		spawns: newRemapCache(100000, spawnTTL)}
+		spawns: newRemapCache(spawnLimit, spawnTTL)}
 }

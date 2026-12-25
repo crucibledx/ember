@@ -69,7 +69,7 @@ func startEmber(t *testing.T, home, config string, env ...string) *emberProcess 
 
 // backendSpan is what otlpBackend keeps of a span.
 type backendSpan struct {
-	service, name, trace, id, parent, session, call, spawned, startedBy, userID string
+	service, hashKeyID, name, trace, id, parent, session, call, spawned, startedBy, active, userID string
 }
 
 // otlpBackend is an OTLP/HTTP backend that keeps every span it receives.
@@ -99,10 +99,13 @@ func (b *otlpBackend) keep(traces ptrace.Traces) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for _, resource := range traces.ResourceSpans().All() {
-		service := ""
-		if value, ok := resource.Resource().Attributes().Get("service.name"); ok {
-			service = value.AsString()
+		resourceAttr := func(key string) string {
+			if value, ok := resource.Resource().Attributes().Get(key); ok {
+				return value.AsString()
+			}
+			return ""
 		}
+		service, hashKeyID := resourceAttr("service.name"), resourceAttr("ember.hash_key.id")
 		for _, scope := range resource.ScopeSpans().All() {
 			for _, span := range scope.Spans().All() {
 				attr := func(key string) string {
@@ -111,10 +114,10 @@ func (b *otlpBackend) keep(traces ptrace.Traces) {
 					}
 					return ""
 				}
-				b.spans = append(b.spans, backendSpan{service: service, name: span.Name(), trace: span.TraceID().String(),
+				b.spans = append(b.spans, backendSpan{service: service, hashKeyID: hashKeyID, name: span.Name(), trace: span.TraceID().String(),
 					id: span.SpanID().String(), parent: span.ParentSpanID().String(), session: attr("session.id"),
 					call: attr("gen_ai.tool.call.id"), spawned: attr("ember.spawned.session_ids"),
-					startedBy: attr("ember.human.started_by"), userID: attr("user.id")})
+					startedBy: attr("ember.human.started_by"), active: attr("ember.human.active"), userID: attr("user.id")})
 			}
 		}
 	}

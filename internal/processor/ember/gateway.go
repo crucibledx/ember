@@ -12,8 +12,12 @@ import (
 	"github.com/crucibledx/ember/internal/tree"
 )
 
-// spawnTTL bounds how long a gateway remembers a spawn span: a spawned agent's first span may arrive long after it.
-const spawnTTL = 24 * time.Hour
+// A gateway remembers a spawn span for spawnTTL, since a spawned agent's first span may arrive long after it, and
+// at most spawnLimit of them.
+const (
+	spawnTTL   = 24 * time.Hour
+	spawnLimit = 100_000
+)
 
 // gatewayTraces is the processor of a gateway, which has no session files: agents already re-parented and enriched
 // their data, so it only links spawned agents to their spawn spans, splits MCP tool names and applies privacy.

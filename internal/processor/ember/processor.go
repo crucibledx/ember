@@ -12,6 +12,7 @@ import (
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.opentelemetry.io/collector/processor"
 
+	"github.com/crucibledx/ember/internal/config"
 	"github.com/crucibledx/ember/internal/extension/registry"
 	"github.com/crucibledx/ember/internal/harness"
 	"github.com/crucibledx/ember/internal/privacy"
@@ -52,7 +53,7 @@ func (p *emberProcessor) Capabilities() consumer.Capabilities {
 
 func (p *emberProcessor) ConsumeTraces(ctx context.Context, traces ptrace.Traces) error {
 	var err error
-	if p.config.Mode == ModeGateway {
+	if p.config.Mode == config.ModeGateway {
 		err = p.gatewayTraces(traces)
 	} else {
 		err = p.processTraces(ctx, traces)
@@ -64,7 +65,7 @@ func (p *emberProcessor) ConsumeTraces(ctx context.Context, traces ptrace.Traces
 }
 func (p *emberProcessor) ConsumeMetrics(ctx context.Context, metrics pmetric.Metrics) error {
 	var err error
-	if p.config.Mode == ModeGateway {
+	if p.config.Mode == config.ModeGateway {
 		err = p.gatewayMetrics(metrics)
 	} else {
 		err = p.processMetrics(ctx, metrics)
@@ -76,7 +77,7 @@ func (p *emberProcessor) ConsumeMetrics(ctx context.Context, metrics pmetric.Met
 }
 func (p *emberProcessor) ConsumeLogs(ctx context.Context, logs plog.Logs) error {
 	var err error
-	if p.config.Mode == ModeGateway {
+	if p.config.Mode == config.ModeGateway {
 		err = p.gatewayLogs(logs)
 	} else {
 		err = p.processLogs(ctx, logs)
