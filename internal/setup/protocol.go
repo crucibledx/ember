@@ -36,16 +36,15 @@ func (b *builder) protocolConflicts(change harness.Change) (bool, error) {
 	return conflicted, nil
 }
 
-// withEnvironment lists a JSON key's value from the process environment, which the harness reads first, then the
-// one from the file at path.
+// withEnvironment is a JSON key's value the harness uses: the one in the process environment, which it reads first,
+// or else the one from the file at path.
 func (b *builder) withEnvironment(key, value, path string) []found {
-	var values []found
 	name := key[strings.LastIndex(key, ".")+1:]
 	if env := b.req.Env.Getenv(name); env != "" {
-		values = append(values, found{env, environment + name})
+		return []found{{env, environment + name}}
 	}
 	if value != "" {
-		values = append(values, found{value, path})
+		return []found{{value, path}}
 	}
-	return values
+	return nil
 }
