@@ -20,14 +20,16 @@ const (
 	// settleTime is how long Start watches the programs it started: one that exits within it, as on a bad flag or
 	// config, fails the start instead of leaving ember up waiting for its readiness.
 	settleTime = time.Second
-	// reapGrace is how long Start gives programs a killed ember run left to exit before killing them.
-	reapGrace = 5 * time.Second
+	// reapGrace is how long Start gives programs a killed ember run left to exit before killing them; short, so that
+	// reaping and settleTime stay well within the 10 s ember up waits for ember run.
+	reapGrace = 3 * time.Second
 )
 
 // Running is a started stack. Stop ends it.
 type Running struct {
 	procs   []*proc
 	pidFile string
+	unlock  func() // releases runLock
 	// stopping closes when Stop begins; started closes once Start has returned. Exits are reported only after
 	// started and before stopping.
 	stopping, started chan struct{}
@@ -50,20 +52,20 @@ func (s Stack) Start(ctx context.Context, dashboards fs.FS, report io.Writer) (*
 	if missing, err := s.Missing(); err != nil || len(missing) > 0 {
 		return nil, errors.Join(err, s.notInstalled(missing))
 	}
-	if _, err := s.Reap(reapGrace); err != nil {
+	unlock, ok, err := s.lockRun()
+	if err != nil {
 		return nil, err
 	}
-	if err := s.portsFree(ctx); err != nil {
-		return nil, err
+	if !ok {
+		return nil, fmt.Errorf("another ember run already runs the local stack in %s; if an Ember is running, for "+
+			"example one ember up started, it runs the stack", s.Dir)
 	}
-	if err := s.writeConfigs(dashboards); err != nil {
-		return nil, err
-	}
-	if err := os.MkdirAll(s.LogDir, 0o700); err != nil {
-		return nil, fmt.Errorf("create %s: %w", s.LogDir, err)
-	}
-	r := &Running{pidFile: s.pidFile(), stopping: make(chan struct{}), started: make(chan struct{})}
+	r := &Running{pidFile: s.pidFile(), unlock: unlock, stopping: make(chan struct{}), started: make(chan struct{})}
 	defer close(r.started)
+	if err := s.prepare(ctx, dashboards); err != nil {
+		unlock() // nothing started; running.pids stays as reap left it
+		return nil, err
+	}
 	for _, p := range s.Parts {
 		args, err := s.args(p)
 		if err == nil {
@@ -82,6 +84,23 @@ func (s Stack) Start(ctx context.Context, dashboards fs.FS, report io.Writer) (*
 		return nil, err
 	}
 	return r, nil
+}
+
+// prepare stops what a killed ember run left, checks the ports and writes the configs.
+func (s Stack) prepare(ctx context.Context, dashboards fs.FS) error {
+	if _, err := s.reap(reapGrace); err != nil {
+		return err
+	}
+	if err := s.portsFree(ctx); err != nil {
+		return err
+	}
+	if err := s.writeConfigs(dashboards); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(s.LogDir, 0o700); err != nil {
+		return fmt.Errorf("create %s: %w", s.LogDir, err)
+	}
+	return nil
 }
 
 func (s Stack) notInstalled(missing []string) error {
@@ -208,6 +227,7 @@ func (r *Running) Stop(grace time.Duration) {
 	}
 	// Left behind, it names only exited pids, which Reap skips.
 	_ = os.Remove(r.pidFile)
+	r.unlock()
 }
 
 func (r *Running) exitedWithin(grace time.Duration) bool {

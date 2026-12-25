@@ -90,10 +90,10 @@ func TestStackRun(t *testing.T) {
 		}
 	}
 
-	t.Run("a second start finds the ports taken and starts nothing", func(t *testing.T) {
+	t.Run("a second start finds the stack running and starts nothing", func(t *testing.T) {
 		_, err := s.Start(context.Background(), dashboards.Files(), report)
-		if err == nil || !strings.Contains(err.Error(), "needs 127.0.0.1:") || !strings.Contains(err.Error(), "in use") {
-			t.Errorf("err = %v, want a port in use", err)
+		if err == nil || !strings.Contains(err.Error(), "another ember run already runs the local stack in "+s.Dir) {
+			t.Errorf("err = %v, want the stack running", err)
 		}
 	})
 
@@ -191,6 +191,16 @@ func TestStackConfigs(t *testing.T) {
 
 func TestStackStartRefuses(t *testing.T) {
 	s := fakeStack(t)
+	held, err := net.Listen("tcp", loopback(s.Ports.Loki))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.Start(context.Background(), dashboards.Files(), &lockedBuffer{})
+	_ = held.Close()
+	if err == nil || !strings.Contains(err.Error(), "the local stack's Loki needs "+loopback(s.Ports.Loki)+", which is in use") {
+		t.Errorf("err = %v, want Loki's port in use", err)
+	}
+
 	if err := os.RemoveAll(s.Parts[3].Dir(s.Dir)); err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +214,7 @@ func TestStackStartRefuses(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
-	err := s.Wait(ctx, http.DefaultClient)
+	err = s.Wait(ctx, http.DefaultClient)
 	if err == nil || !strings.Contains(err.Error(), "Prometheus (http://"+loopback(s.Ports.Prometheus)+"/-/ready; log "+s.log("prometheus")+")") {
 		t.Errorf("err = %v, want Prometheus named with its log", err)
 	}

@@ -62,14 +62,7 @@ func TestStackReap(t *testing.T) {
 	})
 
 	t.Run("programs of a killed ember run are stopped by the next start", func(t *testing.T) {
-		data, err := os.ReadFile(s.pidFile())
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, programs, _ := strings.Cut(string(data), "\n")
-		if err := os.WriteFile(s.pidFile(), []byte(fmt.Sprintf("%d\n%s", deadPID(t), programs)), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		first.unlock() // as the OS does when the ember run holding it is killed
 		second, err := s.Start(context.Background(), dashboards.Files(), &lockedBuffer{})
 		if err != nil {
 			t.Fatal(err)

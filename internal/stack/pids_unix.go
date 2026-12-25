@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -17,16 +16,19 @@ func ownGroup(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 }
 
-// running reports whether pid runs, or runs as another user.
+// running reports whether pid runs, or runs as another user, and is no zombie.
 func running(pid int) bool {
 	err := syscall.Kill(pid, 0)
-	return err == nil || errors.Is(err, syscall.EPERM)
+	return (err == nil || errors.Is(err, syscall.EPERM)) && !zombie(pid)
 }
 
 // runs reports whether pid runs with a command line that names Stack.Dir, as every program of the stack does.
-func (s Stack) runs(pid int) bool {
-	out, err := exec.Command("ps", "-o", "args=", "-p", strconv.Itoa(pid)).Output()
-	return err == nil && strings.Contains(string(out), s.Dir+string(filepath.Separator))
+func (s Stack) runs(pid int) (bool, error) {
+	args, found, err := commandLine(pid)
+	if err != nil || !found {
+		return false, err
+	}
+	return strings.Contains(args, s.Dir+string(filepath.Separator)), nil
 }
 
 func stopPIDs(pids []int, grace time.Duration) {

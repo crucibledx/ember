@@ -11,8 +11,6 @@ import (
 
 func ownGroup(*exec.Cmd) {}
 
-func running(int) bool { return false }
-
-func (Stack) runs(int) bool { return false }
+func (Stack) runs(int) (bool, error) { return false, nil }
 
 func stopPIDs([]int, time.Duration) {}
