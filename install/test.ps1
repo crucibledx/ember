@@ -180,6 +180,35 @@ try {
         Start-Sleep -Milliseconds 100
     }
     $url = (Get-Content -LiteralPath "$work\url" -Raw).Trim()
+
+    # Errors the fake server cannot cause, such as -OutFile failing to write on a full disk.
+    $script:case = 'transient-errors'
+    $install = [Management.Automation.Language.Parser]::ParseFile("$here\install.ps1", [ref]$null, [ref]$null)
+    . ([scriptblock]::Create($install.Find({
+        param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Test-EmberTransient'
+    }, $true).Extent.Text))
+    $diskFull = [IO.IOException]::new('There is not enough space on the disk.', -2147024784)
+    $httpRequest = { param($inner) [Net.Http.HttpRequestException]::new('An error occurred while sending the request.', $inner) }
+    $errors = [ordered]@{
+        'disk full writing -OutFile' = $false, [AggregateException]::new($diskFull)
+        'disk full, unwrapped' = $false, $diskFull
+        'TLS handshake' = $false, (& $httpRequest ([Security.Authentication.AuthenticationException]::new('handshake')))
+        'TLS trust' = $false, [Net.WebException]::new('trust', [Net.WebExceptionStatus]::TrustFailure)
+        'connection refused' = $true, (& $httpRequest ([Net.Sockets.SocketException]::new(10061)))
+        'response cut short' = $true, (& $httpRequest ([IO.IOException]::new('The response ended prematurely.')))
+        'body cut short during -OutFile' = $true, [AggregateException]::new([Net.Http.HttpIOException]::new(
+            [Net.Http.HttpRequestError]::ResponseEnded, 'The response ended prematurely.'))
+        'timeout' = $true, [Threading.Tasks.TaskCanceledException]::new('timeout')
+        'connect failure in 5.1' = $true, [Net.WebException]::new('refused', [Net.WebExceptionStatus]::ConnectFailure)
+        'connection reset inside WebException' = $true, [Net.WebException]::new('reset', [IO.IOException]::new('reset'),
+            [Net.WebExceptionStatus]::UnknownError, $null)
+    }
+    foreach ($name in $errors.Keys) {
+        $want, $exception = $errors[$name]
+        if ((Test-EmberTransient $exception) -ne $want) { Fail "Test-EmberTransient on $name is not $want" }
+    }
+    Write-Host 'ok   network errors are transient; a full disk and TLS failures are not'
+
     Write-Host "install.ps1 under $Shell ($shellPath)"
     $script:userHome = $work
     Invoke-Install -Command "'Expand-Archive from Microsoft.PowerShell.Archive ' + (Get-Command Expand-Archive).Module.Version"
@@ -281,10 +310,36 @@ try {
         Invoke-Install $refusals[$name].vars
         Assert-Failed
         Assert-Output $refusals[$name].text
+        Assert-NoOutput 'retrying'
         Assert-Missing "$script:userHome\AppData\Local\Programs"
         Assert-UserPath @()
     }
-    Write-Host 'ok   a bad checksums.txt, archive, release, version or platform installs nothing'
+    Write-Host 'ok   a bad checksums.txt, archive, release, version or platform installs nothing, a 404 without retries'
+
+    Start-Case transient-failures
+    $failOnce = "$work\releases\latest", "$work\releases\1.2.3\checksums.txt", "$work\releases\1.2.3\ember_1.2.3_windows_amd64.zip"
+    foreach ($file in $failOnce) { Set-Content -LiteralPath "$file.fail-once" -Value '' }
+    Invoke-Install
+    Assert-Succeeded
+    Assert-Installed "$script:userHome\AppData\Local\Programs\ember\ember.exe" 1.2.3
+    foreach ($what in "$url/latest", 'checksums.txt of release 1.2.3', 'ember_1.2.3_windows_amd64.zip of release 1.2.3') {
+        Assert-Output "Could not get $what ("
+    }
+    Assert-Output 'retrying in 1 s'
+    foreach ($file in $failOnce) { Assert-Missing "$file.fail-once" }
+    Write-Host 'ok   a 503 from /latest, checksums.txt or the zip is retried and the install succeeds'
+
+    Start-Case connection-refused
+    $closed = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+    $closed.Start()
+    $closedUrl = "http://127.0.0.1:$($closed.LocalEndpoint.Port)"
+    $closed.Stop()
+    Invoke-Install @{ EMBER_VERSION = '1.2.3'; EMBER_RELEASES_URL = $closedUrl }
+    Assert-Failed
+    Assert-Output 'retrying in 4 s'
+    Assert-Output "cannot download checksums.txt of release 1.2.3 from $closedUrl"
+    Assert-Missing "$script:userHome\AppData\Local\Programs"
+    Write-Host 'ok   a refused connection is retried three times, then fails'
 
     Start-Case no-published-release
     Remove-Item -LiteralPath "$work\releases\latest"

@@ -4,6 +4,9 @@
 // DIR/<version>/<file>, a .ps1 file as text/plain, so irm | iex gets a string on every Windows (Go would take its
 // type from the Windows registry).
 //
+// A marker file NAME.fail-once next to DIR/latest or a release file makes the first request for it fail with 503
+// Service Unavailable, and removes the marker, so the next request succeeds, as after a brief outage.
+//
 // Usage: go run ./internal/tools/fakerelease -dir DIR -url-file FILE [-lifetime 10m]
 //
 // It listens on a free loopback port, writes its base URL to FILE once it accepts connections, and serves until it
@@ -81,6 +84,9 @@ func newHandler(root *os.Root) http.Handler {
 	mux.HandleFunc("GET /{$}", ok)
 	mux.HandleFunc("GET /tag/{tag}", ok)
 	mux.HandleFunc("GET /latest", func(w http.ResponseWriter, r *http.Request) {
+		if failOnce(w, root, "latest") {
+			return
+		}
 		latest, err := root.ReadFile("latest")
 		if err != nil {
 			http.Redirect(w, r, "/", http.StatusFound)
@@ -95,7 +101,11 @@ func newHandler(root *os.Root) http.Handler {
 			return
 		}
 		// os.Root keeps every name inside the directory.
-		file, err := root.Open(filepath.Join(version, r.PathValue("file")))
+		name := filepath.Join(version, r.PathValue("file"))
+		if failOnce(w, root, name) {
+			return
+		}
+		file, err := root.Open(name)
 		if err != nil {
 			http.NotFound(w, r)
 			return
@@ -112,4 +122,14 @@ func newHandler(root *os.Root) http.Handler {
 		http.ServeContent(w, r, info.Name(), info.ModTime(), file)
 	})
 	return mux
+}
+
+// failOnce answers 503 when name has a fail-once marker and removes it. Only one request can remove it, so
+// concurrent requests see one failure between them.
+func failOnce(w http.ResponseWriter, root *os.Root, name string) bool {
+	if root.Remove(name+".fail-once") != nil {
+		return false
+	}
+	http.Error(w, "unavailable for this request", http.StatusServiceUnavailable)
+	return true
 }

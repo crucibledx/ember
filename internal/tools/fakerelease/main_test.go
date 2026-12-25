@@ -90,6 +90,30 @@ func TestScriptIsText(t *testing.T) {
 	}
 }
 
+func TestFailOnce(t *testing.T) {
+	server := newServer(t, map[string]string{
+		"latest":                        "1.2.3\n",
+		"latest.fail-once":              "",
+		"1.2.3/checksums.txt":           "sums\n",
+		"1.2.3/checksums.txt.fail-once": "",
+	})
+	for _, tt := range []struct{ path, wantPath, wantBody string }{
+		{"/latest", "/tag/v1.2.3", "ok\n"},
+		{"/download/v1.2.3/checksums.txt", "/download/v1.2.3/checksums.txt", "sums\n"},
+	} {
+		t.Run(tt.path, func(t *testing.T) {
+			if path, status, _ := get(t, server.URL+tt.path); path != tt.path || status != http.StatusServiceUnavailable {
+				t.Errorf("first request: got %s %d, want %s 503", path, status, tt.path)
+			}
+			for range 2 {
+				if path, status, body := get(t, server.URL+tt.path); path != tt.wantPath || status != http.StatusOK || body != tt.wantBody {
+					t.Errorf("next request: got %s %d %q, want %s 200 %q", path, status, body, tt.wantPath, tt.wantBody)
+				}
+			}
+		})
+	}
+}
+
 // Before the first published release GitHub redirects /latest to the releases page.
 func TestLatestWithoutRelease(t *testing.T) {
 	server := newServer(t, nil)
