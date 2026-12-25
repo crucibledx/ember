@@ -226,3 +226,27 @@ func TestRegistryResolveRefreshesParentChangedDuringSingleflight(t *testing.T) {
 		t.Fatalf("source calls = %d, want one stale attempt and one refresh", calls.Load())
 	}
 }
+
+func TestRegistryRecordParentRefusesCycles(t *testing.T) {
+	r := New()
+	session, subagent := Key{"fake", "s"}, Key{"fake", "s/a1"}
+	r.Put(Snapshot{Run: harness.Run{Harness: "fake", SessionID: subagent.RunID, Parent: &harness.ParentRef{SessionID: "s", ToolCallID: "task"}}})
+	if r.RecordParent(session, subagent, "grep") {
+		t.Error("a session became the child of the subagent its files say it started")
+	}
+	a, b, c := Key{"fake", "a"}, Key{"fake", "b"}, Key{"fake", "c"}
+	if !r.RecordParent(b, a, "spawn") || !r.RecordParent(c, b, "spawn") || !r.RecordParent(c, b, "spawn") {
+		t.Fatal("a chain of recorded parents was refused")
+	}
+	if r.RecordParent(a, c, "spawn") {
+		t.Error("a run became the child of its grandchild")
+	}
+	if r.RecordParent(a, a, "spawn") {
+		t.Error("a run became its own parent")
+	}
+	for _, key := range []Key{session, a} {
+		if parent, call, ok := r.Parent(key); ok {
+			t.Errorf("%v parent = %v %q, want none", key, parent, call)
+		}
+	}
+}
