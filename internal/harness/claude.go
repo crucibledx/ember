@@ -57,10 +57,6 @@ func (claudeAdapter) Detect(env Env) Detection {
 	return detection
 }
 
-func (claudeAdapter) Setup(Env, SetupOptions) []Change {
-	return nil
-}
-
 // Sessions lists main transcripts, ~/.claude/projects/<project>/<session id>.jsonl, and subagent transcripts,
 // .../<session id>/subagents/agent-<agent id>.jsonl. A subagent's link to its spawning call is in the main transcript,
 // so a subagent ref lists that file too.

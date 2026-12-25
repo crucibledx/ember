@@ -28,6 +28,14 @@ func (b *builder) content(path string) ([]byte, error) {
 	return data, nil
 }
 
+// original returns a file's content before the plan changed it.
+func (b *builder) original(path string) ([]byte, error) {
+	if _, err := b.content(path); err != nil {
+		return nil, err
+	}
+	return b.edits[path].Before, nil
+}
+
 // put sets a file's planned content; content must have been called for path. perm is the mode of a new file. An
 // existing file keeps its mode, except that a private perm (no group or other bits) removes those bits from it.
 func (b *builder) put(path string, data []byte, perm fs.FileMode) {

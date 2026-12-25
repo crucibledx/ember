@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -77,16 +78,25 @@ func runSetup(ctx context.Context, out, errOut io.Writer, sys System, f setupFla
 	}
 	if len(plan.Conflicts) > 0 {
 		conflicts := errors.New("setup found conflicts; nothing was written")
-		return &exitError{code: 2, err: errors.Join(conflicts, printConflicts(errOut, plan.Conflicts))}
+		return &exitError{code: 2, err: errors.Join(conflicts, printConflicts(errOut, slices.Concat(plan.Conflicts, plan.Managed)))}
 	}
-	if f.dryRun {
-		return nil
+	if !f.dryRun {
+		backup, err := setup.Apply(plan, sys.Files, emberHome, req.Now)
+		if err != nil {
+			return err
+		}
+		if err := printNextSteps(out, plan, backup, emberHome, f.profile); err != nil {
+			return err
+		}
 	}
-	backup, err := setup.Apply(plan, sys.Files, emberHome, req.Now)
-	if err != nil {
-		return err
+	if len(plan.Managed) > 0 {
+		msg := "managed settings decide the signals above, so setup wrote nothing for them; everything else is set up"
+		if f.dryRun {
+			msg = "managed settings decide the signals above, so setup would write nothing for them"
+		}
+		return &exitError{code: 2, err: errors.Join(errors.New(msg), printConflicts(errOut, plan.Managed))}
 	}
-	return printNextSteps(out, plan, backup, emberHome, f.profile)
+	return nil
 }
 
 func (f setupFlags) request(ctx context.Context, sys System, home, emberHome string) (setup.Request, error) {
@@ -172,6 +182,10 @@ func printNextSteps(out io.Writer, plan setup.Plan, backup, emberHome string, pr
 	}
 	p.line("Next steps:")
 	var restart []string
+	if len(plan.Unset) > 0 {
+		restart = append(restart, "unset "+strings.Join(plan.Unset, ", ")+" in the shell that starts the harness, since the harness "+
+			"reads them ahead of the settings file setup changed")
+	}
 	if plan.EnvScript != "" {
 		step := "open a new shell or run " + setup.SourceLine(plan.EnvScript)
 		if filepath.Base(plan.EnvScript) == "env.sh" {

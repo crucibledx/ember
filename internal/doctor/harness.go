@@ -26,6 +26,10 @@ type harnessDoctor struct {
 	// mismatches are the base settings not in place, read when the harness is detected.
 	mismatches  []setup.Mismatch
 	mismatchErr error
+	// managed are the endpoints and protocols an organization's managed settings set instead of setup; project are
+	// the other managed settings and the project settings in the working directory that win over setup's.
+	managed []setup.Conflict
+	project []setup.Mismatch
 	// base are the settings setup writes for the current config, content ones excepted; content are those that keep
 	// content capture off; app are the ones only --factory-app writes. Settings of files only --factory-app writes are
 	// in base and content only when a setup wrote that file.
@@ -44,7 +48,7 @@ func (d *doctor) harnesses(cfg *config.Config, mine *Agent) []Check {
 		}
 		h.plan(*cfg)
 		if h.detection.Installed {
-			h.mismatches, h.mismatchErr = setup.Check(h.req.EmberHome, h.req.Env, h.files, h.base)
+			h.mismatchErr = h.readSettings()
 		}
 		checks = append(checks, h.setupCheck(), sessions, parser, h.native(runs, mine), h.contentCheck())
 	}
@@ -83,14 +87,15 @@ func (h *harnessDoctor) setupCheck() Check {
 		return h.check("setup", Fail, h.setupsErr.Error(), "fix or remove the backup named above")
 	case h.mismatchErr != nil:
 		return h.check("setup", Fail, "cannot read its settings: "+h.mismatchErr.Error(), "make the file readable by this user")
+	case len(h.mismatches) == 0 && len(h.managed)+len(h.project) > 0:
+		return h.overruled()
 	case len(h.mismatches) == 0:
 		return h.check("setup", OK, fmt.Sprintf("setup is applied (%d settings match)", len(h.base)), "")
 	case !slices.ContainsFunc(h.mismatches, func(m setup.Mismatch) bool { return m.Current != "" }) && len(h.mismatches) == len(h.base):
 		return h.check("setup", Warn, fmt.Sprintf("setup is not applied: none of its %d settings is in place", len(h.base)),
 			"run ember setup --harness "+h.name)
 	}
-	return h.check("setup", Fail, "settings differ from setup: "+describe(h.mismatches),
-		"rerun ember setup (with --force to replace a value another tool wrote)")
+	return h.differs()
 }
 
 // setUp reports whether setup wrote this harness's settings: some of them are in place.
@@ -201,8 +206,15 @@ func later(a, b time.Time) time.Time {
 // environment never loaded, the --factory-app settings missing, or, when none of those shows, a harness not restarted.
 func (h *harnessDoctor) missingStep() string {
 	var steps []string
+	for _, m := range h.managed {
+		steps = append(steps, fmt.Sprintf("ask whoever manages %s to point %s at Ember; it overrides Ember's", m.File, m.Key))
+	}
 	if overrides, err := setup.Overrides(h.req.Env, h.files, h.base); err == nil {
 		for _, o := range overrides {
+			if managedBy(o) {
+				steps = append(steps, askManager(o)+"; it overrides Ember's")
+				continue
+			}
 			steps = append(steps, fmt.Sprintf("remove the setting that gives %s another value (%s); it overrides Ember's",
 				o.Change.Key, o.Where))
 		}
@@ -247,8 +259,7 @@ func (h *harnessDoctor) contentCheck() Check {
 		return h.check("content", Fail, "cannot read its settings: "+err.Error(), "make the file readable by this user")
 	}
 	if len(mismatches) > 0 {
-		return h.check("content", Warn, "content capture may be on: "+describe(mismatches),
-			"set privacy.content: false in config.yaml and rerun ember setup")
+		return h.check("content", Warn, "content capture may be on: "+describe(mismatches), contentFix(mismatches))
 	}
 	keys := make([]string, 0, len(h.content))
 	for _, c := range h.content {

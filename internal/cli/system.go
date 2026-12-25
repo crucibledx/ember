@@ -25,8 +25,10 @@ import (
 type System struct {
 	OS          string
 	UserHomeDir func() (string, error)
-	Getenv      func(string) string
-	LookupEnv   func(string) (string, bool)
+	// Getwd returns the working directory; nil means unknown.
+	Getwd     func() (string, error)
+	Getenv    func(string) string
+	LookupEnv func(string) (string, bool)
 	// Setenv sets a variable in this process's environment, which the collector expands config references from.
 	Setenv   func(key, value string) error
 	LookPath func(string) (string, error)
@@ -50,7 +52,7 @@ type System struct {
 // NewSystem returns the real operating system.
 func NewSystem() System {
 	return System{
-		OS: runtime.GOOS, UserHomeDir: os.UserHomeDir, Getenv: os.Getenv, LookupEnv: os.LookupEnv, Setenv: os.Setenv,
+		OS: runtime.GOOS, UserHomeDir: os.UserHomeDir, Getwd: os.Getwd, Getenv: os.Getenv, LookupEnv: os.LookupEnv, Setenv: os.Setenv,
 		LookPath: exec.LookPath,
 		Command:  runCommand, Now: time.Now, Rand: rand.Reader, Adapters: harness.Adapters,
 		CheckPort: checkPort, Dial: (&net.Dialer{}).DialContext, Files: osFiles{}, Executable: os.Executable,
@@ -74,7 +76,14 @@ func (s System) homes() (string, string, error) {
 }
 
 func (s System) harnessEnv(home string) harness.Env {
-	return harness.Env{Home: home, FS: os.DirFS(home), OS: s.OS, Getenv: s.Getenv, LookPath: s.LookPath, Command: s.Command}
+	env := harness.Env{Home: home, FS: os.DirFS(home), OS: s.OS, Getenv: s.Getenv, LookPath: s.LookPath, Command: s.Command}
+	if s.Getwd != nil {
+		// A working directory that no longer exists has no project settings to read.
+		if dir, err := s.Getwd(); err == nil {
+			env.Dir = dir
+		}
+	}
+	return env
 }
 
 func runCommand(ctx context.Context, name string, args ...string) (string, error) {
