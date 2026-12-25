@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/crucibledx/ember/internal/config"
@@ -73,34 +74,71 @@ func (b *builder) apply(change harness.Change, cfg *config.Config, earlier []App
 		}
 		conflicted := false
 		for _, e := range existing {
-			if _, ok := b.seen[e.value]; !ok {
-				b.seen[e.value] = e.where
+			found, err := b.adoption(change, e.value, e.where)
+			if err != nil {
+				return fmt.Errorf("%s: %w", change.Key, err)
 			}
+			b.seen = append(b.seen, found)
 			if e.value == change.Value || ours && !b.req.AdoptExisting || wroteEarlier(earlier, change, e.value) {
 				continue
 			}
 			switch {
 			case b.req.AdoptExisting:
-				if err := b.adopt(change, e.value, e.where, cfg); err != nil {
+				if err := b.adopt(change, found, cfg); err != nil {
 					return fmt.Errorf("%s: %w", change.Key, err)
 				}
-			case exportsTo(*cfg, change, e.value):
+			case exportsTo(*cfg, b.carried(change), found):
+				b.stillSet(change)
 			case !b.req.Force:
 				b.conflicts = append(b.conflicts, Conflict{File: e.where, Key: change.Key, Current: e.value, Wanted: change.Value, Fix: exclusiveFix})
 				conflicted = true
 			}
 		}
-		if conflicted {
+		protocols, err := b.protocolConflicts(change)
+		if err != nil {
+			return err
+		}
+		if b.req.Force || b.req.AdoptExisting {
+			b.stillSet(change)
+		}
+		if conflicted || protocols || b.partlyDecided(change) {
 			return nil
 		}
 	}
 	return b.write(change)
 }
 
-// found is a key's existing value and where it was found.
+// stillSet records the environment variables that give a change's key, or an endpoint's protocol and headers, another
+// value than setup writes or adopted: a harness that reads the environment ahead of the file setup writes keeps that
+// value, such as telemetry turned off or another destination, until they are unset where it starts.
+func (b *builder) stillSet(change harness.Change) {
+	if change.Target != harness.JSONKey || !change.Environment {
+		return
+	}
+	keys := [][2]string{{change.Key, change.Value}}
+	if change.Exclusive {
+		keys = append(keys, [2]string{change.ProtocolKey, config.ProtocolHTTP}, [2]string{change.HeadersKey, ""})
+	}
+	for i, s := range keys {
+		key, ours := s[0], s[1]
+		name := key[strings.LastIndex(key, ".")+1:]
+		value := b.req.Env.Getenv(name)
+		differs := value != ours
+		if i == 0 {
+			differs = !holds(value, change, nil)
+		}
+		if key != "" && value != "" && differs && !slices.Contains(b.unset, name) {
+			b.unset = append(b.unset, name)
+		}
+	}
+}
+
+// found is a key's existing value and where it was found: a path, or environment and the variable's name.
 type found struct {
 	value, where string
 }
+
+const environment = "environment variable "
 
 // wroteEarlier reports whether an earlier setup wrote value for this change, so a changed listen address replaces
 // Ember's own old value instead of counting as someone else's export.
@@ -129,26 +167,33 @@ func (b *builder) emberShellSets(change harness.Change) (bool, error) {
 	return ok && value == change.Value, nil
 }
 
-// exportsTo reports whether Ember already exports every signal of change to endpoint, as after an earlier
+// exportsTo reports whether Ember already exports each of signals where a value found sends it, as after an earlier
 // --adopt-existing: the harness value adopted then may still be in the caller's environment. With --adopt-existing the
 // value is adopted again, so its protocol and headers are reconciled too.
-func exportsTo(cfg config.Config, change harness.Change, endpoint string) bool {
-	for _, signal := range signals(change) {
-		if destination(cfg.Export, signal) != endpoint {
+func exportsTo(cfg config.Config, signals []string, found adoption) bool {
+	for _, signal := range signals {
+		if destination(cfg.Export, signal) != found.url(signal) {
 			return false
 		}
 	}
 	return true
 }
 
-// companion reads a key that goes with a value found at where, such as an endpoint's protocol and headers: from the
-// same file or profile, or from the environment when the value came from there.
+// companion reads a key that goes with a value found at where, such as an endpoint's protocol and headers. A JSON key
+// has one value the harness uses, from the environment or else the file, wherever the endpoint came from; a shell
+// variable or env file line is read from the same file or profile, or from the environment when the value came from
+// there.
 func (b *builder) companion(change harness.Change, key, where string) (string, error) {
+	if key == "" {
+		return "", nil
+	}
 	values, err := b.existing(change, key)
 	if err != nil {
 		return "", err
 	}
-	const environment = "environment variable "
+	if change.Target == harness.JSONKey && len(values) > 0 {
+		return values[0].value, nil
+	}
 	for _, v := range values {
 		if v.where == where || strings.HasPrefix(v.where, environment) && strings.HasPrefix(where, environment) {
 			return v.value, nil
@@ -157,8 +202,9 @@ func (b *builder) companion(change harness.Change, key, where string) (string, e
 	return "", nil
 }
 
-// existing finds every non-empty value a key has for a change's target. A shell variable is checked in the caller's
-// environment and in each shell profile, since a harness may start from any of those shells.
+// existing finds every non-empty value a key has for a change's target, as it was before setup. A shell variable is
+// checked in the caller's environment and in each shell profile, since a harness may start from any of those shells.
+// A JSON key the harness also reads from the environment has only the value it uses.
 func (b *builder) existing(change harness.Change, key string) ([]found, error) {
 	var value string
 	switch change.Target {
@@ -168,22 +214,25 @@ func (b *builder) existing(change harness.Change, key string) ([]found, error) {
 			return nil, err
 		}
 		if value := b.req.Env.Getenv(key); value != "" {
-			return append([]found{{value, "environment variable " + key}}, profiles...), nil
+			return append([]found{{value, environment + key}}, profiles...), nil
 		}
 		return profiles, nil
 	case harness.EnvFile:
-		data, err := b.content(change.Path)
+		data, err := b.original(change.Path)
 		if err != nil {
 			return nil, err
 		}
 		value, _ = envValue(data, key)
 	case harness.JSONKey:
-		data, err := b.content(change.Path)
+		data, err := b.original(change.Path)
 		if err != nil {
 			return nil, err
 		}
 		if value, err = jsonValue(data, key); err != nil {
 			return nil, fmt.Errorf("%s: %w", change.Path, err)
+		}
+		if change.Environment {
+			return b.withEnvironment(key, value, change.Path), nil
 		}
 	default:
 		return nil, fmt.Errorf("unknown change target %q", change.Target)
@@ -224,6 +273,7 @@ func (b *builder) write(change harness.Change) error {
 		return fmt.Errorf("unknown change target %q", change.Target)
 	}
 	b.restart = append(b.restart, Restart{Path: change.Path, Note: change.Note})
+	b.stillSet(change)
 	b.record(change)
 	return nil
 }

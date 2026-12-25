@@ -111,7 +111,7 @@ func (p *emberProcessor) linkSpawns(traces ptrace.Traces) {
 		harnessName := stringValue(span.Attributes(), "ember.harness")
 		for session := range strings.SplitSeq(stringValue(span.Attributes(), "ember.spawned.session_ids"), ",") {
 			if key, ok := sessionSpanKey(span.TraceID(), harnessName, session); ok {
-				p.spawns.put(key, remap{moved: true, newTrace: span.TraceID(), newSpan: span.SpanID()})
+				p.spawns.put(key, span.SpanID())
 			}
 		}
 	})
@@ -127,7 +127,7 @@ func (p *emberProcessor) linkSpawns(traces ptrace.Traces) {
 			return
 		}
 		if spawn, found := p.spawns.get(own); found {
-			span.SetParentSpanID(spawn.newSpan)
+			span.SetParentSpanID(spawn)
 		}
 	})
 }

@@ -10,7 +10,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -60,13 +59,14 @@ func check(args []string) (string, bool, error) {
 			withinLimit = false
 			continue
 		}
-		size, name := info.Size(), filepath.Base(file)
+		// The whole path: every target's binary is named ember, and its directory names the target.
+		size := info.Size()
 		if size > limit {
-			fmt.Fprintf(&report, "FAIL %s %.1f MiB (%d bytes) exceeds %d MiB\n", name, float64(size)/mib, size, maxMiB)
+			fmt.Fprintf(&report, "FAIL %s %.1f MiB (%d bytes) exceeds %d MiB\n", file, float64(size)/mib, size, maxMiB)
 			withinLimit = false
 			continue
 		}
-		fmt.Fprintf(&report, "ok   %s %.1f MiB (%d bytes)\n", name, float64(size)/mib, size)
+		fmt.Fprintf(&report, "ok   %s %.1f MiB (%d bytes)\n", file, float64(size)/mib, size)
 	}
 	return report.String(), withinLimit, nil
 }

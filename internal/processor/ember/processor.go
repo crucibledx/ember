@@ -7,6 +7,7 @@ import (
 
 	"go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/collector/consumer"
+	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/plog"
 	"go.opentelemetry.io/collector/pdata/pmetric"
 	"go.opentelemetry.io/collector/pdata/ptrace"
@@ -18,15 +19,20 @@ import (
 	"github.com/crucibledx/ember/internal/privacy"
 )
 
-const remapTTL = time.Hour
+const (
+	remapEntries = 100000
+	remapTTL     = time.Hour
+)
 
 type emberProcessor struct {
 	config    *Config
 	settings  processor.Settings
 	adapters  []harness.Adapter
 	registry  *registry.Registry
-	cache     *remapCache
-	spawns    *remapCache
+	cache     *spanCache[remap]
+	inbound   *spanCache[[]registry.Key]
+	spawns    *spanCache[pcommon.SpanID]
+	adopting  sync.Mutex
 	hashID    string
 	hashOnce  sync.Once
 	resolveFn func(context.Context, registry.Key, time.Time) (registry.Snapshot, error)
