@@ -71,6 +71,9 @@ func Install(ctx context.Context, client *http.Client, stackDir string, parts []
 	}
 	for i, p := range missing {
 		if err := unpack(ctx, files[i], p, stackDir); err != nil {
+			if ctx.Err() != nil {
+				return err
+			}
 			return fmt.Errorf("%w; check the free space in %s (the stack needs about %s) and %s", err, stackDir,
 				humanSize(diskMB*1e6), retry)
 		}
@@ -96,13 +99,24 @@ func missingParts(stackDir string, parts []Part) ([]Part, error) {
 // removeLeftovers deletes the partial downloads and unpacked directories of an install that was killed before its
 // own cleanup ran. Only called with the install lock held, so none of them belongs to a running install.
 func removeLeftovers(stackDir, downloads string) error {
-	for _, pattern := range []string{filepath.Join(downloads, "*.part"), filepath.Join(stackDir, ".*.partial")} {
-		matches, err := filepath.Glob(pattern)
-		if err != nil {
-			return fmt.Errorf("find leftovers: %w", err)
+	leftovers := []struct {
+		dir            string
+		prefix, suffix string
+	}{{downloads, "", ".part"}, {stackDir, ".", ".partial"}}
+	for _, l := range leftovers {
+		// ReadDir and name matching, not Glob: the directory itself may hold pattern characters such as [.
+		entries, err := os.ReadDir(l.dir)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
 		}
-		for _, m := range matches {
-			if err := os.RemoveAll(m); err != nil {
+		if err != nil {
+			return fmt.Errorf("find leftovers of an interrupted install: %w", err)
+		}
+		for _, e := range entries {
+			if !strings.HasPrefix(e.Name(), l.prefix) || !strings.HasSuffix(e.Name(), l.suffix) {
+				continue
+			}
+			if err := os.RemoveAll(filepath.Join(l.dir, e.Name())); err != nil {
 				return fmt.Errorf("remove a leftover of an interrupted install: %w", err)
 			}
 		}

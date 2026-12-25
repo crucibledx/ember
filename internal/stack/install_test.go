@@ -386,6 +386,70 @@ func TestStackInstallWaitsForAnother(t *testing.T) {
 	}
 }
 
+// cancelAfter is a context that reports itself cancelled from its n-th Err call on, so a test can cancel in the
+// middle of copying one archive member.
+type cancelAfter struct {
+	context.Context
+	mu sync.Mutex
+	n  int
+}
+
+func (c *cancelAfter) Err() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.n--; c.n <= 0 {
+		return context.Canceled
+	}
+	return nil
+}
+
+func TestStackUnpackCancelled(t *testing.T) {
+	big := strings.Repeat("loki program ", 1<<16) // copied in many reads
+	file := filepath.Join(t.TempDir(), "loki.zip")
+	if err := os.WriteFile(file, zipped(t, entry{name: "loki-os-arch", body: big, mode: 0o755}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := Part{Component: Component{Name: "loki", Title: "Loki", Version: "1"},
+		Archive: Archive{URL: "https://example.com/loki.zip", Exe: "loki-os-arch"}}
+	probe := &cancelAfter{Context: context.Background(), n: 1 << 20}
+	if err := unpack(probe, file, p, t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	checks := 1<<20 - probe.n
+	if checks < 10 {
+		t.Fatalf("an unpack checked the context %d times; want one per read", checks)
+	}
+	// Cancelled while copying the member, and cancelled only at the last check, after every entry is written.
+	for _, n := range []int{3, checks} {
+		dir := t.TempDir()
+		err := unpack(&cancelAfter{Context: context.Background(), n: n}, file, p, dir)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancel at check %d of %d: err = %v, want context.Canceled", n, checks, err)
+		}
+		assertOnly(t, dir)
+	}
+}
+
+func TestStackInstallPatternInPath(t *testing.T) {
+	r := newReleases(t, map[string][]byte{})
+	alpha, beta := goodArchives(t)
+	parts := testParts(r, alpha, beta)
+	base := t.TempDir()
+	// "ember[dev]" as a glob matches "emberd": a leftover there belongs to another install and stays.
+	sibling := filepath.Join(base, "emberd", "stack", ".alpha-1.partial")
+	if err := os.MkdirAll(sibling, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(base, "ember[dev]", "stack")
+	if err := Install(context.Background(), r.Client(), dir, parts, r.out); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(sibling); err != nil {
+		t.Errorf("removed another directory's leftover: %v", err)
+	}
+	assertOnly(t, dir, ".install.lock", "alpha-1.0", "beta-2.0", "downloads")
+}
+
 // assertOnly fails unless dir holds exactly these names.
 func assertOnly(t *testing.T, dir string, want ...string) {
 	t.Helper()

@@ -25,7 +25,11 @@ func unpack(ctx context.Context, file string, p Part, stackDir string) error {
 		return fmt.Errorf("unpack %s: %w", p.Title, err)
 	}
 	defer func() { _ = os.RemoveAll(tmp) }() // gone already once renamed
-	if err := extract(ctx, file, p.Archive, tmp); err != nil {
+	err = extract(ctx, file, p.Archive, tmp)
+	if err == nil {
+		err = ctx.Err() // a cancelled unpack is not committed, even after its last entry
+	}
+	if err != nil {
 		return fmt.Errorf("unpack %s from %s: %w", p.Title, filepath.Base(file), err)
 	}
 	if err := os.Rename(tmp, p.Dir(stackDir)); err != nil {
@@ -186,7 +190,7 @@ func (w entryWriter) file(entry string, mode fs.FileMode, r io.Reader) error {
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(out, r); err != nil {
+	if _, err := io.Copy(out, ctxReader{ctx: w.ctx, r: r}); err != nil {
 		_ = out.Close()
 		return fmt.Errorf("write %s: %w", name, err)
 	}
