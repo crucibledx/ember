@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -97,6 +98,65 @@ func TestRunStartsAndStopsStack(t *testing.T) {
 			_ = syscall.Kill(pid, syscall.SIGKILL)
 		}
 	}
+}
+
+func TestStackLeftovers(t *testing.T) {
+	// leftover starts a program with the stack's directory on its command line, as a stack program a killed ember
+	// run left, records it with a dead ember run, and returns whether it has exited.
+	leftover := func(t *testing.T, emberHome string) func() bool {
+		t.Helper()
+		dir := filepath.Join(emberHome, "stack")
+		cmd := exec.Command(os.Args[0], filepath.Join(dir, "prometheus-9", "prometheus")) //nolint:gosec // this test binary
+		cmd.Env = append(os.Environ(), fakeRunEnv+"=silent")
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		exited := make(chan struct{})
+		go func() { _ = cmd.Wait(); close(exited) }()
+		t.Cleanup(func() { _ = cmd.Process.Kill(); <-exited })
+		dead := exec.Command("true")
+		if err := dead.Run(); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(dir, "running.pids"), fmt.Sprintf("%d\n%d\n", dead.Process.Pid, cmd.Process.Pid))
+		return func() bool {
+			select {
+			case <-exited:
+				return true
+			case <-time.After(5 * time.Second):
+				return false
+			}
+		}
+	}
+
+	t.Run("down stops them", func(t *testing.T) {
+		sys, emberHome := stackHome(t, "serve", "")
+		gone := leftover(t, emberHome)
+		res := runEmber(sys, "down")
+		if res.code != 0 || res.stdout != "Ember is not running.\n"+
+			"Stopped 1 of the local stack's programs, which a killed ember run left running.\n" {
+			t.Errorf("down: exit %d\n%s%s", res.code, res.stdout, res.stderr)
+		}
+		if !gone() {
+			t.Error("the leftover program still runs")
+		}
+	})
+
+	t.Run("an up that kills the ember run it started stops them", func(t *testing.T) {
+		sys, emberHome := stackHome(t, "silent", "")
+		if err := os.MkdirAll(filepath.Join(emberHome, "stack", "prometheus-9"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		sys.DaemonTimeout = 300 * time.Millisecond
+		gone := leftover(t, emberHome)
+		res := runEmber(sys, "up")
+		if res.code != 1 || !strings.Contains(res.stderr, "did not answer") {
+			t.Errorf("up: exit %d\n%s%s", res.code, res.stdout, res.stderr)
+		}
+		if !gone() {
+			t.Error("the leftover program still runs")
+		}
+	})
 }
 
 // syncBuffer is an output that a test reads while a command writes it.

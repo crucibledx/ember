@@ -9,31 +9,49 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
 )
 
+const (
+	// settleTime is how long Start watches the programs it started: one that exits within it, as on a bad flag or
+	// config, fails the start instead of leaving ember up waiting for its readiness.
+	settleTime = time.Second
+	// reapGrace is how long Start gives programs a killed ember run left to exit before killing them.
+	reapGrace = 5 * time.Second
+)
+
 // Running is a started stack. Stop ends it.
 type Running struct {
-	procs    []*proc
-	stopping chan struct{}
-	stopOnce sync.Once
+	procs   []*proc
+	pidFile string
+	// stopping closes when Stop begins; started closes once Start has returned. Exits are reported only after
+	// started and before stopping.
+	stopping, started chan struct{}
+	stopOnce          sync.Once
 }
 
 type proc struct {
 	title, log string
 	cmd        *exec.Cmd
 	exited     chan struct{}
+	err        error // cmd.Wait's, set before exited closes
 }
 
 // Start renders the configs and provisions the dashboards (the *.json in dashboards), then starts every program,
-// each in Stack.Dir/data/<name> and logging to LogDir/stack-<name>.log. It starts nothing when a part is missing or
-// a port the stack needs is taken, and stops what it started when one program fails to start. A program that exits
-// before Stop is reported to report.
+// each in Stack.Dir/data/<name> and logging to LogDir/stack-<name>.log. It first stops programs that an earlier,
+// killed ember run left (see Reap). It starts nothing when a part is missing or a port the stack needs is taken, and
+// stops what it started when one program fails to start or exits at once. A program that exits later, before Stop,
+// is reported to report.
 func (s Stack) Start(ctx context.Context, dashboards fs.FS, report io.Writer) (*Running, error) {
 	if missing, err := s.Missing(); err != nil || len(missing) > 0 {
 		return nil, errors.Join(err, s.notInstalled(missing))
+	}
+	if _, err := s.Reap(reapGrace); err != nil {
+		return nil, err
 	}
 	if err := s.portsFree(ctx); err != nil {
 		return nil, err
@@ -44,16 +62,24 @@ func (s Stack) Start(ctx context.Context, dashboards fs.FS, report io.Writer) (*
 	if err := os.MkdirAll(s.LogDir, 0o700); err != nil {
 		return nil, fmt.Errorf("create %s: %w", s.LogDir, err)
 	}
-	r := &Running{stopping: make(chan struct{})}
+	r := &Running{pidFile: s.pidFile(), stopping: make(chan struct{}), started: make(chan struct{})}
+	defer close(r.started)
 	for _, p := range s.Parts {
 		args, err := s.args(p)
 		if err == nil {
 			err = r.start(s, p, args, report)
 		}
+		if err == nil {
+			err = r.record()
+		}
 		if err != nil {
 			r.Stop(time.Second)
 			return nil, err
 		}
+	}
+	if err := r.settle(settleTime); err != nil {
+		r.Stop(time.Second)
+		return nil, err
 	}
 	return r, nil
 }
@@ -66,15 +92,15 @@ func (s Stack) notInstalled(missing []string) error {
 		"URL to export elsewhere", s.Dir, missing)
 }
 
-// portsFree fails, naming the port and its program, when something already listens on one of the stack's ports:
-// most likely a stack that an earlier, killed ember run left.
+// portsFree fails, naming the port and its program, when something already listens on one of the stack's ports.
 func (s Stack) portsFree(ctx context.Context) error {
 	var lc net.ListenConfig
 	for _, o := range s.Ports.all() {
 		l, err := lc.Listen(ctx, "tcp", loopback(o.port))
 		if err != nil {
-			return fmt.Errorf("the local stack's %s needs %s, which is in use (%w). Stop what holds it, such as a "+
-				"stack an earlier ember run left, then run ember up again", o.title, loopback(o.port), err)
+			return fmt.Errorf("the local stack's %s needs %s, which is in use (%w). If an Ember is running already, "+
+				"for example one ember up started, it runs the stack; otherwise stop what holds the port and run ember up "+
+				"again", o.title, loopback(o.port), err)
 		}
 		_ = l.Close() // only probing
 	}
@@ -104,6 +130,15 @@ func (s Stack) args(p Part) ([]string, error) {
 	return nil, fmt.Errorf("the local stack has no command line for %s", p.Name)
 }
 
+// programEnv is ember run's environment for the programs, without Ember's own variables (the hash key from
+// export.env among them), which they do not need, and without GF_*, which Grafana would apply over grafana.ini,
+// for example moving it off loopback.
+func programEnv(env []string) []string {
+	return slices.DeleteFunc(slices.Clone(env), func(kv string) bool {
+		return strings.HasPrefix(kv, "GF_") || strings.HasPrefix(kv, "EMBER_")
+	})
+}
+
 func (r *Running) start(s Stack, p Part, args []string, report io.Writer) error {
 	log, err := os.OpenFile(s.log(p.Name), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
@@ -112,24 +147,49 @@ func (r *Running) start(s Stack, p Part, args []string, report io.Writer) error 
 	defer func() { _ = log.Close() }()                // the child has its own handle
 	cmd := exec.Command(p.Executable(s.Dir), args...) //nolint:gosec // a pinned program Install verified
 	cmd.Dir = s.data(p.Name)
+	cmd.Env = programEnv(os.Environ())
 	cmd.Stdout, cmd.Stderr = log, log
+	ownGroup(cmd)
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start %s: %w; see %s", p.Title, err, s.log(p.Name))
 	}
 	pr := &proc{title: p.Title, log: s.log(p.Name), cmd: cmd, exited: make(chan struct{})}
 	r.procs = append(r.procs, pr)
 	go func() {
-		err := cmd.Wait()
+		pr.err = cmd.Wait()
 		close(pr.exited)
+		<-r.started
 		select {
 		case <-r.stopping:
 		default:
 			// The report goes to ember run's log; nothing is left to tell if writing it fails.
 			_, _ = fmt.Fprintf(report, "local stack: %s exited (%v); see %s. Run ember down, then ember up, to restart it\n",
-				pr.title, err, pr.log)
+				pr.title, pr.err, pr.log)
 		}
 	}()
 	return nil
+}
+
+// settle fails, naming the program and its log, when one exits within d.
+func (r *Running) settle(d time.Duration) error {
+	deadline := time.Now().Add(d)
+	for {
+		for _, p := range r.procs {
+			select {
+			case <-p.exited:
+				cause := p.err
+				if cause == nil {
+					cause = errors.New("exit status 0")
+				}
+				return fmt.Errorf("the local stack's %s exited at once (%w); see %s", p.title, cause, p.log)
+			default:
+			}
+		}
+		if time.Now().After(deadline) {
+			return nil
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 }
 
 // Stop sends every program SIGTERM, waits up to grace for them to exit, then kills the rest.
@@ -146,6 +206,8 @@ func (r *Running) Stop(grace time.Duration) {
 	for _, p := range r.procs {
 		<-p.exited
 	}
+	// Left behind, it names only exited pids, which Reap skips.
+	_ = os.Remove(r.pidFile)
 }
 
 func (r *Running) exitedWithin(grace time.Duration) bool {

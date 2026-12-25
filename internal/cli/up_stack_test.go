@@ -103,6 +103,17 @@ func TestUpStack(t *testing.T) {
 		if res.code != 1 || !strings.Contains(res.stderr, "Ember was already running") {
 			t.Errorf("second up: exit %d\n%s%s", res.code, res.stdout, res.stderr)
 		}
+		// Something listens on a stack port: the stack is starting, so up waits as long as for a stack it started.
+		l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", sys.StackPorts.Grafana))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = l.Close() }()
+		res = runEmber(sys, "up")
+		if res.code != 1 || strings.Contains(res.stderr, "Ember was already running") ||
+			!strings.Contains(res.stderr, "after 300ms; Ember keeps running") {
+			t.Errorf("third up: exit %d\n%s%s", res.code, res.stdout, res.stderr)
+		}
 	})
 
 	t.Run("Windows says the stack is unsupported and starts Ember", func(t *testing.T) {
@@ -122,6 +133,11 @@ func TestRunStackNotInstalled(t *testing.T) {
 	if res.code != 1 || !strings.Contains(res.stderr, "the local stack in "+filepath.Join(emberHome, "stack")+
 		" lacks [Prometheus]; run ember up, which downloads it") {
 		t.Errorf("run: exit %d\n%s%s", res.code, res.stdout, res.stderr)
+	}
+	// A collector config of one's own starts no stack: the run gets past it to the collector, which fails here.
+	res = runEmber(sys, "run", "--collector-config", filepath.Join(emberHome, "own.yaml"))
+	if res.code == 0 || strings.Contains(res.stderr, "local stack") {
+		t.Errorf("run --collector-config: exit %d\n%s%s", res.code, res.stdout, res.stderr)
 	}
 }
 

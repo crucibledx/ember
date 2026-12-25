@@ -53,6 +53,17 @@ func (s Stack) Wait(ctx context.Context, client *http.Client) error {
 	}
 }
 
+// Listening reports whether anything accepts connections on one of the stack's ports, as a stack that is still
+// starting does.
+func (s Stack) Listening(ctx context.Context) bool {
+	for _, o := range s.Ports.all() {
+		if (check{tcp: loopback(o.port)}).ready(ctx, nil) {
+			return true
+		}
+	}
+	return false
+}
+
 func (c check) ready(ctx context.Context, client *http.Client) bool {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()

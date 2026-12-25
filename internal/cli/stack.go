@@ -66,16 +66,19 @@ func installStack(ctx context.Context, out io.Writer, sys System, emberHome stri
 // waitStack waits until the stack that ember run started answers, then prints where Grafana is.
 func waitStack(ctx context.Context, out io.Writer, sys System, st stack.Stack, already bool) error {
 	wait := sys.StackWait
-	switch {
-	case already:
-		wait = runningStackWait
-	case wait <= 0:
+	if wait <= 0 {
 		wait = defaultStackWait
+	}
+	// An Ember that was already running either started the stack, which may still be starting, or ran since before
+	// setup --stack, and then nothing listens on the stack's ports.
+	before := already && !st.Listening(ctx)
+	if before {
+		wait = runningStackWait
 	}
 	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	if err := st.Wait(ctx, sys.stackClient()); err != nil {
-		if already {
+		if before {
 			return fmt.Errorf("%w. Ember was already running, perhaps since before setup --stack: run ember down, "+
 				"then ember up", err)
 		}

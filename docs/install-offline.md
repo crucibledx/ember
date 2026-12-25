@@ -94,9 +94,12 @@ SHA-256 and unpacks it; later runs download nothing. `ember run` then writes the
 `~/.ember/logs/stack-<name>.log`, and stops them when it exits, so `ember down` stops the stack too. `up` waits up to
 3 minutes for all four to answer and prints the Grafana address, `http://127.0.0.1:13000`, which opens on the Overview
 dashboard; the four Ember dashboards are in its Ember folder and need no login. The other ports are Prometheus 19090,
-Loki 13100, Tempo 13200 and Tempo's OTLP receiver 14317 (gRPC), all on 127.0.0.1; `ember run` exits naming the port
-when any of them is taken. Prometheus keeps 30 days of metrics. The local stack is not supported on Windows:
-`up` says so and starts Ember without it, so rerun `ember setup --endpoint URL` there.
+Loki 13100, Tempo 13200 and Tempo's OTLP receiver 14317 (gRPC); Loki and Tempo also use 19095, 19096 and 17947
+internally. All are on 127.0.0.1, and `ember run` exits naming the port when any of them is taken. Programs that a
+killed `ember run` left running are stopped by the next `ember run`, `up` or `down`. Prometheus keeps 30 days of
+metrics, and Prometheus and Loki accept backfilled data up to 30 days old. The local stack is not supported on
+Windows: `up` says so and starts Ember without it, so rerun `ember setup --endpoint URL` there.
+
 ## Merge machines with a gateway
 
 When agents run on several machines, one Ember in `mode: gateway` (or `ember run --mode gateway`) receives what every

@@ -20,16 +20,22 @@ const fakeEnv = "EMBER_STACK_FAKE"
 
 func TestMain(m *testing.M) {
 	if program := os.Getenv(fakeEnv); program != "" {
-		os.Exit(fakeProgram(filepath.Base(program), os.Args[1:]))
+		os.Exit(fakeProgram(program, os.Args[1:]))
 	}
 	os.Exit(m.Run())
 }
 
-func fakeProgram(name string, args []string) int {
+// fakeProgram exits at once when a file named like the program plus ".exit" exists, as a program given a bad flag.
+func fakeProgram(program string, args []string) int {
 	go func() { // a test that fails before stopping it leaves nothing running for long
 		time.Sleep(time.Minute)
 		os.Exit(3)
 	}()
+	if _, err := os.Stat(program + ".exit"); err == nil {
+		fmt.Println("fake: told to exit")
+		return 2
+	}
+	name := filepath.Base(program)
 	addrs, err := fakeAddrs(strings.TrimSuffix(name, "-os-arch"), args)
 	if err != nil {
 		fmt.Println("fake:", err)

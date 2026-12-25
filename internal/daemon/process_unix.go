@@ -25,12 +25,7 @@ func terminate(pid int) error {
 	return syscall.Kill(pid, syscall.SIGTERM)
 }
 
-// kill kills pid's process group first: up starts ember run as a session leader, so the group holds the local
-// stack's programs too, which would otherwise outlive an ember run killed before it could stop them.
 func kill(pid int) error {
-	if err := syscall.Kill(-pid, syscall.SIGKILL); err == nil {
-		return nil
-	}
 	return syscall.Kill(pid, syscall.SIGKILL)
 }
 

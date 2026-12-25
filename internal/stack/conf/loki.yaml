@@ -10,8 +10,11 @@ server:
   grpc_server_max_send_msg_size: 67108864
 ingester:
   # Out-of-order writes are accepted back to max_chunk_age/2 behind the newest entry of a stream. Backfills
-  # interleave sessions, so allow days, not the default hour.
-  max_chunk_age: 168h
+  # interleave sessions from up to sessions.lookback ago, so allow 30 days, as Prometheus's out_of_order_time_window.
+  max_chunk_age: 1440h
+querier:
+  # Entries can stay in the ingester for max_chunk_age, so ask it for every range, not only the last 3 h.
+  query_ingesters_within: 0
 ingester_client:
   grpc_client_config:
     max_send_msg_size: 67108864

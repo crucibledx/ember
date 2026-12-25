@@ -2,8 +2,10 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -57,7 +59,9 @@ func runUp(ctx context.Context, out, errOut io.Writer, sys System, rescan time.D
 	var st *stack.Stack
 	switch {
 	case cfg.Stack && sys.OS == "windows":
-		_, _ = fmt.Fprintln(errOut, stackUnsupported) // a warning; up goes on
+		if _, err := fmt.Fprintln(errOut, stackUnsupported); err != nil { // a warning; up goes on
+			return err
+		}
 	case cfg.Stack:
 		installed, err := installStack(ctx, out, sys, emberHome)
 		if err != nil {
@@ -71,6 +75,12 @@ func runUp(ctx context.Context, out, errOut io.Writer, sys System, rescan time.D
 	start := daemon.Start{Path: exe, Args: args, Env: []string{"EMBER_HOME=" + emberHome}, StatusAddr: statusAddr, Wait: sys.DaemonTimeout}
 	started, err := daemon.Up(ctx, paths, start)
 	if err != nil {
+		var failed *daemon.StartError
+		if st != nil && errors.As(err, &failed) {
+			// up killed that ember run, which could not stop the stack programs it had started.
+			_, reapErr := st.Reap(stackGrace)
+			return errors.Join(err, reapErr)
+		}
 		return err
 	}
 	if started.Already {
@@ -118,6 +128,14 @@ func runDown(ctx context.Context, out io.Writer, sys System) error {
 	default:
 		msg = fmt.Sprintf("Stopped Ember (pid %d).", stopped.PID)
 	}
-	_, err = fmt.Fprintln(out, msg)
+	if _, err := fmt.Fprintln(out, msg); err != nil {
+		return err
+	}
+	// An ember run that was killed, here or before, could not stop the stack programs it had started.
+	reaped, err := stack.Stack{Dir: filepath.Join(emberHome, "stack")}.Reap(stackGrace)
+	if err != nil || reaped == 0 {
+		return err
+	}
+	_, err = fmt.Fprintf(out, "Stopped %d of the local stack's programs, which a killed ember run left running.\n", reaped)
 	return err
 }

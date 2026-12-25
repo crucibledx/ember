@@ -19,7 +19,7 @@ import (
 )
 
 // fakeScript runs this test binary as the program the script's name says.
-const fakeScript = "#!/bin/sh\nEMBER_STACK_FAKE=\"$0\" exec \"$EMBER_STACK_FAKE_BIN\" \"$@\"\n"
+const fakeScript = "#!/bin/sh\nEMBER_STACK_FAKE=\"$0\" exec \"$STACK_FAKE_BIN\" \"$@\"\n"
 
 // fakeStack installs the four programs, each a fakeScript, from a fake release server into a temp EMBER_HOME, with
 // free ports.
@@ -32,7 +32,7 @@ func fakeStack(t *testing.T) Stack {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("EMBER_STACK_FAKE_BIN", exe)
+	t.Setenv("STACK_FAKE_BIN", exe)
 	r := newReleases(t, map[string][]byte{
 		"/prometheus.tar.gz": tarGz(t, entry{name: "prometheus-9/prometheus", body: fakeScript, mode: 0o755}),
 		"/tempo.tar.gz":      tarGz(t, entry{name: "tempo", body: fakeScript, mode: 0o755}),
@@ -127,6 +127,13 @@ func TestStackRun(t *testing.T) {
 	}
 	if strings.Count(report.String(), "exited") != 1 {
 		t.Errorf("report %q; Stop's own exits are not news", report.String())
+	}
+}
+
+func TestStackProgramEnv(t *testing.T) {
+	got := programEnv([]string{"PATH=/bin", "GF_SERVER_HTTP_ADDR=0.0.0.0", "EMBER_HASH_KEY=secret", "HOME=/h"})
+	if strings.Join(got, " ") != "PATH=/bin HOME=/h" {
+		t.Errorf("programEnv = %v, want Grafana's and Ember's variables dropped", got)
 	}
 }
 
