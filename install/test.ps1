@@ -281,10 +281,24 @@ try {
         Invoke-Install $refusals[$name].vars
         Assert-Failed
         Assert-Output $refusals[$name].text
+        Assert-NoOutput 'retrying'
         Assert-Missing "$script:userHome\AppData\Local\Programs"
         Assert-UserPath @()
     }
-    Write-Host 'ok   a bad checksums.txt, archive, release, version or platform installs nothing'
+    Write-Host 'ok   a bad checksums.txt, archive, release, version or platform installs nothing, a 404 without retries'
+
+    Start-Case transient-failures
+    $failOnce = "$work\releases\latest", "$work\releases\1.2.3\checksums.txt", "$work\releases\1.2.3\ember_1.2.3_windows_amd64.zip"
+    foreach ($file in $failOnce) { Set-Content -LiteralPath "$file.fail-once" -Value '' }
+    Invoke-Install
+    Assert-Succeeded
+    Assert-Installed "$script:userHome\AppData\Local\Programs\ember\ember.exe" 1.2.3
+    foreach ($what in "$url/latest", 'checksums.txt of release 1.2.3', 'ember_1.2.3_windows_amd64.zip of release 1.2.3') {
+        Assert-Output "Could not get $what ("
+    }
+    Assert-Output 'retrying in 1 s'
+    foreach ($file in $failOnce) { Assert-Missing "$file.fail-once" }
+    Write-Host 'ok   a 503 from /latest, checksums.txt or the zip is retried and the install succeeds'
 
     Start-Case no-published-release
     Remove-Item -LiteralPath "$work\releases\latest"

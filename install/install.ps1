@@ -111,10 +111,11 @@
             $version = $env:EMBER_VERSION -creplace '^v', ''
         } else {
             try {
-                $request = [Net.WebRequest]::Create("$releases/latest")
-                $response = $request.GetResponse()
-                $latest = $response.ResponseUri.AbsoluteUri
-                $response.Close()
+                $latest = Invoke-EmberRetry "$releases/latest" {
+                    $response = [Net.WebRequest]::Create("$releases/latest").GetResponse()
+                    $response.ResponseUri.AbsoluteUri
+                    $response.Close()
+                }
             } catch {
                 throw "cannot reach $releases/latest: $($_.Exception.Message)"
             }
@@ -131,10 +132,49 @@
 
     function Get-EmberFile([string]$url, [string]$path, [string]$what) {
         try {
-            Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $path
+            Invoke-EmberRetry $what { Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $path }
         } catch {
             throw "cannot download $what from $url ($($_.Exception.Message))"
         }
+    }
+
+    # Runs $action again after a transient error, up to three more times, 1, 2 and 4 seconds apart: the schedule of
+    # install.sh's curl --retry 3. Windows PowerShell 5.1's Invoke-WebRequest has no -MaximumRetryCount.
+    function Invoke-EmberRetry([string]$what, [scriptblock]$action) {
+        $delay = 1
+        for ($try = 1; ; $try++) {
+            try {
+                return & $action
+            } catch {
+                if ($try -gt 3 -or -not (Test-EmberTransient $_.Exception)) { throw }
+                Write-Host "Could not get $what ($($_.Exception.Message)); retrying in $delay s"
+                Start-Sleep -Seconds $delay
+                $delay *= 2
+            }
+        }
+    }
+
+    # Transient: no connection, a timeout, a dropped connection, or a 408, 429 or 5xx response. A 404 or a TLS
+    # failure is not. Windows PowerShell 5.1 raises WebException; PowerShell 7 raises HttpResponseException for a
+    # response and HttpRequestException around a SocketException or IOException otherwise, or TaskCanceledException on
+    # a timeout. Each may come wrapped, as when a .NET method throws inside a script block, and PowerShell 7's
+    # WebRequest wraps the HttpRequestException in a WebException with status UnknownError.
+    function Test-EmberTransient([Exception]$exception) {
+        for ($e = $exception; $e; $e = $e.InnerException) {
+            if ($e.PSObject.Properties['Response'] -and $e.Response) {
+                $code = [int]$e.Response.StatusCode
+                return $code -eq 408 -or $code -eq 429 -or $code -ge 500
+            }
+            if ($e -is [Net.WebException] -and "$($e.Status)" -in @('ConnectFailure', 'NameResolutionFailure', 'Timeout',
+                    'ConnectionClosed', 'ReceiveFailure', 'SendFailure', 'KeepAliveFailure', 'PipelineFailure')) {
+                return $true
+            }
+            if ($e -is [Security.Authentication.AuthenticationException]) { return $false }
+            if ($e -is [Net.Sockets.SocketException] -or $e -is [TimeoutException] -or
+                $e -is [Threading.Tasks.TaskCanceledException]) { return $true }
+            if ($e -is [IO.IOException] -and $exception -ne $e) { return $true }
+        }
+        return $false
     }
 
     function Test-EmberChecksum([string]$sums, [string]$zip, [string]$archive, [string]$version) {

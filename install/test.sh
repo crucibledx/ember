@@ -215,6 +215,15 @@ fails
 prints "cannot download checksums.txt of release 9.9.9"
 echo "ok   a missing release names the version"
 
+start transient-failures
+platform_archive="ember_1.2.3_${want%/*}_${want#*/}.tar.gz"
+for file in latest 1.2.3/checksums.txt "1.2.3/$platform_archive"; do : >"$work/releases/$file.fail-once"; done
+run PATH="$host:$base_path"
+succeeds
+installed "$home/.local/bin/ember" 1.2.3 "$want"
+[ -z "$(find "$work/releases" -name '*.fail-once')" ] || fail "install.sh did not request again after a 503"
+echo "ok   a 503 from /latest, checksums.txt or the archive is retried and the install succeeds"
+
 start bad-version
 run PATH="$host:$base_path" EMBER_VERSION='1.2.3/../../x'
 fails
