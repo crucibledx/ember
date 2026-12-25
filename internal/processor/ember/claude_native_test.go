@@ -103,20 +103,24 @@ func TestClaudeNative(t *testing.T) {
 
 		// After a restart nothing remembers the subagent tool span, but the files parsed since then own its call id.
 		putClaudeRun(p, name, "s/a1", "s", subagentRef, "toolu_grep")
-		p.cache = newRemapCache(100000, remapTTL)
+		p.cache = newProcessor(p.config, p.settings).cache
 		restarted, restartedResource := claudeNativeTraces(adapter)
 		orphan := addSpan(restartedResource, testTrace(2), testSpan(9), testSpan(4), claudeExecution, "s")
 		orphan.Attributes().PutStr("tool_use_id", "toolu_grep")
 		processTestTraces(t, p, restarted)
 		wantKind(t, "execution after a restart", orphan, harness.KindSubagent)
+		// Nothing remembers the tool span's new id, so the span keeps its trace and parent.
+		wantChild(t, "execution after a restart", orphan, testTrace(2), testSpan(9), testSpan(4))
 	})
 
-	// A W3C traceparent names the caller's trace, so the child's spans carry the caller's original trace id either way:
-	// in the caller's own export (same batch) or in the child process's separate export of its own trace (later batch).
-	for _, tc := range []struct {
-		name     string
-		separate bool
-	}{{"claude -p child inside the caller's original trace", false}, {"claude -p child in a separate trace export", true}} {
+	// A W3C traceparent names the caller's trace, so the child's spans carry the caller's original trace id: in one
+	// request with the caller's spans (e.g. through an upstream collector), or in the child process's own export, which
+	// usually reaches Ember before the caller's span that started it ends, as the child exits first.
+	for _, tc := range []struct{ name, order string }{
+		{"claude -p child in one request with the caller", "same"},
+		{"claude -p child exported after the caller's span", "after"},
+		{"claude -p child exported before the caller's span", "before"},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p, adapter := newClaudeNativeProcessor(t)
 			name := adapter.Name()
@@ -132,35 +136,71 @@ func TestClaudeNative(t *testing.T) {
 				p.registry.Put(snapshot)
 				return snapshot, nil
 			}
-			traces, resource := claudeNativeTraces(adapter)
+			callerTraces, resource := claudeNativeTraces(adapter)
 			addSpan(resource, testTrace(3), testSpan(1), pcommon.SpanID{}, claudeInteraction, "s")
 			tool := addSpan(resource, testTrace(3), testSpan(2), testSpan(1), claudeTool, "s")
 			tool.Attributes().PutStr("tool_use_id", "toolu_bash")
 			execution := addSpan(resource, testTrace(3), testSpan(3), testSpan(2), claudeExecution, "s")
 			execution.Attributes().PutStr("tool_use_id", "toolu_bash")
-			childResource := resource
-			if tc.separate {
-				processTestTraces(t, p, traces)
-				traces, childResource = claudeNativeTraces(adapter)
+			childTraces, childResource := callerTraces, callerTraces.ResourceSpans().AppendEmpty()
+			claudeResource(adapter).CopyTo(childResource.Resource())
+			if tc.order != "same" {
+				childTraces, childResource = claudeNativeTraces(adapter)
 			}
 			childRoot := addSpan(childResource, testTrace(3), testSpan(10), testSpan(3), claudeInteraction, "c")
 			childLLM := addSpan(childResource, testTrace(3), testSpan(11), testSpan(10), claudeLLM, "c")
-			processTestTraces(t, p, traces)
+			// A second child started by the same command.
+			putClaudeRun(p, name, "d", "d", nil)
+			addSpan(childResource, testTrace(3), testSpan(20), testSpan(3), claudeInteraction, "d")
+			for _, batch := range map[string][]ptrace.Traces{
+				"same": {callerTraces}, "after": {callerTraces, childTraces}, "before": {childTraces, callerTraces},
+			}[tc.order] {
+				processTestTraces(t, p, batch)
+			}
 
+			// The caller becomes the child run's parent, so the child's file spans land in the caller's Ember trace.
 			trace := mustTrace(t, caller.TraceID)
-			wantChild(t, "child root", childRoot, trace, testSpan(10), testSpan(3))
-			wantChild(t, "child span", childLLM, trace, testSpan(11), testSpan(10))
+			for _, id := range []string{"d", "c"} {
+				if parentKey, call, ok := p.registry.Parent(registry.Key{Harness: name, RunID: id}); !ok || parentKey.RunID != "s" || call != "toolu_bash" {
+					t.Fatalf("child %s parent = %v %q %v, want s toolu_bash", id, parentKey, call, ok)
+				}
+			}
+			parentKey, call, _ := p.registry.Parent(registry.Key{Harness: name, RunID: "c"})
+			child.Run.Parent = &harness.ParentRef{SessionID: parentKey.RunID, ToolCallID: call}
+			wantFileChildIn(t, []harness.Run{caller.Run, child.Run}, "c", trace, mustSpan(t, tree.ToolSpanID(name, "toolu_bash")))
+
+			rootID, llmID := testSpan(10), testSpan(11)
+			if tc.order == "before" {
+				// Spans already exported are not re-emitted: they stay external, in the caller's original trace.
+				wantChild(t, "child root sent first", childRoot, testTrace(3), rootID, testSpan(3))
+				wantChild(t, "child span sent first", childLLM, testTrace(3), llmID, rootID)
+				// The child's next interaction under the same traceparent follows the caller.
+				rootID, llmID = testSpan(12), testSpan(13)
+				later, laterResource := claudeNativeTraces(adapter)
+				childRoot = addSpan(laterResource, testTrace(3), rootID, testSpan(3), claudeInteraction, "c")
+				childLLM = addSpan(laterResource, testTrace(3), llmID, rootID, claudeLLM, "c")
+				processTestTraces(t, p, later)
+			}
+			wantChild(t, "child root", childRoot, trace, rootID, testSpan(3))
+			wantChild(t, "child span", childLLM, trace, llmID, rootID)
 			if got := stringAttr(childRoot.Attributes(), "ember.harness"); got != name {
 				t.Errorf("child root ember.harness = %q, want %q", got, name)
 			}
-			parentKey, call, ok := p.registry.Parent(registry.Key{Harness: name, RunID: "c"})
-			if !ok || parentKey.RunID != "s" || call != "toolu_bash" {
-				t.Fatalf("child parent = %v %q %v, want s toolu_bash", parentKey, call, ok)
-			}
-			child.Run.Parent = &harness.ParentRef{SessionID: parentKey.RunID, ToolCallID: call}
-			wantFileChildIn(t, []harness.Run{caller.Run, child.Run}, "c", trace, mustSpan(t, tree.ToolSpanID(name, "toolu_bash")))
 		})
 	}
+	t.Run("a run's own span sent before its parent does not make the run its own parent", func(t *testing.T) {
+		p, adapter := newClaudeNativeProcessor(t)
+		putClaudeRun(p, adapter.Name(), "s", "s", nil)
+		first, firstResource := claudeNativeTraces(adapter)
+		addSpan(firstResource, testTrace(4), testSpan(2), testSpan(1), claudeLLM, "s")
+		processTestTraces(t, p, first)
+		later, laterResource := claudeNativeTraces(adapter)
+		addSpan(laterResource, testTrace(4), testSpan(1), pcommon.SpanID{}, claudeInteraction, "s")
+		processTestTraces(t, p, later)
+		if parentKey, call, ok := p.registry.Parent(registry.Key{Harness: adapter.Name(), RunID: "s"}); ok {
+			t.Errorf("run parent = %v %q, want none", parentKey, call)
+		}
+	})
 
 	t.Run("events get trace and span ids", func(t *testing.T) {
 		p, adapter := newClaudeNativeProcessor(t)

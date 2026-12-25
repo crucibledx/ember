@@ -295,6 +295,9 @@ func (p *emberProcessor) calculatePlacement(ctx context.Context, group *traceGro
 		return externalPlacement(entry)
 	}
 	parent, ok := p.cache.get(spanKey{trace: entry.oldTrace, span: entry.span.ParentSpanID()})
+	if !ok {
+		p.awaitParent(entry)
+	}
 	if !ok || !parent.moved {
 		return externalPlacement(entry)
 	}
@@ -352,6 +355,7 @@ func (p *emberProcessor) moveSpan(entry *spanEntry) {
 			entry.span.SetParentSpanID(pcommon.SpanID{})
 		}
 		entry.span.Attributes().PutStr("ember.original_trace_id", traceString(entry.oldTrace))
+		p.adoptWaiting(entry)
 	}
 	p.cache.put(spanKey{trace: entry.oldTrace, span: entry.oldSpan}, remap{
 		moved: placement.moved, run: entry.key, toolID: entry.call,

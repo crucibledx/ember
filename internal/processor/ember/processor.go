@@ -17,14 +17,18 @@ import (
 	"github.com/crucibledx/ember/internal/privacy"
 )
 
-const remapTTL = time.Hour
+const (
+	remapEntries = 100000
+	remapTTL     = time.Hour
+)
 
 type emberProcessor struct {
 	config    *Config
 	settings  processor.Settings
 	adapters  []harness.Adapter
 	registry  *registry.Registry
-	cache     *remapCache
+	cache     *spanCache[remap]
+	inbound   *spanCache[[]registry.Key]
 	hashID    string
 	hashOnce  sync.Once
 	resolveFn func(context.Context, registry.Key, time.Time) (registry.Snapshot, error)
