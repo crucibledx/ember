@@ -76,7 +76,7 @@ func Render(cfg Config, opts RenderOptions) map[string]any {
 		"receivers":  receivers,
 		"processors": map[string]any{
 			"memory_limiter":    map[string]any{"check_interval": "1s", "limit_mib": 512, "spike_limit_mib": 128},
-			registryID:          emberProcessor(cfg.Privacy, hashKeyID),
+			registryID:          emberProcessor(cfg.Mode, cfg.Privacy, hashKeyID),
 			"deltatocumulative": map[string]any{},
 			"batch":             map[string]any{},
 		},
@@ -142,7 +142,7 @@ func literal(s string) string {
 	return strings.ReplaceAll(s, "$", "$$")
 }
 
-func emberProcessor(p Privacy, hashKeyID string) map[string]any {
+func emberProcessor(mode string, p Privacy, hashKeyID string) map[string]any {
 	settings := map[string]any{
 		"content": p.Content, "allow": anySlice(p.Allow), "deny": anySlice(p.Deny),
 		"human_identity": p.HumanIdentity, "restore_tool_names": p.RestoreToolNames,
@@ -151,7 +151,7 @@ func emberProcessor(p Privacy, hashKeyID string) map[string]any {
 		settings["hash_key"] = "${env:" + HashKeyVar + "}"
 		settings["hash_key_id"] = hashKeyID
 	}
-	return map[string]any{"registry": registryID, "privacy": settings}
+	return map[string]any{"registry": registryID, "mode": mode, "privacy": settings}
 }
 
 // Destination is where one signal goes: its override, else the shared value, for endpoint, protocol and headers.

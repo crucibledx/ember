@@ -7,11 +7,13 @@ import (
 
 	"go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/collector/consumer"
+	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/plog"
 	"go.opentelemetry.io/collector/pdata/pmetric"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.opentelemetry.io/collector/processor"
 
+	"github.com/crucibledx/ember/internal/config"
 	"github.com/crucibledx/ember/internal/extension/registry"
 	"github.com/crucibledx/ember/internal/harness"
 	"github.com/crucibledx/ember/internal/privacy"
@@ -29,6 +31,7 @@ type emberProcessor struct {
 	registry  *registry.Registry
 	cache     *spanCache[remap]
 	inbound   *spanCache[[]registry.Key]
+	spawns    *spanCache[pcommon.SpanID]
 	adopting  sync.Mutex
 	hashID    string
 	hashOnce  sync.Once
@@ -55,19 +58,37 @@ func (p *emberProcessor) Capabilities() consumer.Capabilities {
 }
 
 func (p *emberProcessor) ConsumeTraces(ctx context.Context, traces ptrace.Traces) error {
-	if err := p.processTraces(ctx, traces); err != nil {
+	var err error
+	if p.config.Mode == config.ModeGateway {
+		err = p.gatewayTraces(traces)
+	} else {
+		err = p.processTraces(ctx, traces)
+	}
+	if err != nil {
 		return err
 	}
 	return p.nextTraces.ConsumeTraces(ctx, traces)
 }
 func (p *emberProcessor) ConsumeMetrics(ctx context.Context, metrics pmetric.Metrics) error {
-	if err := p.processMetrics(ctx, metrics); err != nil {
+	var err error
+	if p.config.Mode == config.ModeGateway {
+		err = p.gatewayMetrics(metrics)
+	} else {
+		err = p.processMetrics(ctx, metrics)
+	}
+	if err != nil {
 		return err
 	}
 	return p.nextMetrics.ConsumeMetrics(ctx, metrics)
 }
 func (p *emberProcessor) ConsumeLogs(ctx context.Context, logs plog.Logs) error {
-	if err := p.processLogs(ctx, logs); err != nil {
+	var err error
+	if p.config.Mode == config.ModeGateway {
+		err = p.gatewayLogs(logs)
+	} else {
+		err = p.processLogs(ctx, logs)
+	}
+	if err != nil {
 		return err
 	}
 	return p.nextLogs.ConsumeLogs(ctx, logs)

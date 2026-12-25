@@ -8,21 +8,22 @@ import (
 	"go.opentelemetry.io/collector/pdata/pmetric"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 
+	"github.com/crucibledx/ember/internal/config"
 	"github.com/crucibledx/ember/internal/harness"
 	"github.com/crucibledx/ember/internal/privacy"
 	"github.com/crucibledx/ember/internal/problems"
 )
 
 func (p *emberProcessor) policy(adapter harness.Adapter, matched bool) (*privacy.Policy, error) {
-	config := privacy.Config{Content: p.config.Privacy.Content, Allow: p.config.Privacy.Allow,
+	policyConfig := privacy.Config{Content: p.config.Privacy.Content, Allow: p.config.Privacy.Allow,
 		Deny: p.config.Privacy.Deny, HumanIdentity: p.config.Privacy.HumanIdentity, HashKey: string(p.config.Privacy.HashKey)}
 	if matched {
 		mapping := adapter.Mapping()
-		config.NativeAllow = mapping.NativeAllow
-		config.ContentKeys = mapping.ContentKeys
-		config.OwnerKeys = mapping.OwnerKeys
+		policyConfig.NativeAllow = mapping.NativeAllow
+		policyConfig.ContentKeys = mapping.ContentKeys
+		policyConfig.OwnerKeys = mapping.OwnerKeys
 	}
-	return privacy.New(config)
+	return privacy.New(policyConfig)
 }
 
 func (p *emberProcessor) filter(policy *privacy.Policy, attrs pcommon.Map) {
@@ -34,7 +35,9 @@ func (p *emberProcessor) filter(policy *privacy.Policy, attrs pcommon.Map) {
 }
 
 func (p *emberProcessor) privacyResource(resource pcommon.Resource, policy *privacy.Policy) {
-	if id := p.hashKeyID(); id != "" {
+	sent := stringValue(resource.Attributes(), "ember.hash_key.id") != ""
+	// A gateway keeps the id an agent hashed with, so the backend shows which key made each id.
+	if id := p.hashKeyID(); id != "" && (p.config.Mode != config.ModeGateway || !sent) {
 		resource.Attributes().PutStr("ember.hash_key.id", id)
 	}
 	p.filter(policy, resource.Attributes())
