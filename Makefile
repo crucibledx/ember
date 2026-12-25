@@ -7,6 +7,7 @@
 #   make promql [PROMTOOL=path]  run the dashboard query scenarios with promtool (not part of check)
 #   make install-test            install/install.sh against a fake release server (macOS, Linux; not part of check)
 #   make shellcheck              shellcheck the install scripts (needs shellcheck; not part of check)
+#   make install-test-windows    install/install.ps1 against a fake release server, under Windows PowerShell and pwsh
 #   make dist                    GoReleaser snapshot: five archives, checksums.txt and the binary size gate
 #   make clean                   remove dist/ and build/
 
@@ -44,7 +45,7 @@ export MAX_BINARY_MIB
 
 .DEFAULT_GOAL := check
 .PHONY: check build vet test lint fmt e2e golangci-lint-version prometheus-pin goreleaser-pin promql generate \
-	dashboards install-test shellcheck dist release-inputs clean
+	dashboards install-test install-test-windows shellcheck dist release-inputs clean
 
 check: build vet test lint e2e
 
@@ -112,6 +113,11 @@ dashboards:
 # Not part of check: install.sh is POSIX sh for macOS and Linux, and Windows gets install.ps1.
 install-test:
 	install/test.sh
+
+# Windows only. Windows PowerShell 5.1 is what most irm | iex users run; PowerShell 7 is the other.
+install-test-windows:
+	pwsh -NoProfile -File install/test.ps1 -Shell powershell
+	pwsh -NoProfile -File install/test.ps1 -Shell pwsh
 
 shellcheck:
 	"$(SHELLCHECK)" install/install.sh install/test.sh
