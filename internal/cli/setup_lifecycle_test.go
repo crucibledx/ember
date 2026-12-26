@@ -225,7 +225,7 @@ func TestSetupLifecycle(t *testing.T) {
 			if r.code != 2 {
 				t.Fatalf("undo: exit %d, want 2\n%s%s", r.code, r.stdout, r.stderr)
 			}
-			mustContain(t, "undo error", r.stderr, "--keep-edited to keep them as they are and go on to older setups")
+			mustContain(t, "undo error", r.stderr, "run ember setup --undo --keep-edited to keep them as they are and go on to older setups")
 		}
 		r := ts.run("--undo", "--keep-edited")
 		if r.code != 0 {

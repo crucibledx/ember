@@ -152,7 +152,7 @@ how many past sessions the first run sends.
 | `--lookback DUR` | how far back the first run sends sessions (`sessions.lookback`, default `168h`) |
 | `--dry-run` | print the plan and write nothing |
 | `--undo` | restore the files the last setup changed |
-| `--keep-edited` | with `--undo`, keep files edited since setup as they are and go on to older setups |
+| `--keep-edited` | with `--undo`, keep files edited since setup as they are, so the next undo goes on to older setups |
 
 Without `--endpoint` or `--stack`, setup asks nothing: it picks the local stack on macOS and Linux, and on Windows it
 exits asking for `--endpoint`. All commands are non-interactive.
@@ -448,11 +448,12 @@ profiles. When it refuses a file you edited since that setup, it names the file 
 there until you choose:
 
 - `ember setup --undo --keep-edited` keeps the edited files as they are and goes on; the next `ember setup --undo`
-  reaches older setups. Remove what setup added to them by hand: the profile line ending in `# ember setup`, or in
-  `~/.claude/settings.json` the telemetry keys setup wrote to the `env` object (`CLAUDE_CODE_ENABLE_TELEMETRY`,
-  `CLAUDE_CODE_ENHANCED_TELEMETRY_BETA`, the `OTEL_*_EXPORTER`, `OTEL_EXPORTER_OTLP_*` endpoint and protocol keys, and
-  the four `OTEL_LOG_*` switches). Files under `EMBER_HOME`, such as a hand-edited `config.yaml` or `export.env`, are
-  deleted below anyway.
+  reaches older setups. An older setup that changed the same file refuses it again, so repeat `ember setup --undo
+  --keep-edited` until it prints "Nothing to undo." Remove what setup added to the kept files by hand: the profile
+  line ending in `# ember setup`, or in `~/.claude/settings.json` the telemetry keys setup wrote to the `env` object
+  (`CLAUDE_CODE_ENABLE_TELEMETRY`, `CLAUDE_CODE_ENHANCED_TELEMETRY_BETA`, the `OTEL_*_EXPORTER`,
+  `OTEL_EXPORTER_OTLP_*` endpoint and protocol keys, and the four `OTEL_LOG_*` switches). Files under `EMBER_HOME`,
+  such as a hand-edited `config.yaml` or `export.env`, are deleted below anyway.
 - `ember setup --undo --force` replaces them with their pre-setup copies and keeps no copy of your later edits.
 
 Stop and delete a launchd or systemd service you added. Then delete `EMBER_HOME` (with the local stack and the hash
