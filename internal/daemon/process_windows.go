@@ -10,9 +10,8 @@ import (
 )
 
 const (
-	detachedProcess                = 0x00000008
-	createBreakawayFromJob         = 0x01000000
-	processQueryLimitedInformation = 0x1000
+	detachedProcess        = 0x00000008
+	createBreakawayFromJob = 0x01000000
 	// wsaECONNREFUSED is the Winsock error for a refused connection; syscall.ECONNREFUSED there is a value Go invented.
 	wsaECONNREFUSED = 10061
 )
@@ -31,16 +30,6 @@ func startDetached(newCmd func() *exec.Cmd) (*exec.Cmd, error) {
 		err = cmd.Start()
 	}
 	return cmd, err
-}
-
-func alive(pid int) bool {
-	h, err := syscall.OpenProcess(processQueryLimitedInformation|syscall.SYNCHRONIZE, false, uint32(pid))
-	if err != nil {
-		return errors.Is(err, syscall.ERROR_ACCESS_DENIED)
-	}
-	defer func() { _ = syscall.CloseHandle(h) }()
-	event, err := syscall.WaitForSingleObject(h, 0)
-	return err != nil || event == syscall.WAIT_TIMEOUT
 }
 
 // terminate kills: Windows has no SIGTERM for a process without a console.

@@ -21,6 +21,7 @@ import (
 
 	"github.com/crucibledx/ember/internal/buildinfo"
 	"github.com/crucibledx/ember/internal/daemon"
+	"github.com/crucibledx/ember/internal/freeport"
 )
 
 // upHome is a temp EMBER_HOME whose config listens on free loopback ports, with this test binary as `ember run` in
@@ -69,12 +70,7 @@ func stopConfirmed(emberHome string) {
 
 func freeAddr(t *testing.T) string {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = l.Close() }()
-	return l.Addr().String()
+	return freeport.Addrs(t, freeport.CLI, 1)[0]
 }
 
 // hangingAddr is an address that accepts connections but never answers them.

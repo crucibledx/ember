@@ -58,7 +58,8 @@ func unknownRunSpan() string {
 }
 
 func TestUpStatusDown(t *testing.T) {
-	httpAddr, statusAddr := fmt.Sprintf("127.0.0.1:%d", freePort(t)), fmt.Sprintf("127.0.0.1:%d", freePort(t))
+	ports := freePorts(t, 2)
+	httpAddr, statusAddr := fmt.Sprintf("127.0.0.1:%d", ports[0]), fmt.Sprintf("127.0.0.1:%d", ports[1])
 	home, env := setupHome(t, httpAddr)
 	// Port 9 (discard) on loopback: nothing leaves the machine.
 	writeTestFile(t, filepath.Join(home, ".ember", "config.yaml"),
@@ -198,12 +199,7 @@ func TestDownRefusesAProcessItDidNotStart(t *testing.T) {
 func TestDownRemovesAStalePIDFileWithoutStopping(t *testing.T) {
 	home := t.TempDir()
 	pid, exited := other(t)
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	refused := l.Addr().String()
-	_ = l.Close()
+	refused := fmt.Sprintf("127.0.0.1:%d", freePorts(t, 1)[0])
 	pidFile := writeOldPIDFile(t, home, pid, refused)
 
 	res := ember.Run(t, home, "down")

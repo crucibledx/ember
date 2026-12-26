@@ -3,23 +3,18 @@
 package stack
 
 import (
-	"errors"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/crucibledx/ember/internal/process"
 )
 
 // ownGroup starts the program in a process group of its own; see pidFile.
 func ownGroup(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-}
-
-// running reports whether pid runs, or runs as another user, and is no zombie.
-func running(pid int) bool {
-	err := syscall.Kill(pid, 0)
-	return (err == nil || errors.Is(err, syscall.EPERM)) && !zombie(pid)
 }
 
 // runs reports whether pid runs with a command line that names Stack.Dir, as every program of the stack does.
@@ -49,7 +44,7 @@ func waitGone(pids []int, d time.Duration) bool {
 	for {
 		gone := true
 		for _, pid := range pids {
-			gone = gone && !running(pid)
+			gone = gone && !process.Running(pid)
 		}
 		if gone || time.Now().After(deadline) {
 			return gone

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/crucibledx/ember/internal/daemon"
+	"github.com/crucibledx/ember/internal/freeport"
 	"github.com/crucibledx/ember/internal/stack"
 )
 
@@ -21,9 +22,7 @@ import (
 func stackHome(t *testing.T, mode string, sha string) (System, string) {
 	t.Helper()
 	sys, emberHome, status := upHome(t, mode)
-	writeUpConfig(t, emberHome, status)
-	cfg := filepath.Join(emberHome, "config.yaml")
-	writeFile(t, cfg, readFile(t, cfg)+"stack: true\n")
+	writeStackConfig(t, emberHome, status)
 	archive := []byte("not really a tar.gz")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(archive) }))
 	t.Cleanup(srv.Close)
@@ -37,6 +36,13 @@ func stackHome(t *testing.T, mode string, sha string) (System, string) {
 	sys.StackClient = srv.Client()
 	sys.OS = "linux"
 	return sys, emberHome
+}
+
+func writeStackConfig(t *testing.T, emberHome, status string) {
+	t.Helper()
+	writeUpConfig(t, emberHome, status)
+	cfg := filepath.Join(emberHome, "config.yaml")
+	writeFile(t, cfg, readFile(t, cfg)+"stack: true\n")
 }
 
 // readyStack answers every readiness check of the stack on loopback ports of its own.
@@ -89,8 +95,10 @@ func TestUpStack(t *testing.T) {
 		if err := os.MkdirAll(filepath.Join(emberHome, "stack", "prometheus-9"), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		sys.StackPorts = stack.Ports{Grafana: freePort(t), Prometheus: freePort(t), Loki: freePort(t), Tempo: freePort(t),
-			TempoOTLP: freePort(t)}
+		// Ember's status port comes with the stack's, so that it is none of them.
+		p := freeport.Take(t, freeport.CLI, 6)
+		writeStackConfig(t, emberHome, fmt.Sprintf("127.0.0.1:%d", p[5]))
+		sys.StackPorts = stack.Ports{Grafana: p[0], Prometheus: p[1], Loki: p[2], Tempo: p[3], TempoOTLP: p[4]}
 		sys.StackWait = 300 * time.Millisecond
 		res := runEmber(sys, "up")
 		if res.code != 1 || !strings.Contains(res.stdout, "Ember is running") ||
@@ -139,14 +147,4 @@ func TestRunStackNotInstalled(t *testing.T) {
 	if res.code == 0 || strings.Contains(res.stderr, "local stack") {
 		t.Errorf("run --collector-config: exit %d\n%s%s", res.code, res.stdout, res.stderr)
 	}
-}
-
-func freePort(t *testing.T) int {
-	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = l.Close() }()
-	return l.Addr().(*net.TCPAddr).Port
 }

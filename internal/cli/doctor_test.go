@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/crucibledx/ember/internal/doctor"
+	"github.com/crucibledx/ember/internal/freeport"
 	"github.com/crucibledx/ember/internal/setup"
 	"github.com/crucibledx/ember/internal/stack"
 )
@@ -62,7 +63,8 @@ func newDoctorEnv(t *testing.T) *doctorEnv {
 		"hash_key_id": hashKeyIDOfSevens, "hash_key_mismatch": 0, "dropped": []any{},
 		"harnesses": []any{map[string]any{"name": "fake", "native_last_seen": "2026-12-01T13:00:00Z"}},
 	})
-	de.grpc, de.http, de.statusAddr, de.endpt = freeAddr(t), freeAddr(t), strings.TrimPrefix(status.URL, "http://"), export.URL
+	addrs := freeport.Addrs(t, freeport.CLI, 2)
+	de.grpc, de.http, de.statusAddr, de.endpt = addrs[0], addrs[1], strings.TrimPrefix(status.URL, "http://"), export.URL
 	de.now = setupNow.Add(time.Hour)
 	de.config(t, "")
 	de.session(t, 100, 1)

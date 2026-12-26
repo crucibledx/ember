@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"net"
 	"net/http"
 	"reflect"
 	"regexp"
@@ -18,6 +17,7 @@ import (
 	"go.opentelemetry.io/collector/processor/processortest"
 
 	"github.com/crucibledx/ember/internal/extension/registry"
+	"github.com/crucibledx/ember/internal/freeport"
 	"github.com/crucibledx/ember/internal/harness"
 	"github.com/crucibledx/ember/internal/harness/harnesstest"
 	"github.com/crucibledx/ember/internal/privacy"
@@ -133,14 +133,7 @@ func (registryHost) GetFactory(component.Kind, component.Type) component.Factory
 
 func startRegistry(t *testing.T, p *emberProcessor) string {
 	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	endpoint := listener.Addr().String()
-	if err := listener.Close(); err != nil {
-		t.Fatal(err)
-	}
+	endpoint := freeport.Addrs(t, freeport.Processor, 1)[0]
 	factory := registry.NewFactory()
 	cfg := factory.CreateDefaultConfig().(*registry.Config)
 	cfg.Endpoint = endpoint

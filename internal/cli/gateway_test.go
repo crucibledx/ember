@@ -14,6 +14,7 @@ import (
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 
+	"github.com/crucibledx/ember/internal/freeport"
 	"github.com/crucibledx/ember/internal/harness"
 	"github.com/crucibledx/ember/internal/privacy"
 	"github.com/crucibledx/ember/internal/tree"
@@ -34,7 +35,8 @@ func TestGatewayMerge(t *testing.T) {
 	backend := &otlpBackend{}
 	server := httptest.NewServer(backend)
 	t.Cleanup(server.Close)
-	gatewayHTTP, gatewayStatus, orchestratorHTTP := freeAddr(t), freeAddr(t), freeAddr(t)
+	addrs := freeport.Addrs(t, freeport.CLI, 3)
+	gatewayHTTP, gatewayStatus, orchestratorHTTP := addrs[0], addrs[1], addrs[2]
 	startEmber(t, t.TempDir(), "mode: gateway\nlisten: {grpc: 127.0.0.1:0, http: "+gatewayHTTP+", status: "+gatewayStatus+"}\n"+
 		"export: {endpoint: "+server.URL+", compression: none}\n", "EMBER_GATEWAY_TOKEN="+gatewayToken, "EMBER_HASH_KEY="+sharedKey)
 

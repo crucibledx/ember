@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/crucibledx/ember/internal/freeport"
 )
 
 const validConfig = `receivers:
@@ -127,14 +129,9 @@ func TestRunRefusesAnOpenGatewayWithoutTokenAndTLS(t *testing.T) {
 	}
 }
 
-func freePort(t *testing.T) int {
+func freePorts(t *testing.T, n int) []int {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = l.Close() }()
-	return l.Addr().(*net.TCPAddr).Port
+	return freeport.Take(t, freeport.Commands, n)
 }
 
 // otlpConfig receives OTLP on port and prints it; telemetry is inserted under service.
@@ -178,11 +175,12 @@ func TestRunInstancesSideBySide(t *testing.T) {
 	} else {
 		t.Fatalf("localhost:8888 is neither free (%v) nor in use (%v)", err, dialErr)
 	}
-	metricsPort := freePort(t)
+	ports := freePorts(t, 4)
+	metricsPort := ports[0]
 	quietHome, exposedHome := t.TempDir(), t.TempDir()
-	quiet := ember.Start(t, quietHome, "run", "--config", writeConfig(t, quietHome, otlpConfig(freePort(t), "")))
+	quiet := ember.Start(t, quietHome, "run", "--config", writeConfig(t, quietHome, otlpConfig(ports[1], "")))
 	exposed := ember.Start(t, exposedHome, "run", "--config",
-		writeConfig(t, exposedHome, otlpConfig(freePort(t), metricsTelemetry(metricsPort))))
+		writeConfig(t, exposedHome, otlpConfig(ports[2], metricsTelemetry(metricsPort))))
 	quiet.WaitFor(t, "Everything is ready", 30*time.Second)
 	exposed.WaitFor(t, "Everything is ready", 30*time.Second)
 	if !strings.Contains(quiet.Stderr(), "Internal metrics telemetry disabled") {
@@ -202,7 +200,7 @@ func TestRunInstancesSideBySide(t *testing.T) {
 
 	conflictHome := t.TempDir()
 	conflict := ember.Start(t, conflictHome, "run", "--config",
-		writeConfig(t, conflictHome, otlpConfig(freePort(t), metricsTelemetry(metricsPort))))
+		writeConfig(t, conflictHome, otlpConfig(ports[3], metricsTelemetry(metricsPort))))
 	if code := conflict.Wait(t, 30*time.Second); code != 1 || !strings.Contains(conflict.Stderr(), "failed to create meter provider") {
 		t.Errorf("explicit metrics address already in use: exit %d, want 1 naming the meter provider\nstderr: %s", code, conflict.Stderr())
 	}

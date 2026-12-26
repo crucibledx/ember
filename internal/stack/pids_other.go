@@ -21,6 +21,3 @@ func commandLine(pid int) (string, bool, error) {
 	}
 	return string(out), true, nil
 }
-
-// zombie is false: on macOS launchd reaps orphans at once.
-func zombie(int) bool { return false }

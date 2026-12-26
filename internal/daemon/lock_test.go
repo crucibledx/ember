@@ -3,13 +3,14 @@ package daemon
 import (
 	"context"
 	"fmt"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/crucibledx/ember/internal/freeport"
 )
 
 // exitedPID returns the pid of a process that has already exited: this test binary, run with no tests.
@@ -24,15 +25,7 @@ func exitedPID(t *testing.T) int {
 
 func refusedAddr(t *testing.T) string {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := l.Addr().String()
-	if err := l.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return addr
+	return freeport.Addrs(t, freeport.Daemon, 1)[0]
 }
 
 // TestUpAndDownWaitForTheLifecycleLock checks that up and down neither read nor change a stale pid file while another
