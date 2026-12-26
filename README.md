@@ -174,7 +174,7 @@ so, and Ember still builds the tree from the session files.
 **Backups and undo.** Setup saves every file it changes under `EMBER_HOME/backups/<UTC time>/` with a manifest of
 content hashes before writing, and a second run with the same flags changes nothing. `ember setup --undo` restores the
 files of the latest setup not yet undone; it refuses files you edited since and names their saved copy (`--undo
---keep-edited` keeps them as they are and lets the next undo go on to older setups, `--undo --force` restores them
+--keep-edited` keeps them as they are and lets the next undo go on to older setups; `--undo --force` restores them
 anyway).
 
 **Existing exports.** When a harness already sends OTLP somewhere else, or something else listens on `listen.http`,
@@ -444,16 +444,17 @@ ember setup --undo    # repeat until it prints "Nothing to undo."
 ```
 
 Each undo restores the files of one setup, newest first: harness settings, Droid's `daemon.env` and your shell
-profiles. When it refuses a file you edited since that setup, it names the file and its pre-setup copy and stops
-there until you choose:
+profiles. When it refuses a file you edited since that setup, it names the file and its pre-setup copy (or that
+setup created it) and stops there until you choose:
 
 - `ember setup --undo --keep-edited` keeps the edited files as they are and goes on; the next `ember setup --undo`
   reaches older setups. An older setup that changed the same file refuses it again, so repeat `ember setup --undo
   --keep-edited` until it prints "Nothing to undo." Remove what setup added to the kept files by hand: the profile
-  line ending in `# ember setup`, or in `~/.claude/settings.json` the telemetry keys setup wrote to the `env` object
-  (`CLAUDE_CODE_ENABLE_TELEMETRY`, `CLAUDE_CODE_ENHANCED_TELEMETRY_BETA`, the `OTEL_*_EXPORTER`,
-  `OTEL_EXPORTER_OTLP_*` endpoint and protocol keys, and the four `OTEL_LOG_*` switches). Files under `EMBER_HOME`,
-  such as a hand-edited `config.yaml` or `export.env`, are deleted below anyway.
+  line ending in `# ember setup` (until you do, new shells report the missing `env.sh`), or in
+  `~/.claude/settings.json` the telemetry keys setup wrote to the `env` object (`CLAUDE_CODE_ENABLE_TELEMETRY`,
+  `CLAUDE_CODE_ENHANCED_TELEMETRY_BETA`, the `OTEL_*_EXPORTER`, `OTEL_EXPORTER_OTLP_*` endpoint and protocol keys, and
+  the four `OTEL_LOG_*` switches). Files under `EMBER_HOME`, such as a hand-edited `config.yaml` or `export.env`, are
+  deleted below anyway.
 - `ember setup --undo --force` replaces them with their pre-setup copies and keeps no copy of your later edits.
 
 Stop and delete a launchd or systemd service you added. Then delete `EMBER_HOME` (with the local stack and the hash
