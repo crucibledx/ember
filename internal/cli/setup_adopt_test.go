@@ -171,6 +171,7 @@ func TestSetupAdoptIgnoresEarlierConfigProblems(t *testing.T) {
 		})
 	}
 }
+
 func TestSetupAdoptAgainTakesRotatedHeaders(t *testing.T) {
 	home := t.TempDir()
 	ts := newTestSystem(t, home)

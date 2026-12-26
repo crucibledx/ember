@@ -234,6 +234,21 @@ func TestClaudeSetup(t *testing.T) {
 			!strings.HasPrefix(plan.Conflicts[0].Wanted, "export.endpoint: ") {
 			t.Errorf("conflicts = %+v, want one for the generic endpoint", plan.Conflicts)
 		}
+		// A protocol Ember does not take is named where Claude Code reads it: the environment, else settings.json.
+		settings := memFiles{claudeSettings: []byte(`{"env":{"OTEL_EXPORTER_OTLP_ENDPOINT":"https://otlp.example","OTEL_EXPORTER_OTLP_PROTOCOL":"http/json"}}`)}
+		for _, c := range []struct {
+			env  map[string]string
+			file string
+		}{
+			{map[string]string{}, claudeSettings},
+			{map[string]string{"OTEL_EXPORTER_OTLP_PROTOCOL": "http/json"}, "environment variable OTEL_EXPORTER_OTLP_PROTOCOL"},
+		} {
+			plan := claudeSetupPlan(t, settings, c.env, claudeOptions{adopt: true})
+			if len(plan.Conflicts) != 1 || plan.Conflicts[0].File != c.file || plan.Conflicts[0].Key != "env.OTEL_EXPORTER_OTLP_PROTOCOL" ||
+				plan.Conflicts[0].Current != "http/json" || !strings.HasPrefix(plan.Conflicts[0].Wanted, "export.protocol: ") {
+				t.Errorf("protocol in %s: conflicts = %+v, want one for its protocol", c.file, plan.Conflicts)
+			}
+		}
 	})
 
 	t.Run("--adopt-existing: another harness's destination for a signal is a conflict", func(t *testing.T) {
