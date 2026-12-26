@@ -206,6 +206,23 @@ func TestClaudeSetup(t *testing.T) {
 		}
 	})
 
+	t.Run("--adopt-existing: a value Ember cannot run with is a conflict on its key", func(t *testing.T) {
+		env := map[string]string{
+			"OTEL_EXPORTER_OTLP_LOGS_ENDPOINT": "https://logs.example",
+			"OTEL_EXPORTER_OTLP_LOGS_PROTOCOL": "grpc",
+		}
+		plan := claudeSetupPlan(t, memFiles{}, env, claudeOptions{adopt: true})
+		want := `export.logs.endpoint: "https://logs.example" is not host:port for grpc`
+		if len(plan.Conflicts) != 1 || plan.Conflicts[0].File != "environment variable OTEL_EXPORTER_OTLP_LOGS_ENDPOINT" ||
+			plan.Conflicts[0].Key != "env.OTEL_EXPORTER_OTLP_LOGS_ENDPOINT" || plan.Conflicts[0].Current != "https://logs.example" ||
+			!strings.HasPrefix(plan.Conflicts[0].Wanted, want) {
+			t.Errorf("conflicts = %+v, want one for the logs endpoint: %s", plan.Conflicts, want)
+		}
+		env["OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"] = "https://logs.example:4317"
+		if plan := claudeSetupPlan(t, memFiles{}, env, claudeOptions{adopt: true}); len(plan.Conflicts) > 0 {
+			t.Errorf("with a port: conflicts %+v", plan.Conflicts)
+		}
+	})
 	t.Run("--adopt-existing: another harness's destination for a signal is a conflict", func(t *testing.T) {
 		for name, settings := range map[string]string{
 			"another signal's endpoint":                 `{"env":{"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT":"https://traces.example"}}`,

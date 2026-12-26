@@ -178,7 +178,9 @@ files of the latest setup not yet undone; it refuses files you edited since and 
 **Existing exports.** When a harness already sends OTLP somewhere else, or something else listens on `listen.http`,
 setup writes nothing and exits 2, naming the file, the key, the current value and Ember's value. Rerun with
 `--adopt-existing` to make the existing endpoint Ember's export destination (its headers move into `export.env`, so
-that backend keeps receiving everything plus Ember's enrichment), or with `--force` to overwrite it.
+that backend keeps receiving everything plus Ember's enrichment), or with `--force` to overwrite it. An existing value
+Ember cannot export to, such as a `grpc` endpoint without a port, is not adopted: setup exits 2 naming that harness key
+and what Ember's config check says about it.
 
 **First run.** The first `ember up` or `ember run` sends every session active within `sessions.lookback` (7 days by
 default). `--dry-run` counts them; on a paid backend that is ingest volume, so set `--lookback 24h` to send less.

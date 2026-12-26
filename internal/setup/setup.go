@@ -190,6 +190,9 @@ func Build(req Request, files Files) (Plan, error) {
 	if plan.HashKeyID, err = b.hashKey(); err != nil {
 		return Plan{}, err
 	}
+	if err := b.checkAdoptions(cfg); err != nil {
+		return Plan{}, err
+	}
 	if plan.EnvScript, err = b.renderShells(); err != nil {
 		return Plan{}, err
 	}
