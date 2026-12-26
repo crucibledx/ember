@@ -87,12 +87,25 @@ func (s Stack) Reap(grace time.Duration) (int, error) {
 
 // reap is Reap for a caller that holds runLock.
 func (s Stack) reap(grace time.Duration) (int, error) {
+	pids, err := s.recorded()
+	if err != nil {
+		return 0, err
+	}
+	stopPIDs(pids, grace)
+	if err := os.Remove(s.pidFile()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return len(pids), fmt.Errorf("remove %s: %w", s.pidFile(), err)
+	}
+	return len(pids), nil
+}
+
+// recorded returns the programs in pidFile that still run, for a caller that holds runLock.
+func (s Stack) recorded() ([]int, error) {
 	data, err := os.ReadFile(s.pidFile())
 	if errors.Is(err, fs.ErrNotExist) {
-		return 0, nil
+		return nil, nil
 	}
 	if err != nil {
-		return 0, fmt.Errorf("read %s: %w", s.pidFile(), err)
+		return nil, fmt.Errorf("read %s: %w", s.pidFile(), err)
 	}
 	var pids []int
 	for i, field := range strings.Fields(string(data)) {
@@ -103,15 +116,11 @@ func (s Stack) reap(grace time.Duration) (int, error) {
 		ours, err := s.runs(pid)
 		if err != nil {
 			// The file stays, so a later Reap can still find them.
-			return 0, fmt.Errorf("check the stack programs in %s that a killed ember run left: %w", s.pidFile(), err)
+			return nil, fmt.Errorf("check the stack programs in %s that a killed ember run left: %w", s.pidFile(), err)
 		}
 		if ours {
 			pids = append(pids, pid)
 		}
 	}
-	stopPIDs(pids, grace)
-	if err := os.Remove(s.pidFile()); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return len(pids), fmt.Errorf("remove %s: %w", s.pidFile(), err)
-	}
-	return len(pids), nil
+	return pids, nil
 }

@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -100,6 +102,61 @@ func TestStackReap(t *testing.T) {
 			t.Errorf("%s left after Reap", s.pidFile())
 		}
 	})
+}
+
+func TestStackInstallKeepsVersionsWhileRunning(t *testing.T) {
+	s := fakeStack(t)
+	first, err := s.Start(context.Background(), dashboards.Files(), &lockedBuffer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { first.Stop(time.Second) })
+	newer := slices.Clone(s.Parts)
+	for i := range newer {
+		newer[i].Version = "10"
+	}
+	old := []string{"grafana-9", "loki-9", "prometheus-9", "tempo-9"}
+	kept := "Kept " + strings.Join(old, ", ") + " in " + s.Dir + " while the local stack runs"
+	install := func(t *testing.T, want string) {
+		t.Helper()
+		out := &lockedBuffer{}
+		if err := Install(context.Background(), http.DefaultClient, s.Dir, newer, out); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output %q, want %q", out.String(), want)
+		}
+		for _, p := range newer {
+			if _, err := os.Stat(p.Executable(s.Dir)); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+
+	t.Run("while an ember run runs the stack", func(t *testing.T) {
+		install(t, kept)
+		assertDirs(t, s.Dir, old, true)
+	})
+	t.Run("while programs a killed ember run left run", func(t *testing.T) {
+		first.unlock() // as the OS does when the ember run holding it is killed
+		install(t, kept)
+		assertDirs(t, s.Dir, old, true)
+	})
+	t.Run("once the stack stopped", func(t *testing.T) {
+		first.Stop(time.Second)
+		install(t, "Removed "+strings.Join(old, ", ")+" from "+s.Dir)
+		assertDirs(t, s.Dir, old, false)
+	})
+}
+
+// assertDirs fails unless each of names is (exist) or is not a directory in dir.
+func assertDirs(t *testing.T, dir string, names []string, exist bool) {
+	t.Helper()
+	for _, name := range names {
+		if _, err := os.Stat(filepath.Join(dir, name)); (err == nil) != exist {
+			t.Errorf("%s: exists %v (%v), want %v", name, err == nil, err, exist)
+		}
+	}
 }
 
 func exited(p *proc) bool {

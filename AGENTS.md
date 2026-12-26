@@ -42,7 +42,7 @@ not marked context below is an adapter or tooling. No `util`, `common`, `helpers
 | `internal/process` | whether a process still runs: on Windows its process handle, elsewhere signal 0 and, on Linux, `/proc/<pid>/stat`, where a process has exited only once all its threads have; for `down` and for stopping the local stack | adapter | #113 |
 | `internal/dashboards`, `dashboards/` | build-time dashboard generator and its generated JSON; package `dashboards` embeds the JSON for the local stack | tooling | #11, #91 |
 | `internal/problems` | workstream problem reports to log records | context | #16 |
-| `internal/stack` | local Docker-free backend for `ember up`: pinned Prometheus, Tempo, Loki and Grafana archives, download with SHA-256 check, unpacking into `EMBER_HOME/stack/`; their configs (`conf/` templates) and dashboard provisioning, the processes `ember run` starts and stops, and readiness | adapter | #91 |
+| `internal/stack` | local Docker-free backend for `ember up`: pinned Prometheus, Tempo, Loki and Grafana archives, download with SHA-256 check, unpacking into `EMBER_HOME/stack/`, removal of superseded versions; their configs (`conf/` templates) and dashboard provisioning, the processes `ember run` starts and stops, and readiness | adapter | #91 |
 | `internal/tools/<name>` | repo tooling run with `go run` (`binarysize`) | tooling | #18 |
 | `e2e/harness`, `e2e/commands`, `e2e/contracts` | end-to-end tests of the real binary (build tag `e2e`) | test | #18 |
 | `internal/freeport` | loopback ports for tests whose programs listen on them, one block per package below the ephemeral port ranges | test | #113 |
