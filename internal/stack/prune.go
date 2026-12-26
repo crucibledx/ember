@@ -2,6 +2,7 @@ package stack
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -22,21 +23,19 @@ func prune(ctx context.Context, stackDir string, parts []Part, out io.Writer) er
 	if err != nil {
 		return err
 	}
-	retired := false
+	var kept bool
+	var retireErr error
 	if len(superseded) > 0 {
-		kept, err := Stack{Dir: stackDir}.retire(superseded)
-		if err != nil {
-			return err
-		}
+		kept, retireErr = Stack{Dir: stackDir}.retire(superseded)
 		if kept {
 			if _, err := fmt.Fprintf(out, "Kept %s in %s while the local stack runs, perhaps from them; ember down, "+
 				"then ember up, removes them.\n", strings.Join(superseded, ", "), stackDir); err != nil {
 				return fmt.Errorf("print the kept versions: %w", err)
 			}
 		}
-		retired = !kept
 	}
-	if err := removeRetired(ctx, stackDir); err != nil || !retired {
+	// Also after a failed rename: what retire renamed before it, or an earlier prune left, goes all the same.
+	if err := errors.Join(retireErr, removeRetired(ctx, stackDir)); err != nil || kept || len(superseded) == 0 {
 		return err
 	}
 	if _, err := fmt.Fprintf(out, "Removed %s from %s; this Ember's local stack no longer uses them.\n",
@@ -60,22 +59,24 @@ func (s Stack) retire(superseded []string) (kept bool, err error) {
 	if err != nil || len(left) > 0 {
 		return len(left) > 0, err
 	}
+	var errs []error
 	for _, name := range superseded {
 		from, to := filepath.Join(s.Dir, name), filepath.Join(s.Dir, "."+name+retiredSuffix)
 		if err := os.Rename(from, to); err != nil {
-			return false, fmt.Errorf("rename %s to %s: %w", from, to, err)
+			errs = append(errs, fmt.Errorf("rename %s to %s: %w", from, to, err))
 		}
 	}
-	return false, nil
+	return false, errors.Join(errs...)
 }
 
-// removeRetired removes the retired directories in stackDir. Removing a 1.4 GB Grafana takes a while, so it stops
-// between directories once ctx is done.
+// removeRetired removes the retired directories in stackDir, each it can: one that fails does not keep the others.
+// Removing a 1.4 GB Grafana takes a while, so it stops between directories once ctx is done.
 func removeRetired(ctx context.Context, stackDir string) error {
 	entries, err := os.ReadDir(stackDir)
 	if err != nil {
 		return fmt.Errorf("find superseded versions of the local stack: %w", err)
 	}
+	var errs []error
 	for _, e := range entries {
 		if !strings.HasPrefix(e.Name(), ".") || !strings.HasSuffix(e.Name(), retiredSuffix) {
 			continue
@@ -84,10 +85,10 @@ func removeRetired(ctx context.Context, stackDir string) error {
 			return err
 		}
 		if err := os.RemoveAll(filepath.Join(stackDir, e.Name())); err != nil {
-			return fmt.Errorf("remove %s: %w", filepath.Join(stackDir, e.Name()), err)
+			errs = append(errs, fmt.Errorf("remove %s: %w", filepath.Join(stackDir, e.Name()), err))
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // supersededDirs returns the directories in stackDir named like a part's directory, <name>-<version>, with another

@@ -518,13 +518,18 @@ func TestStackInstallRemoveFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The renamed alpha-1.0 still holds it.
+	bin := filepath.Join(parts[0].Dir(dir), "bin")
 	stuck := filepath.Join(dir, ".alpha-1.0"+retiredSuffix, "bin")
-	if err := os.Chmod(filepath.Join(parts[0].Dir(dir), "bin"), 0o500); err != nil {
+	if err := os.Chmod(bin, 0o500); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(stuck, 0o700) })
+	t.Cleanup(func() {
+		_ = os.Chmod(bin, 0o700)
+		_ = os.Chmod(stuck, 0o700)
+	})
 	newer := slices.Clone(parts)
-	newer[0].Version = "1.1"
+	// beta-2.0 sorts after the stuck alpha-1.0 and goes all the same.
+	newer[0].Version, newer[1].Version = "1.1", "2.1"
 	for range 2 { // the failure does not stop the next install
 		out := &lockedBuffer{}
 		if err := Install(context.Background(), r.Client(), dir, newer, out); err != nil {
@@ -534,7 +539,7 @@ func TestStackInstallRemoveFails(t *testing.T) {
 		if !strings.Contains(out.String(), want) || !strings.HasSuffix(out.String(), "the next ember up tries again.\n") {
 			t.Errorf("output %q, want the failed removal and that the next ember up retries", out.String())
 		}
-		assertOnly(t, dir, ".alpha-1.0"+retiredSuffix, ".install.lock", "alpha-1.1", "beta-2.0", "downloads",
+		assertOnly(t, dir, ".alpha-1.0"+retiredSuffix, ".install.lock", "alpha-1.1", "beta-2.1", "downloads",
 			"running.lock")
 	}
 
@@ -545,7 +550,30 @@ func TestStackInstallRemoveFails(t *testing.T) {
 	if err := Install(context.Background(), r.Client(), dir, newer, out); err != nil || out.String() != "" {
 		t.Errorf("install printed %q, %v; want the retired version removed quietly", out.String(), err)
 	}
-	assertOnly(t, dir, ".install.lock", "alpha-1.1", "beta-2.0", "downloads", "running.lock")
+	assertOnly(t, dir, ".install.lock", "alpha-1.1", "beta-2.1", "downloads", "running.lock")
+}
+
+func TestStackInstallCancelledWhileRemoving(t *testing.T) {
+	r := newReleases(t, map[string][]byte{})
+	alpha, beta := goodArchives(t)
+	parts := testParts(r, alpha, beta)
+	dir := filepath.Join(t.TempDir(), "stack")
+	if err := Install(context.Background(), r.Client(), dir, parts, r.out); err != nil {
+		t.Fatal(err)
+	}
+	retired := filepath.Join(dir, ".alpha-0.9"+retiredSuffix)
+	if err := os.Mkdir(retired, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // ember up interrupted
+	out := &lockedBuffer{}
+	if err := Install(ctx, r.Client(), dir, parts, out); !errors.Is(err, context.Canceled) || out.String() != "" {
+		t.Errorf("Install = %v, printed %q; want context.Canceled and no warning", err, out.String())
+	}
+	if _, err := os.Stat(retired); err != nil {
+		t.Errorf("removed after the cancel: %v", err)
+	}
 }
 
 // assertOnly fails unless dir holds exactly these names.
