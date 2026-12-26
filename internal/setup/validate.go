@@ -1,7 +1,6 @@
 package setup
 
 import (
-	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -24,19 +23,21 @@ func (b *builder) checkAdoptions(cfg config.Config) error {
 	if err != nil {
 		return err
 	}
-	before := problems(config.Validate(b.start, lookup))
+	before := map[string]bool{}
+	for _, problem := range config.KeyErrors(config.Validate(b.start, lookup)) {
+		before[problem.Key] = true
+	}
 	reported := map[[2]string]bool{}
-	for _, problem := range problems(config.Validate(cfg, lookup)) {
-		key, _, _ := strings.Cut(problem, ": ")
+	for _, problem := range config.KeyErrors(config.Validate(cfg, lookup)) {
 		// A config an earlier setup wrote may already hold the same bad value; adopting it again still writes it.
-		a, field, adopted := b.wrote(key)
-		if !adopted && slices.Contains(before, problem) {
+		a, field, adopted := b.wrote(problem.Key)
+		if !adopted && before[problem.Key] {
 			continue
 		}
 		if !adopted {
-			return fmt.Errorf("setup planned a config Ember cannot run (%s); please report this", problem)
+			return fmt.Errorf("setup planned a config Ember cannot run (%w); please report this", problem)
 		}
-		c := Conflict{File: a.where, Key: a.key, Current: a.endpoint, Wanted: problem, Fix: invalidAdoptionFix}
+		c := Conflict{File: a.where, Key: a.key, Current: a.endpoint, Wanted: problem.Error(), Fix: invalidAdoptionFix}
 		if field == "protocol" && a.protocolKey != "" {
 			c.File, c.Key, c.Current = a.protocolWhere, a.protocolKey, a.protocol
 		}
@@ -89,20 +90,4 @@ func (b *builder) wrote(key string) (adoption, string, bool) {
 		return a, field, true
 	}
 	return adoption{}, "", false
-}
-
-// problems splits a validation error into its problems, each "key: what is wrong and the fix".
-func problems(err error) []string {
-	var joined interface{ Unwrap() []error }
-	if !errors.As(err, &joined) {
-		if err == nil {
-			return nil
-		}
-		return []string{err.Error()}
-	}
-	list := make([]string, 0, len(joined.Unwrap()))
-	for _, e := range joined.Unwrap() {
-		list = append(list, e.Error())
-	}
-	return list
 }

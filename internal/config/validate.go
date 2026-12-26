@@ -61,8 +61,32 @@ type validator struct {
 	errs   []error
 }
 
+// KeyError is one problem Validate found: the key it is on, and what is wrong with it and the fix.
+type KeyError struct {
+	Key    string
+	Reason string
+}
+
+func (e *KeyError) Error() string { return e.Key + ": " + e.Reason }
+
+// KeyErrors returns every KeyError in err, which Validate returns joined.
+func KeyErrors(err error) []*KeyError {
+	errs := []error{err}
+	var joined interface{ Unwrap() []error }
+	if errors.As(err, &joined) {
+		errs = joined.Unwrap()
+	}
+	var out []*KeyError
+	for _, e := range errs {
+		if ke, ok := errors.AsType[*KeyError](e); ok {
+			out = append(out, ke)
+		}
+	}
+	return out
+}
+
 func (v *validator) fail(key, format string, args ...any) {
-	v.errs = append(v.errs, fmt.Errorf("%s: %s", key, fmt.Sprintf(format, args...)))
+	v.errs = append(v.errs, &KeyError{Key: key, Reason: fmt.Sprintf(format, args...)})
 }
 
 // value expands raw, recording an unset reference against key.
