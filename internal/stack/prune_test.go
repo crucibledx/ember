@@ -26,11 +26,20 @@ func TestStackInstallRemovesSuperseded(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(dir, "alpha-0.9"), nil, 0o600); err != nil {
-		t.Fatal(err)
+	// Named like retired directories: another program's, one not named like a version, and no directory. Only
+	// .alpha-0.5.retired, a retired version of alpha, goes.
+	for _, d := range []string{".gamma-1.0" + retiredSuffix, ".alpha-x" + retiredSuffix, ".alpha-0.5" + retiredSuffix} {
+		if err := os.Mkdir(filepath.Join(dir, d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range []string{"alpha-0.9", ".alpha-0.7" + retiredSuffix} {
+		if err := os.WriteFile(filepath.Join(dir, f), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	kept := []string{".install.lock", "alpha-0.9", "alpha-1.1", "alpha-notes", "beta-2.0", "downloads", "gamma-1.0",
-		"running.lock"}
+		"running.lock", ".gamma-1.0" + retiredSuffix, ".alpha-x" + retiredSuffix, ".alpha-0.7" + retiredSuffix}
 	outside := filepath.Join(base, "outside")
 	if runtime.GOOS != "windows" { // a symlink needs a privilege there
 		if err := os.Mkdir(outside, 0o700); err != nil {
@@ -39,11 +48,14 @@ func TestStackInstallRemovesSuperseded(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(outside, "keep"), []byte("x"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Symlink(outside, filepath.Join(dir, "alpha-0.8")); err != nil {
-			t.Fatal(err)
+		for _, link := range []string{"alpha-0.8", ".alpha-0.6" + retiredSuffix} {
+			if err := os.Symlink(outside, filepath.Join(dir, link)); err != nil {
+				t.Fatal(err)
+			}
+			kept = append(kept, link)
 		}
-		kept = append(kept[:1], append([]string{"alpha-0.8"}, kept[1:]...)...)
 	}
+	slices.Sort(kept)
 
 	newer := slices.Clone(parts)
 	newer[0].Version = "1.1"
@@ -133,5 +145,48 @@ func TestStackInstallCancelledWhileRemoving(t *testing.T) {
 	}
 	if _, err := os.Stat(retired); err != nil {
 		t.Errorf("removed after the cancel: %v", err)
+	}
+}
+
+func TestStackInstallKeepsLinkedVersion(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a symlink needs a privilege on Windows")
+	}
+	r := newReleases(t, map[string][]byte{})
+	alpha, beta := goodArchives(t)
+	parts := testParts(r, alpha, beta)
+	dir := filepath.Join(t.TempDir(), "stack")
+	if err := Install(context.Background(), r.Client(), dir, parts, r.out); err != nil {
+		t.Fatal(err)
+	}
+	newer := slices.Clone(parts)
+	newer[0].Version = "1.1"
+	// Set up by hand: the new version is the old one's directory.
+	if err := os.Symlink("alpha-1.0", newer[0].Dir(dir)); err != nil {
+		t.Fatal(err)
+	}
+	out := &lockedBuffer{}
+	if err := Install(context.Background(), r.Client(), dir, newer, out); err != nil || out.String() != "" {
+		t.Errorf("Install = %v, printed %q; want nothing removed", err, out.String())
+	}
+	if _, err := os.Stat(newer[0].Executable(dir)); err != nil {
+		t.Errorf("alpha 1.1 is gone: %v", err)
+	}
+}
+
+func TestStackRemoveRetiredCancelledDuringTheLast(t *testing.T) {
+	dir := t.TempDir()
+	retired := filepath.Join(dir, ".alpha-0.9"+retiredSuffix)
+	if err := os.Mkdir(retired, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	parts := []Part{{Component: Component{Name: "alpha", Version: "1.0"}}}
+	// Not done before the removal, done after it: Ctrl-C while the directory was removed.
+	ctx := &cancelAfter{Context: context.Background(), n: 2}
+	if err := removeRetired(ctx, dir, parts); !errors.Is(err, context.Canceled) {
+		t.Errorf("removeRetired = %v, want context.Canceled", err)
+	}
+	if _, err := os.Stat(retired); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("%s: %v, want it removed", retired, err)
 	}
 }

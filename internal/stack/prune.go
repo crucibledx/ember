@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -35,7 +36,7 @@ func prune(ctx context.Context, stackDir string, parts []Part, out io.Writer) er
 		}
 	}
 	// Also after a failed rename: what retire renamed before it, or an earlier prune left, goes all the same.
-	if err := errors.Join(retireErr, removeRetired(ctx, stackDir)); err != nil || kept || len(superseded) == 0 {
+	if err := errors.Join(retireErr, removeRetired(ctx, stackDir, parts)); err != nil || kept || len(superseded) == 0 {
 		return err
 	}
 	if _, err := fmt.Fprintf(out, "Removed %s from %s; this Ember's local stack no longer uses them.\n",
@@ -72,16 +73,19 @@ func (s Stack) retire(superseded []string) (kept bool, err error) {
 	return false, errors.Join(errs...)
 }
 
-// removeRetired removes the retired directories in stackDir, each it can: one that fails does not keep the others.
-// Removing a 1.4 GB Grafana takes a while, so it stops between directories once ctx is done.
-func removeRetired(ctx context.Context, stackDir string) error {
+// removeRetired removes the retired directories of the parts' versions in stackDir, each it can: one that fails does
+// not keep the others. Removing a 1.4 GB Grafana takes a while, so it stops between directories once ctx is done, and
+// a ctx done during the last one is returned too.
+func removeRetired(ctx context.Context, stackDir string, parts []Part) error {
 	entries, err := os.ReadDir(stackDir)
 	if err != nil {
 		return fmt.Errorf("find superseded versions of the local stack: %w", err)
 	}
 	var errs []error
 	for _, e := range entries {
-		if !strings.HasPrefix(e.Name(), ".") || !strings.HasSuffix(e.Name(), retiredSuffix) {
+		name, ok := strings.CutPrefix(e.Name(), ".")
+		name, retired := strings.CutSuffix(name, retiredSuffix)
+		if _, _, version := partVersion(name, parts); !e.IsDir() || !ok || !retired || !version {
 			continue
 		}
 		if err := ctx.Err(); err != nil {
@@ -91,29 +95,49 @@ func removeRetired(ctx context.Context, stackDir string) error {
 			errs = append(errs, fmt.Errorf("remove %s: %w", filepath.Join(stackDir, e.Name()), err))
 		}
 	}
-	return errors.Join(errs...)
+	return errors.Join(append(errs, ctx.Err())...)
 }
 
-// supersededDirs returns the directories in stackDir named like a part's directory, <name>-<version>, with another
-// version. A version starts with a digit, so that a directory of another program whose name begins with a part's
-// name and a dash is not taken for a version of it.
+// supersededDirs returns the directories in stackDir named like a part's directory with another version. One that a
+// part's directory links to, or holds what it links to, stays: the part runs from it.
 func supersededDirs(stackDir string, parts []Part) ([]string, error) {
 	entries, err := os.ReadDir(stackDir)
 	if err != nil {
 		return nil, fmt.Errorf("find superseded versions of the local stack: %w", err)
 	}
+	inUse := make([]string, len(parts))
+	for i, p := range parts {
+		if inUse[i], err = filepath.EvalSymlinks(p.Dir(stackDir)); err != nil {
+			return nil, fmt.Errorf("find the directory %s runs from: %w", p.Title, err)
+		}
+	}
 	var superseded []string
 	for _, e := range entries {
-		if !e.IsDir() {
+		p, version, ok := partVersion(e.Name(), parts)
+		if !e.IsDir() || !ok || version == p.Version {
 			continue
 		}
-		for _, p := range parts {
-			version, ok := strings.CutPrefix(e.Name(), p.Name+"-")
-			if ok && version != p.Version && version != "" && version[0] >= '0' && version[0] <= '9' {
-				superseded = append(superseded, e.Name())
-				break
-			}
+		dir, err := filepath.EvalSymlinks(filepath.Join(stackDir, e.Name()))
+		if err != nil {
+			return nil, fmt.Errorf("find superseded versions of the local stack: %w", err)
+		}
+		if !slices.ContainsFunc(inUse, func(used string) bool {
+			return used == dir || strings.HasPrefix(used, dir+string(filepath.Separator))
+		}) {
+			superseded = append(superseded, e.Name())
 		}
 	}
 	return superseded, nil
+}
+
+// partVersion returns the part and version that name, <name>-<version>, is a directory of. A version starts with a
+// digit, so that a directory of another program whose name begins with a part's name and a dash is not taken for one.
+func partVersion(name string, parts []Part) (Part, string, bool) {
+	for _, p := range parts {
+		version, ok := strings.CutPrefix(name, p.Name+"-")
+		if ok && version != "" && version[0] >= '0' && version[0] <= '9' {
+			return p, version, true
+		}
+	}
+	return Part{}, "", false
 }
