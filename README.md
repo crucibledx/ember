@@ -206,8 +206,10 @@ Nothing restarts Ember after a reboot; see [Start Ember at login](#start-ember-a
 With `stack: true` (what `ember setup` without `--endpoint` writes on macOS and Linux), Ember also runs Prometheus,
 Tempo, Loki and Grafana on `127.0.0.1`, with no Docker. The first `ember up` prints the download size (about 2 GB once
 unpacked), downloads their pinned official release archives into `EMBER_HOME/stack/`, checks each archive's SHA-256
-and unpacks it; later runs download nothing. `ember run` starts the four programs, with their data in
-`EMBER_HOME/stack/data/` and their logs in `EMBER_HOME/logs/stack-<name>.log`, and stops them when it exits.
+and unpacks it; later runs download nothing. When a newer Ember pins a newer version of one of them, `ember up`
+downloads it and removes the old version's directory, or keeps it while the stack still runs (then `ember down` and
+`ember up` remove it). `ember run` starts the four programs, with their data in `EMBER_HOME/stack/data/` and their
+logs in `EMBER_HOME/logs/stack-<name>.log`, and stops them when it exits.
 
 | Program | Address |
 |---|---|

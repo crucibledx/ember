@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -448,6 +449,57 @@ func TestStackInstallPatternInPath(t *testing.T) {
 		t.Errorf("removed another directory's leftover: %v", err)
 	}
 	assertOnly(t, dir, ".install.lock", "alpha-1.0", "beta-2.0", "downloads")
+}
+
+func TestStackInstallRemovesSuperseded(t *testing.T) {
+	r := newReleases(t, map[string][]byte{})
+	alpha, beta := goodArchives(t)
+	parts := testParts(r, alpha, beta)
+	base := t.TempDir()
+	dir := filepath.Join(base, "stack")
+	if err := Install(context.Background(), r.Client(), dir, parts, r.out); err != nil {
+		t.Fatal(err)
+	}
+	// Named like a version of alpha but no directory, a directory not named like a version, and another program.
+	for _, d := range []string{"alpha-notes", "gamma-1.0"} {
+		if err := os.Mkdir(filepath.Join(dir, d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "alpha-0.9"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	kept := []string{".install.lock", "alpha-0.9", "alpha-1.1", "alpha-notes", "beta-2.0", "downloads", "gamma-1.0",
+		"running.lock"}
+	outside := filepath.Join(base, "outside")
+	if runtime.GOOS != "windows" { // a symlink needs a privilege there
+		if err := os.Mkdir(outside, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, filepath.Join(dir, "alpha-0.8")); err != nil {
+			t.Fatal(err)
+		}
+		kept = append(kept[:1], append([]string{"alpha-0.8"}, kept[1:]...)...)
+	}
+
+	newer := slices.Clone(parts)
+	newer[0].Version = "1.1"
+	out := &lockedBuffer{}
+	if err := Install(context.Background(), r.Client(), dir, newer, out); err != nil {
+		t.Fatal(err)
+	}
+	if want := "Removed alpha-1.0 from " + dir + "; this Ember's local stack no longer uses them.\n"; !strings.HasSuffix(out.String(), want) {
+		t.Errorf("output %q, want it to end with %q", out.String(), want)
+	}
+	assertOnly(t, dir, kept...)
+	if runtime.GOOS != "windows" {
+		assertOnly(t, base, "outside", "stack")
+	}
+
+	again := &lockedBuffer{}
+	if err := Install(context.Background(), r.Client(), dir, newer, again); err != nil || again.String() != "" {
+		t.Errorf("a second install printed %q, %v; want nothing", again.String(), err)
+	}
 }
 
 // assertOnly fails unless dir holds exactly these names.

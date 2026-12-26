@@ -22,7 +22,8 @@ const retry = "run ember up again, or rerun ember setup --endpoint URL to export
 // announced with the size still to download before anything is fetched, then all downloaded and checked against
 // their SHA-256, and only once every one matches unpacked: a mismatch leaves no part unpacked. It holds
 // stackDir/.install.lock throughout, so a second install waits for the first (or for ctx) instead of racing it, and
-// starts by removing what an interrupted install left.
+// starts by removing what an interrupted install left. Once every part is there, it removes the directories of other
+// versions of them that an earlier Ember unpacked, unless the stack runs.
 func Install(ctx context.Context, client *http.Client, stackDir string, parts []Part, out io.Writer) error {
 	if err := os.MkdirAll(stackDir, 0o700); err != nil {
 		return fmt.Errorf("create %s: %w", stackDir, err)
@@ -36,10 +37,26 @@ func Install(ctx context.Context, client *http.Client, stackDir string, parts []
 	if err := removeLeftovers(stackDir, downloads); err != nil {
 		return err
 	}
+	if err := installMissing(ctx, client, stackDir, parts, out); err != nil {
+		return err
+	}
+	if err := prune(stackDir, parts, out); err != nil {
+		// The stack is installed; only disk space is lost.
+		if _, printErr := fmt.Fprintf(out, "Could not remove the stack versions this Ember no longer uses (%v); "+
+			"delete them from %s by hand to free the space.\n", err, stackDir); printErr != nil {
+			return fmt.Errorf("print the failed removal: %w", printErr)
+		}
+	}
+	return nil
+}
+
+// installMissing downloads, checks and unpacks the parts that are not unpacked yet; see Install.
+func installMissing(ctx context.Context, client *http.Client, stackDir string, parts []Part, out io.Writer) error {
 	missing, err := missingParts(stackDir, parts)
 	if err != nil || len(missing) == 0 {
 		return err
 	}
+	downloads := filepath.Join(stackDir, "downloads")
 	if err := os.MkdirAll(downloads, 0o700); err != nil {
 		return fmt.Errorf("create %s: %w", downloads, err)
 	}
