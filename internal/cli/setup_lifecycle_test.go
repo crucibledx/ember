@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crucibledx/ember/internal/harness"
 	"github.com/crucibledx/ember/internal/privacy"
@@ -205,6 +206,49 @@ func TestSetupLifecycle(t *testing.T) {
 		}
 	})
 
+	t.Run("--undo --keep-edited keeps edited files and the next --undo goes on to older setups", func(t *testing.T) {
+		home := droidHome(t)
+		bashrc, zshrc := filepath.Join(home, ".bashrc"), filepath.Join(home, ".zshrc")
+		writeFile(t, bashrc, "# mine\n")
+		ts := newTestSystem(t, home)
+		if r := ts.run(); r.code != 0 {
+			t.Fatalf("first setup: exit %d\n%s", r.code, r.stderr)
+		}
+		ts.Now = func() time.Time { return setupNow.Add(time.Hour) }
+		if r := ts.run("--profile"); r.code != 0 {
+			t.Fatalf("second setup: exit %d\n%s", r.code, r.stderr)
+		}
+		edited := readFile(t, bashrc) + "# edited after setup\n"
+		writeFile(t, bashrc, edited)
+		for range 2 {
+			r := ts.run("--undo")
+			if r.code != 2 {
+				t.Fatalf("undo: exit %d, want 2\n%s%s", r.code, r.stdout, r.stderr)
+			}
+			mustContain(t, "undo error", r.stderr, "--keep-edited to keep them as they are and go on to older setups")
+		}
+		r := ts.run("--undo", "--keep-edited")
+		if r.code != 0 {
+			t.Fatalf("undo --keep-edited: exit %d\n%s%s", r.code, r.stdout, r.stderr)
+		}
+		backup := filepath.Join(home, ".ember", "backups", "20261201T130000.000Z")
+		mustContain(t, "undo output", r.stdout, "Kept as they are, edited since setup", bashrc+" (pre-setup copy: "+backup)
+		if got := readFile(t, bashrc); got != edited {
+			t.Errorf(".bashrc after --keep-edited = %q, want it as edited", got)
+		}
+		if _, err := os.Stat(zshrc); !os.IsNotExist(err) {
+			t.Errorf(".zshrc, unchanged since setup created it, was kept (err %v)", err)
+		}
+		if r := ts.run("--undo"); r.code != 0 || !strings.Contains(r.stdout, "20261201T120000.000Z") {
+			t.Fatalf("undo of the first setup: exit %d\n%s%s", r.code, r.stdout, r.stderr)
+		}
+		if _, err := os.Stat(filepath.Join(home, ".ember", "config.yaml")); !os.IsNotExist(err) {
+			t.Errorf("config.yaml of the first setup still exists (err %v)", err)
+		}
+		if r := ts.run("--undo"); r.code != 0 || !strings.Contains(r.stdout, "Nothing to undo") {
+			t.Errorf("last undo: exit %d\n%s", r.code, r.stdout)
+		}
+	})
 	t.Run("--undo restores a file's mode", func(t *testing.T) {
 		if runtime.GOOS == "windows" {
 			t.Skip("Windows has no POSIX file modes")
@@ -531,10 +575,14 @@ func TestSetupLifecycle(t *testing.T) {
 			t.Fatalf("setup: exit %d\n%s", r.code, r.stderr)
 		}
 		before := snapshot(t, home)
-		for _, args := range [][]string{{"--undo", "--dry-run"}, {"--undo", "--profile"}, {"--endpoint", "https://otlp.example.com", "--stack"}} {
+		for _, args := range [][]string{{"--undo", "--dry-run"}, {"--undo", "--profile"}, {"--endpoint", "https://otlp.example.com", "--stack"},
+			{"--undo", "--keep-edited", "--force"}} {
 			if r := ts.run(args...); r.code != 1 || !strings.Contains(r.stderr, "none of the others can be") {
 				t.Errorf("%v: exit %d\n%s", args, r.code, r.stderr)
 			}
+		}
+		if r := ts.run("--keep-edited"); r.code != 1 || !strings.Contains(r.stderr, "--keep-edited works only with --undo") {
+			t.Errorf("--keep-edited alone: exit %d\n%s", r.code, r.stderr)
 		}
 		ts.env["EMBER_HASH_KEY"] = "two words"
 		if r := ts.run(); r.code != 1 || !strings.Contains(r.stderr, "EMBER_HASH_KEY: a hash key must not contain spaces or quotes") {

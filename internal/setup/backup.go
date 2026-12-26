@@ -53,6 +53,19 @@ type ManifestFile struct {
 	Perm    uint32 `json:"perm"`
 }
 
+// Edited is what Undo does with a file edited since the setup it undoes.
+type Edited int
+
+const (
+	// RefuseEdited leaves the file alone and the setup undoable, so the next undo stops at it again.
+	RefuseEdited Edited = iota
+	// RestoreEdited restores it anyway (--force).
+	RestoreEdited
+	// KeepEdited leaves it as it is, with what setup wrote in it, and lets the setup count as undone, so the next undo
+	// goes on to older setups (--keep-edited).
+	KeepEdited
+)
+
 // Refusal is a file --undo left alone because it changed after setup.
 type Refusal struct {
 	Path string
@@ -66,11 +79,13 @@ type Restored struct {
 	Path, Copy string
 }
 
-// UndoResult is what --undo restored and refused, from the backup directory Backup.
+// UndoResult is what --undo restored, refused and kept, from the backup directory Backup.
 type UndoResult struct {
 	Backup   string
 	Restored []Restored
 	Refused  []Refusal
+	// Kept are the edited files KeepEdited left as they are.
+	Kept []Refusal
 }
 
 // Apply saves every file the plan changes under EMBER_HOME/backups/<UTC timestamp>/ with a manifest, then writes the
@@ -193,15 +208,15 @@ func readApplied(files Files, emberHome string) (applied, error) {
 	return a, err
 }
 
-// Undo restores the files of the latest setup not yet undone. A file edited since that setup is refused unless force
-// is set; the backup stays undoable until nothing is refused.
-func Undo(files Files, emberHome string, force bool) (UndoResult, error) {
+// Undo restores the files of the latest setup not yet undone. A file edited since that setup is handled as edited says;
+// the backup stays undoable until nothing is refused.
+func Undo(files Files, emberHome string, edited Edited) (UndoResult, error) {
 	result, err := UndoResult{}, ErrNothingToUndo
 	if walkErr := eachManifest(files, emberHome, func(dir string, manifest Manifest) bool {
 		if manifest.Undone {
 			return false
 		}
-		result, err = restore(files, dir, manifest, force)
+		result, err = restore(files, dir, manifest, edited)
 		return true
 	}); walkErr != nil {
 		return UndoResult{}, walkErr
@@ -209,7 +224,7 @@ func Undo(files Files, emberHome string, force bool) (UndoResult, error) {
 	return result, err
 }
 
-func restore(files Files, dir string, manifest Manifest, force bool) (UndoResult, error) {
+func restore(files Files, dir string, manifest Manifest, edited Edited) (UndoResult, error) {
 	result := UndoResult{Backup: dir}
 	for i, entry := range manifest.Files {
 		current, err := files.ReadFile(entry.Path)
@@ -228,12 +243,16 @@ func restore(files Files, dir string, manifest Manifest, force bool) (UndoResult
 		if restored {
 			continue
 		}
-		if state != entry.After && !force {
-			refusal := Refusal{Path: entry.Path}
+		if state != entry.After && edited != RestoreEdited {
+			left := Refusal{Path: entry.Path}
 			if entry.Existed {
-				refusal.Backup = filepath.Join(dir, entry.Backup)
+				left.Backup = filepath.Join(dir, entry.Backup)
 			}
-			result.Refused = append(result.Refused, refusal)
+			if edited == KeepEdited {
+				result.Kept = append(result.Kept, left)
+			} else {
+				result.Refused = append(result.Refused, left)
+			}
 			continue
 		}
 		done := Restored{Path: entry.Path}

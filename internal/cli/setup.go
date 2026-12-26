@@ -21,7 +21,7 @@ type setupFlags struct {
 	harnesses                                        []string
 	endpoint, hashKeyFile                            string
 	stack, profile, factoryApp, adopt, dryRun, force bool
-	undo, lookbackSet                                bool
+	undo, keepEdited, lookbackSet                    bool
 	lookback                                         time.Duration
 }
 
@@ -48,6 +48,8 @@ func newSetupCommand(sys System) *cobra.Command {
 	flags.BoolVar(&f.dryRun, "dry-run", false, "print the plan and write nothing")
 	flags.BoolVar(&f.force, "force", false, "overwrite conflicting values (with --undo: restore files edited since setup)")
 	flags.BoolVar(&f.undo, "undo", false, "restore the files the last setup changed")
+	flags.BoolVar(&f.keepEdited, "keep-edited", false, "with --undo: keep files edited since setup as they are and go on")
+	cmd.MarkFlagsMutuallyExclusive("keep-edited", "force")
 	cmd.MarkFlagsMutuallyExclusive("endpoint", "stack")
 	for _, name := range []string{"harness", "endpoint", "stack", "profile", "factory-app", "adopt-existing", "hash-key-file", "lookback", "dry-run"} {
 		cmd.MarkFlagsMutuallyExclusive("undo", name)
@@ -60,8 +62,18 @@ func runSetup(ctx context.Context, out, errOut io.Writer, sys System, f setupFla
 	if err != nil {
 		return err
 	}
+	if f.keepEdited && !f.undo {
+		return errors.New("--keep-edited works only with --undo")
+	}
 	if f.undo {
-		return runUndo(out, sys, emberHome, f.force)
+		edited := setup.RefuseEdited
+		switch {
+		case f.force:
+			edited = setup.RestoreEdited
+		case f.keepEdited:
+			edited = setup.KeepEdited
+		}
+		return runUndo(out, sys, emberHome, edited)
 	}
 	req, err := f.request(ctx, sys, home, emberHome)
 	if err != nil {
@@ -221,8 +233,8 @@ func printNextSteps(out io.Writer, plan setup.Plan, backup, emberHome string, pr
 	return p.err
 }
 
-func runUndo(out io.Writer, sys System, emberHome string, force bool) error {
-	result, err := setup.Undo(sys.Files, emberHome, force)
+func runUndo(out io.Writer, sys System, emberHome string, edited setup.Edited) error {
+	result, err := setup.Undo(sys.Files, emberHome, edited)
 	p := printer{w: out}
 	if errors.Is(err, setup.ErrNothingToUndo) {
 		p.line("Nothing to undo.")
@@ -239,19 +251,30 @@ func runUndo(out io.Writer, sys System, emberHome string, force bool) error {
 			p.line("  %s", r.Path)
 		}
 	}
+	if len(result.Kept) > 0 {
+		p.line("Kept as they are, edited since setup; what setup wrote in them stays, remove it by hand:")
+		printLeft(&p, result.Kept, "setup created it")
+	}
 	if len(result.Refused) == 0 {
 		return p.err
 	}
 	p.line("Not restored, edited since setup:")
-	for _, r := range result.Refused {
+	printLeft(&p, result.Refused, "setup created it; delete it by hand")
+	refused := errors.New("undo refused files edited since setup. Restore them by hand and run ember setup --undo " +
+		"again, or rerun it with --keep-edited to keep them as they are and go on to older setups, or with --force " +
+		"to replace them with their pre-setup copies")
+	return &exitError{code: 2, err: errors.Join(refused, p.err)}
+}
+
+// printLeft lists files undo left alone with their pre-setup copies; created describes one setup created.
+func printLeft(p *printer, left []setup.Refusal, created string) {
+	for _, r := range left {
 		if r.Backup == "" {
-			p.line("  %s (setup created it; delete it by hand)", r.Path)
+			p.line("  %s (%s)", r.Path, created)
 		} else {
 			p.line("  %s (pre-setup copy: %s)", r.Path, r.Backup)
 		}
 	}
-	refused := errors.New("undo refused files edited since setup; restore them by hand or rerun with --undo --force")
-	return &exitError{code: 2, err: errors.Join(refused, p.err)}
 }
 
 func describeExport(cfg config.Config) string {
