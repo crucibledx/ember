@@ -40,10 +40,13 @@ func Install(ctx context.Context, client *http.Client, stackDir string, parts []
 	if err := installMissing(ctx, client, stackDir, parts, out); err != nil {
 		return err
 	}
-	if err := prune(stackDir, parts, out); err != nil {
-		// The stack is installed; only disk space is lost.
-		if _, printErr := fmt.Fprintf(out, "Could not remove the stack versions this Ember no longer uses (%v); "+
-			"delete them from %s by hand to free the space.\n", err, stackDir); printErr != nil {
+	if err := prune(ctx, stackDir, parts, out); err != nil {
+		if ctx.Err() != nil {
+			return err
+		}
+		// The stack is installed; only disk space is lost until the next install tries again.
+		if _, printErr := fmt.Fprintf(out, "Could not remove the stack versions this Ember no longer uses (%v); the "+
+			"next ember up tries again.\n", err); printErr != nil {
 			return fmt.Errorf("print the failed removal: %w", printErr)
 		}
 	}

@@ -476,6 +476,9 @@ func TestStackInstallRemovesSuperseded(t *testing.T) {
 		if err := os.Mkdir(outside, 0o700); err != nil {
 			t.Fatal(err)
 		}
+		if err := os.WriteFile(filepath.Join(outside, "keep"), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 		if err := os.Symlink(outside, filepath.Join(dir, "alpha-0.8")); err != nil {
 			t.Fatal(err)
 		}
@@ -494,12 +497,55 @@ func TestStackInstallRemovesSuperseded(t *testing.T) {
 	assertOnly(t, dir, kept...)
 	if runtime.GOOS != "windows" {
 		assertOnly(t, base, "outside", "stack")
+		assertOnly(t, outside, "keep")
 	}
 
 	again := &lockedBuffer{}
 	if err := Install(context.Background(), r.Client(), dir, newer, again); err != nil || again.String() != "" {
 		t.Errorf("a second install printed %q, %v; want nothing", again.String(), err)
 	}
+}
+
+func TestStackInstallRemoveFails(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a directory whose entries its owner cannot remove")
+	}
+	r := newReleases(t, map[string][]byte{})
+	alpha, beta := goodArchives(t)
+	parts := testParts(r, alpha, beta)
+	dir := filepath.Join(t.TempDir(), "stack")
+	if err := Install(context.Background(), r.Client(), dir, parts, r.out); err != nil {
+		t.Fatal(err)
+	}
+	// The renamed alpha-1.0 still holds it.
+	stuck := filepath.Join(dir, ".alpha-1.0"+retiredSuffix, "bin")
+	if err := os.Chmod(filepath.Join(parts[0].Dir(dir), "bin"), 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(stuck, 0o700) })
+	newer := slices.Clone(parts)
+	newer[0].Version = "1.1"
+	for range 2 { // the failure does not stop the next install
+		out := &lockedBuffer{}
+		if err := Install(context.Background(), r.Client(), dir, newer, out); err != nil {
+			t.Fatal(err)
+		}
+		want := "Could not remove the stack versions this Ember no longer uses (remove " + filepath.Dir(stuck) + ": "
+		if !strings.Contains(out.String(), want) || !strings.HasSuffix(out.String(), "the next ember up tries again.\n") {
+			t.Errorf("output %q, want the failed removal and that the next ember up retries", out.String())
+		}
+		assertOnly(t, dir, ".alpha-1.0"+retiredSuffix, ".install.lock", "alpha-1.1", "beta-2.0", "downloads",
+			"running.lock")
+	}
+
+	if err := os.Chmod(stuck, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	out := &lockedBuffer{}
+	if err := Install(context.Background(), r.Client(), dir, newer, out); err != nil || out.String() != "" {
+		t.Errorf("install printed %q, %v; want the retired version removed quietly", out.String(), err)
+	}
+	assertOnly(t, dir, ".install.lock", "alpha-1.1", "beta-2.0", "downloads", "running.lock")
 }
 
 // assertOnly fails unless dir holds exactly these names.

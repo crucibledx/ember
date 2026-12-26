@@ -1,6 +1,7 @@
 package stack
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -8,56 +9,85 @@ import (
 	"strings"
 )
 
+// retiredSuffix ends the name a superseded version's directory is renamed to before it is removed, so that one whose
+// removal is cut short never passes for an installed version, and the next install removes it.
+const retiredSuffix = ".retired"
+
 // prune removes the directories that other versions of the parts' programs, unpacked by an earlier Ember, left in
-// stackDir. Install calls it with the install lock held, so nothing unpacks meanwhile. It leaves them all in place
-// while an ember run, or a program that a killed one left, runs the stack: that stack may run from them.
-func prune(stackDir string, parts []Part, out io.Writer) error {
+// stackDir, and what an earlier prune could not finish removing. Install calls it with the install lock held, so
+// nothing unpacks meanwhile. It keeps the superseded versions while an ember run, or a program that a killed one left,
+// runs the stack: that stack may run from them.
+func prune(ctx context.Context, stackDir string, parts []Part, out io.Writer) error {
 	superseded, err := supersededDirs(stackDir, parts)
-	if err != nil || len(superseded) == 0 {
-		return err
-	}
-	retired, err := Stack{Dir: stackDir}.retire(superseded)
 	if err != nil {
 		return err
 	}
-	if retired == nil {
-		_, err := fmt.Fprintf(out, "Kept %s in %s while the local stack runs, perhaps from them; ember down, then "+
-			"ember up, removes them.\n", strings.Join(superseded, ", "), stackDir)
+	retired := false
+	if len(superseded) > 0 {
+		kept, err := Stack{Dir: stackDir}.retire(superseded)
+		if err != nil {
+			return err
+		}
+		if kept {
+			if _, err := fmt.Fprintf(out, "Kept %s in %s while the local stack runs, perhaps from them; ember down, "+
+				"then ember up, removes them.\n", strings.Join(superseded, ", "), stackDir); err != nil {
+				return fmt.Errorf("print the kept versions: %w", err)
+			}
+		}
+		retired = !kept
+	}
+	if err := removeRetired(ctx, stackDir); err != nil || !retired {
 		return err
 	}
-	for _, dir := range retired {
-		if err := os.RemoveAll(dir); err != nil {
-			return fmt.Errorf("remove %s: %w", dir, err)
-		}
+	if _, err := fmt.Fprintf(out, "Removed %s from %s; this Ember's local stack no longer uses them.\n",
+		strings.Join(superseded, ", "), stackDir); err != nil {
+		return fmt.Errorf("print the removed versions: %w", err)
 	}
-	_, err = fmt.Fprintf(out, "Removed %s from %s; this Ember's local stack no longer uses them.\n",
-		strings.Join(superseded, ", "), stackDir)
-	return err
+	return nil
 }
 
-// retire renames the superseded directories to names removeLeftovers deletes, so that one whose removal is cut short
-// never passes for an installed version, and returns the new paths. It holds runLock meanwhile, so no ember run
-// starts the stack from them, but not while prune removes them: removing a 1.4 GB Grafana takes a while. It returns
-// nil, renaming nothing, while an ember run holds runLock or a program that a killed one left still runs.
-func (s Stack) retire(superseded []string) ([]string, error) {
+// retire renames the superseded directories to their retired names. It holds runLock meanwhile, so no ember run starts
+// the stack from them; an ember run that starts, or an ember down that reaps, in those few milliseconds takes the
+// stack for running elsewhere. It renames nothing and returns kept while an ember run holds runLock or a program that a
+// killed one left still runs.
+func (s Stack) retire(superseded []string) (kept bool, err error) {
 	unlock, free, err := s.lockRun()
 	if err != nil || !free {
-		return nil, err
+		return !free, err
 	}
 	defer unlock()
-	if left, err := s.recorded(); err != nil || len(left) > 0 {
-		return nil, err
+	left, err := s.recorded()
+	if err != nil || len(left) > 0 {
+		return len(left) > 0, err
 	}
-	retired := make([]string, 0, len(superseded))
 	for _, name := range superseded {
-		to := filepath.Join(s.Dir, "."+name+".partial")
-		if err := os.Rename(filepath.Join(s.Dir, name), to); err != nil {
-			// What is renamed already goes with the next install's leftovers.
-			return nil, fmt.Errorf("remove %s: %w", filepath.Join(s.Dir, name), err)
+		from, to := filepath.Join(s.Dir, name), filepath.Join(s.Dir, "."+name+retiredSuffix)
+		if err := os.Rename(from, to); err != nil {
+			return false, fmt.Errorf("rename %s to %s: %w", from, to, err)
 		}
-		retired = append(retired, to)
 	}
-	return retired, nil
+	return false, nil
+}
+
+// removeRetired removes the retired directories in stackDir. Removing a 1.4 GB Grafana takes a while, so it stops
+// between directories once ctx is done.
+func removeRetired(ctx context.Context, stackDir string) error {
+	entries, err := os.ReadDir(stackDir)
+	if err != nil {
+		return fmt.Errorf("find superseded versions of the local stack: %w", err)
+	}
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), ".") || !strings.HasSuffix(e.Name(), retiredSuffix) {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := os.RemoveAll(filepath.Join(stackDir, e.Name())); err != nil {
+			return fmt.Errorf("remove %s: %w", filepath.Join(stackDir, e.Name()), err)
+		}
+	}
+	return nil
 }
 
 // supersededDirs returns the directories in stackDir named like a part's directory, <name>-<version>, with another

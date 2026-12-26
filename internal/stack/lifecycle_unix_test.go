@@ -158,6 +158,7 @@ func assertDirs(t *testing.T, dir string, names []string, exist bool) {
 		}
 	}
 }
+
 func exited(p *proc) bool {
 	select {
 	case <-p.exited:
