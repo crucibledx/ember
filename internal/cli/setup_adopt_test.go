@@ -98,37 +98,77 @@ func TestSetupAdoptAfterForce(t *testing.T) {
 	}
 }
 
-func TestSetupAdoptRefusesAnEndpointEmberCannotRun(t *testing.T) {
-	home := t.TempDir()
-	ts := newTestSystem(t, home)
-	ts.env["FAKE_INSTALLED"] = "1"
-	ts.env["FAKE_OTEL_ENDPOINT"] = "https://otlp.corp.example"
-	ts.env["FAKE_OTEL_PROTOCOL"] = "grpc"
-	before := snapshot(t, home)
-	r := ts.run("--harness", "fake", "--adopt-existing")
-	if r.code != 2 {
-		t.Fatalf("exit %d, want 2\n%s%s", r.code, r.stdout, r.stderr)
-	}
-	mustContain(t, "stderr", r.stderr, "conflict: environment variable FAKE_OTEL_ENDPOINT", "key:     FAKE_OTEL_ENDPOINT",
-		"current: https://otlp.corp.example", `export.endpoint: "https://otlp.corp.example" is not host:port for grpc`,
-		"correct it there and rerun, or pass --endpoint URL instead of --adopt-existing", "nothing was written")
-	if after := snapshot(t, home); !maps.Equal(after, before) {
-		t.Errorf("a conflict changed the home directory")
+func TestSetupAdoptRefusesAValueEmberCannotRun(t *testing.T) {
+	for _, c := range []struct {
+		name, config, endpoint, protocol string
+		args                             []string
+		want                             []string
+	}{
+		{
+			name: "grpc endpoint without a port", endpoint: "https://otlp.corp.example", protocol: "grpc",
+			want: []string{"conflict: environment variable FAKE_OTEL_ENDPOINT", "key:     FAKE_OTEL_ENDPOINT", "current: https://otlp.corp.example",
+				`export.endpoint: "https://otlp.corp.example" is not host:port for grpc`},
+		},
+		{
+			name: "with --force too", endpoint: "https://otlp.corp.example", protocol: "grpc", args: []string{"--force"},
+			want: []string{"key:     FAKE_OTEL_ENDPOINT", `export.endpoint: "https://otlp.corp.example" is not host:port for grpc`},
+		},
+		{
+			name: "the same value an earlier setup wrote", endpoint: "https://otlp.corp.example", protocol: "grpc",
+			config: "export: {endpoint: \"https://otlp.corp.example\", protocol: grpc}\n",
+			want:   []string{"key:     FAKE_OTEL_ENDPOINT", `export.endpoint: "https://otlp.corp.example" is not host:port for grpc`},
+		},
+		{
+			name: "a protocol Ember does not take", endpoint: "https://otlp.corp.example", protocol: "http/json",
+			want: []string{"conflict: environment variable FAKE_OTEL_PROTOCOL", "key:     FAKE_OTEL_PROTOCOL", "current: http/json",
+				`export.protocol: "http/json" is not one of http/protobuf, grpc`},
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			home := t.TempDir()
+			if c.config != "" {
+				writeFile(t, filepath.Join(home, ".ember", "config.yaml"), c.config)
+			}
+			ts := newTestSystem(t, home)
+			ts.env["FAKE_INSTALLED"] = "1"
+			ts.env["FAKE_OTEL_ENDPOINT"] = c.endpoint
+			ts.env["FAKE_OTEL_PROTOCOL"] = c.protocol
+			before := snapshot(t, home)
+			r := ts.run(append([]string{"--harness", "fake", "--adopt-existing"}, c.args...)...)
+			if r.code != 2 {
+				t.Fatalf("exit %d, want 2\n%s%s", r.code, r.stdout, r.stderr)
+			}
+			mustContain(t, "stderr", r.stderr, append(c.want, "correct it there and rerun, or pass --endpoint URL instead of --adopt-existing",
+				"nothing was written")...)
+			if strings.Count(r.stderr, "conflict: ") != 1 {
+				t.Errorf("want one conflict:\n%s", r.stderr)
+			}
+			if after := snapshot(t, home); !maps.Equal(after, before) {
+				t.Errorf("a conflict changed the home directory")
+			}
+		})
 	}
 }
 
-func TestSetupAdoptLeavesEarlierConfigProblemsToDoctor(t *testing.T) {
-	home := t.TempDir()
-	configPath := filepath.Join(home, ".ember", "config.yaml")
-	writeFile(t, configPath, "work_id: {branch_patterns: [{match: \"(\", id: x}]}\n")
-	ts := newTestSystem(t, home)
-	ts.env["FAKE_INSTALLED"] = "1"
-	ts.env["FAKE_OTEL_ENDPOINT"] = "https://otlp.corp.example"
-	if r := ts.run("--harness", "fake", "--adopt-existing"); r.code != 0 {
-		t.Fatalf("exit %d\n%s%s", r.code, r.stdout, r.stderr)
-	}
-	if e := decodeConfig(t, configPath).Export; e.Endpoint != "https://otlp.corp.example" {
-		t.Errorf("export = %+v, want the adopted endpoint", e)
+func TestSetupAdoptIgnoresEarlierConfigProblems(t *testing.T) {
+	for name, config := range map[string]string{
+		"another key":                     "work_id: {branch_patterns: [{match: \"(\", id: x}]}\n",
+		"a header adoption did not write": "export: {endpoint: \"https://otlp.corp.example\", headers: {X-Foo: bar}}\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			configPath := filepath.Join(home, ".ember", "config.yaml")
+			writeFile(t, configPath, config)
+			ts := newTestSystem(t, home)
+			ts.env["FAKE_INSTALLED"] = "1"
+			ts.env["FAKE_OTEL_ENDPOINT"] = "https://otlp.corp.example"
+			if r := ts.run("--harness", "fake", "--adopt-existing"); r.code != 0 {
+				t.Fatalf("exit %d\n%s%s", r.code, r.stdout, r.stderr)
+			}
+			if e := decodeConfig(t, configPath).Export; e.Endpoint != "https://otlp.corp.example" {
+				t.Errorf("export = %+v, want the adopted endpoint", e)
+			}
+		})
 	}
 }
 func TestSetupAdoptAgainTakesRotatedHeaders(t *testing.T) {

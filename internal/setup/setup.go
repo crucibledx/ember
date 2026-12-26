@@ -141,8 +141,9 @@ type builder struct {
 	shell     []harness.Change
 	restart   []Restart
 	applied   []AppliedChange
-	// adopted is the destination --adopt-existing took for each signal.
+	// adopted is the destination --adopt-existing took for each signal; shared the one that became the shared export.
 	adopted map[string]adoption
+	shared  *adoption
 	// start is the export before any adoption: the existing config's, or --endpoint's.
 	start config.Config
 	// seen are the values exclusive harness keys already have.

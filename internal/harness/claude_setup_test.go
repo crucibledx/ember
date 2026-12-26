@@ -222,7 +222,20 @@ func TestClaudeSetup(t *testing.T) {
 		if plan := claudeSetupPlan(t, memFiles{}, env, claudeOptions{adopt: true}); len(plan.Conflicts) > 0 {
 			t.Errorf("with a port: conflicts %+v", plan.Conflicts)
 		}
+		// Every signal has its own endpoint, so only the shared export keeps the generic one.
+		env = map[string]string{
+			"OTEL_EXPORTER_OTLP_ENDPOINT":         "otlp.example:4317",
+			"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT":  "https://traces.example",
+			"OTEL_EXPORTER_OTLP_METRICS_ENDPOINT": "https://metrics.example",
+			"OTEL_EXPORTER_OTLP_LOGS_ENDPOINT":    "https://logs.example",
+		}
+		plan = claudeSetupPlan(t, memFiles{}, env, claudeOptions{adopt: true})
+		if len(plan.Conflicts) != 1 || plan.Conflicts[0].Key != "env.OTEL_EXPORTER_OTLP_ENDPOINT" ||
+			!strings.HasPrefix(plan.Conflicts[0].Wanted, "export.endpoint: ") {
+			t.Errorf("conflicts = %+v, want one for the generic endpoint", plan.Conflicts)
+		}
 	})
+
 	t.Run("--adopt-existing: another harness's destination for a signal is a conflict", func(t *testing.T) {
 		for name, settings := range map[string]string{
 			"another signal's endpoint":                 `{"env":{"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT":"https://traces.example"}}`,
