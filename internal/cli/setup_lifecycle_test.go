@@ -135,7 +135,7 @@ func TestSetupLifecycle(t *testing.T) {
 		home := t.TempDir()
 		ts := newTestSystem(t, home)
 		ts.env["FAKE_INSTALLED"] = "1"
-		ts.env["FAKE_OTEL_ENDPOINT"] = "https://otlp.corp.example"
+		ts.env["FAKE_OTEL_ENDPOINT"] = "https://otlp.corp.example:4317"
 		ts.env["FAKE_OTEL_HEADERS"] = "Authorization=Bearer%20planted-secret"
 		ts.env["FAKE_OTEL_PROTOCOL"] = "grpc"
 		if r := ts.run("--harness", "fake", "--adopt-existing"); r.code != 0 {
@@ -143,7 +143,7 @@ func TestSetupLifecycle(t *testing.T) {
 		}
 		configPath := filepath.Join(home, ".ember", "config.yaml")
 		cfg := decodeConfig(t, configPath)
-		if cfg.Stack || cfg.Export.Endpoint != "https://otlp.corp.example" || cfg.Export.Protocol != "grpc" ||
+		if cfg.Stack || cfg.Export.Endpoint != "https://otlp.corp.example:4317" || cfg.Export.Protocol != "grpc" ||
 			cfg.Export.Headers["Authorization"] != "${env:EMBER_EXPORT_AUTHORIZATION}" {
 			t.Errorf("export = %+v, stack %v", cfg.Export, cfg.Stack)
 		}

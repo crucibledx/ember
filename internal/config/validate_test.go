@@ -2,6 +2,7 @@ package config
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -326,5 +327,26 @@ func gatewayCases() []struct {
 			edit:   func(c *Config) { c.Mode = ModeGateway; c.Gateway.TLS.CertFile = tls.CertFile },
 			errors: []string{"gateway.tls: set both cert_file and key_file"},
 		},
+	}
+}
+
+// Callers act on a problem's key without parsing its message, which stays the one Validate's error shows.
+func TestKeyErrors(t *testing.T) {
+	cfg := validConfig()
+	cfg.Mode, cfg.Export.Protocol = "proxy", "thrift"
+	err := Validate(cfg, lookupOf(map[string]string{HashKeyVar: "k"}))
+	got := KeyErrors(err)
+	var keys, messages []string
+	for _, e := range got {
+		keys, messages = append(keys, e.Key), append(messages, e.Error())
+	}
+	if want := []string{"mode", "export.protocol"}; !slices.Equal(keys, want) {
+		t.Errorf("keys = %v, want %v", keys, want)
+	}
+	if joined := strings.Join(messages, "\n"); joined != err.Error() {
+		t.Errorf("messages = %q, want Validate's %q", joined, err.Error())
+	}
+	if got := KeyErrors(Validate(validConfig(), lookupOf(map[string]string{HashKeyVar: "k"}))); got != nil {
+		t.Errorf("KeyErrors of a valid config = %v, want none", got)
 	}
 }

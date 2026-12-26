@@ -184,22 +184,28 @@ func exportsTo(cfg config.Config, signals []string, found adoption) bool {
 // variable or env file line is read from the same file or profile, or from the environment when the value came from
 // there.
 func (b *builder) companion(change harness.Change, key, where string) (string, error) {
+	f, err := b.companionFound(change, key, where)
+	return f.value, err
+}
+
+// companionFound is companion with where the value was found.
+func (b *builder) companionFound(change harness.Change, key, where string) (found, error) {
 	if key == "" {
-		return "", nil
+		return found{}, nil
 	}
 	values, err := b.existing(change, key)
 	if err != nil {
-		return "", err
+		return found{}, err
 	}
 	if change.Target == harness.JSONKey && len(values) > 0 {
-		return values[0].value, nil
+		return values[0], nil
 	}
 	for _, v := range values {
 		if v.where == where || strings.HasPrefix(v.where, environment) && strings.HasPrefix(where, environment) {
-			return v.value, nil
+			return v, nil
 		}
 	}
-	return "", nil
+	return found{}, nil
 }
 
 // existing finds every non-empty value a key has for a change's target, as it was before setup. A shell variable is

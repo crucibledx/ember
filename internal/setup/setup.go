@@ -141,8 +141,9 @@ type builder struct {
 	shell     []harness.Change
 	restart   []Restart
 	applied   []AppliedChange
-	// adopted is the destination --adopt-existing took for each signal.
+	// adopted is the destination --adopt-existing took for each signal; shared the one that became the shared export.
 	adopted map[string]adoption
+	shared  *adoption
 	// start is the export before any adoption: the existing config's, or --endpoint's.
 	start config.Config
 	// seen are the values exclusive harness keys already have.
@@ -188,6 +189,9 @@ func Build(req Request, files Files) (Plan, error) {
 	b.checkMovedExports()
 	b.checkPort(cfg, cfgPath, len(raw) > 0, earlier)
 	if plan.HashKeyID, err = b.hashKey(); err != nil {
+		return Plan{}, err
+	}
+	if err := b.checkAdoptions(cfg); err != nil {
 		return Plan{}, err
 	}
 	if plan.EnvScript, err = b.renderShells(); err != nil {

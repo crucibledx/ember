@@ -1,7 +1,6 @@
 package setup
 
 import (
-	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -18,11 +17,13 @@ const adoptFix = "point both at the same backend and rerun, or pass --endpoint U
 
 // adoption is an existing value of an exclusive harness key with the protocol and headers that go with it: where it
 // was found, the signal of the change it was found for (empty for all signals), and the harness of that change.
+// protocolKey and protocolWhere are the key the protocol was read from and where, empty for the default protocol.
 // --adopt-existing makes one Ember's export destination.
 type adoption struct {
 	endpoint, protocol          string
 	headers                     []header
 	where, key, signal, harness string
+	protocolKey, protocolWhere  string
 }
 
 type header struct{ name, value string }
@@ -85,6 +86,7 @@ func (b *builder) adopt(change harness.Change, next adoption, cfg *config.Config
 		refs[h.name] = "${env:" + variable + "}"
 	}
 	if change.Signal == "" && len(taken) == len(signals(change)) {
+		b.shared = &next
 		return adoptInto(cfg, "", next, refs)
 	}
 	// A generic endpoint that carries only some signals, the others having their own or being managed, becomes the
@@ -162,17 +164,23 @@ func destination(e config.Export, signal string) string {
 // form, where '+' stays a plus.
 func (b *builder) adoption(change harness.Change, endpoint, where string) (adoption, error) {
 	next := adoption{endpoint: endpoint, where: where, key: change.Key, signal: change.Signal, harness: b.harness}
-	values := map[string]string{}
+	values := map[string]found{}
 	for _, key := range []string{change.ProtocolKey, change.GenericProtocolKey, change.HeadersKey, change.GenericHeadersKey} {
-		value, err := b.companion(change, key, where)
+		value, err := b.companionFound(change, key, where)
 		if err != nil {
 			return adoption{}, err
 		}
 		values[key] = value
 	}
-	next.protocol = cmp.Or(values[change.ProtocolKey], values[change.GenericProtocolKey], config.ProtocolHTTP)
-	own := parseHeaders(values[change.HeadersKey])
-	for _, h := range parseHeaders(values[change.GenericHeadersKey]) {
+	next.protocol = config.ProtocolHTTP
+	for _, key := range []string{change.ProtocolKey, change.GenericProtocolKey} {
+		if p := values[key]; p.value != "" {
+			next.protocol, next.protocolKey, next.protocolWhere = p.value, key, p.where
+			break
+		}
+	}
+	own := parseHeaders(values[change.HeadersKey].value)
+	for _, h := range parseHeaders(values[change.GenericHeadersKey].value) {
 		if !slices.ContainsFunc(own, func(o header) bool { return strings.EqualFold(o.name, h.name) }) {
 			next.headers = append(next.headers, h)
 		}
