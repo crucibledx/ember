@@ -46,7 +46,7 @@ func Install(ctx context.Context, client *http.Client, stackDir string, parts []
 		}
 		// The stack is installed; only disk space is lost until the next install tries again.
 		if _, printErr := fmt.Fprintf(out, "Could not remove the stack versions this Ember no longer uses (%v); the "+
-			"next ember up tries again.\n", err); printErr != nil {
+			"next ember up tries again.\n", strings.ReplaceAll(err.Error(), "\n", "; ")); printErr != nil {
 			return fmt.Errorf("print the failed removal: %w", printErr)
 		}
 	}

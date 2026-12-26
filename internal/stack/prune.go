@@ -51,8 +51,11 @@ func prune(ctx context.Context, stackDir string, parts []Part, out io.Writer) er
 // killed one left still runs.
 func (s Stack) retire(superseded []string) (kept bool, err error) {
 	unlock, free, err := s.lockRun()
-	if err != nil || !free {
-		return !free, err
+	if err != nil {
+		return false, err
+	}
+	if !free {
+		return true, nil
 	}
 	defer unlock()
 	left, err := s.recorded()
