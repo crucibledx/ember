@@ -152,6 +152,7 @@ how many past sessions the first run sends.
 | `--lookback DUR` | how far back the first run sends sessions (`sessions.lookback`, default `168h`) |
 | `--dry-run` | print the plan and write nothing |
 | `--undo` | restore the files the last setup changed |
+| `--keep-edited` | with `--undo`, keep files edited since setup as they are, so the next undo goes on to older setups |
 
 Without `--endpoint` or `--stack`, setup asks nothing: it picks the local stack on macOS and Linux, and on Windows it
 exits asking for `--endpoint`. All commands are non-interactive.
@@ -173,7 +174,8 @@ so, and Ember still builds the tree from the session files.
 **Backups and undo.** Setup saves every file it changes under `EMBER_HOME/backups/<UTC time>/` with a manifest of
 content hashes before writing, and a second run with the same flags changes nothing. `ember setup --undo` restores the
 files of the latest setup not yet undone; it refuses files you edited since and names their saved copy (`--undo
---force` restores them anyway).
+--keep-edited` keeps them as they are and lets the next undo go on to older setups; `--undo --force` restores them
+anyway).
 
 **Existing exports.** When a harness already sends OTLP somewhere else, or something else listens on `listen.http`,
 setup writes nothing and exits 2, naming the file, the key, the current value and Ember's value. Rerun with
@@ -446,18 +448,20 @@ ember setup --undo    # repeat until it prints "Nothing to undo."
 ```
 
 Each undo restores the files of one setup, newest first: harness settings, Droid's `daemon.env` and your shell
-profiles. When it refuses a file you edited since that setup, it does not go on to older setups. Files under
-`EMBER_HOME`, such as a hand-edited `config.yaml` or `export.env`, are deleted below anyway, so when only those are
-refused, run `ember setup --undo --force` and go on. For a refused file elsewhere, `--undo --force` replaces it with
-its pre-setup copy and keeps no copy of your later edits. To keep them, copy the file aside first (for example
-`cp ~/.zshrc ~/.zshrc.keep`), run `ember setup --undo --force`, and repeat `ember setup --undo` until it prints
-"Nothing to undo." The file is then as it was before the first setup, with any values setup replaced put back. Compare
-it with your copy (`diff ~/.zshrc ~/.zshrc.keep`) and carry over only the edits you made yourself, leaving out what
-setup added: the profile line ending in `# ember setup`, or in `~/.claude/settings.json` the telemetry keys setup
-wrote to the `env` object (`CLAUDE_CODE_ENABLE_TELEMETRY`, `CLAUDE_CODE_ENHANCED_TELEMETRY_BETA`, the
-`OTEL_*_EXPORTER`, `OTEL_EXPORTER_OTLP_*` endpoint and protocol keys, and the four `OTEL_LOG_*` switches). Stop and
-delete a launchd or systemd service you added. Then delete `EMBER_HOME` (with the local stack and the hash key) and the
-binary:
+profiles. When it refuses a file you edited since that setup, it names the file and its pre-setup copy (or that
+setup created it) and stops there until you choose:
+
+- `ember setup --undo --keep-edited` keeps the edited files as they are and goes on; the next `ember setup --undo`
+  reaches older setups. An older setup that changed the same file refuses it again, so repeat `ember setup --undo
+  --keep-edited` until it prints "Nothing to undo." Remove what setup added to the kept files by hand: the profile
+  line ending in `# ember setup`, or in `~/.claude/settings.json` the telemetry keys setup wrote to the `env` object
+  (`CLAUDE_CODE_ENABLE_TELEMETRY`, `CLAUDE_CODE_ENHANCED_TELEMETRY_BETA`, the `OTEL_*_EXPORTER`,
+  `OTEL_EXPORTER_OTLP_*` endpoint and protocol keys, and the four `OTEL_LOG_*` switches). Files under `EMBER_HOME`, such as a hand-edited `config.yaml` or `export.env`, are
+  deleted below anyway.
+- `ember setup --undo --force` replaces them with their pre-setup copies and keeps no copy of your later edits.
+
+Stop and delete a launchd or systemd service you added. Then delete `EMBER_HOME` (with the local stack and the hash
+key) and the binary:
 
 ```sh
 rm -rf ~/.ember ~/.local/bin/ember

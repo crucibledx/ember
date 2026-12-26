@@ -32,6 +32,8 @@ type Manifest struct {
 	Files      []ManifestFile `json:"files"`
 	// Changes are the exclusive harness values this run wrote, so a later run can tell them from someone else's.
 	Changes []AppliedChange `json:"changes,omitempty"`
+	// KeptChanges are the Changes in files an undo kept as edited: they stay Ember's after this run is undone.
+	KeptChanges []AppliedChange `json:"kept_changes,omitempty"`
 }
 
 // AppliedChange is one exclusive harness value setup wrote.
@@ -51,26 +53,6 @@ type ManifestFile struct {
 	Before  string `json:"before_sha256,omitempty"`
 	After   string `json:"after_sha256"`
 	Perm    uint32 `json:"perm"`
-}
-
-// Refusal is a file --undo left alone because it changed after setup.
-type Refusal struct {
-	Path string
-	// Backup is the saved pre-setup copy, or "" when setup created the file.
-	Backup string
-}
-
-// Restored is a file --undo put back. Copy is set when setup had created the file and undo removed it: the removed
-// content stays there (mode 0600), so a generated hash key is never lost.
-type Restored struct {
-	Path, Copy string
-}
-
-// UndoResult is what --undo restored and refused, from the backup directory Backup.
-type UndoResult struct {
-	Backup   string
-	Restored []Restored
-	Refused  []Refusal
 }
 
 // Apply saves every file the plan changes under EMBER_HOME/backups/<UTC timestamp>/ with a manifest, then writes the
@@ -161,7 +143,7 @@ func eachManifest(files Files, emberHome string, visit func(dir string, manifest
 	return nil
 }
 
-// applied is what earlier setups not undone recorded.
+// applied is what earlier setups not undone recorded, and the values undone ones left in kept files.
 type applied struct {
 	// listen is the address the latest setup pointed harnesses at.
 	listen string
@@ -177,6 +159,7 @@ func readApplied(files Files, emberHome string) (applied, error) {
 	var a applied
 	latestRun := true
 	err := eachManifest(files, emberHome, func(_ string, manifest Manifest) bool {
+		a.changes = append(a.changes, manifest.KeptChanges...)
 		if manifest.Undone || manifest.ListenHTTP == "" {
 			return false
 		}
@@ -191,103 +174,6 @@ func readApplied(files Files, emberHome string) (applied, error) {
 		return false
 	})
 	return a, err
-}
-
-// Undo restores the files of the latest setup not yet undone. A file edited since that setup is refused unless force
-// is set; the backup stays undoable until nothing is refused.
-func Undo(files Files, emberHome string, force bool) (UndoResult, error) {
-	result, err := UndoResult{}, ErrNothingToUndo
-	if walkErr := eachManifest(files, emberHome, func(dir string, manifest Manifest) bool {
-		if manifest.Undone {
-			return false
-		}
-		result, err = restore(files, dir, manifest, force)
-		return true
-	}); walkErr != nil {
-		return UndoResult{}, walkErr
-	}
-	return result, err
-}
-
-func restore(files Files, dir string, manifest Manifest, force bool) (UndoResult, error) {
-	result := UndoResult{Backup: dir}
-	for i, entry := range manifest.Files {
-		current, err := files.ReadFile(entry.Path)
-		exists := err == nil
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return result, fmt.Errorf("read %s: %w", entry.Path, err)
-		}
-		state := ""
-		if exists {
-			state = digest(current)
-		}
-		restored, err := alreadyRestored(files, entry, exists, state)
-		if err != nil {
-			return result, err
-		}
-		if restored {
-			continue
-		}
-		if state != entry.After && !force {
-			refusal := Refusal{Path: entry.Path}
-			if entry.Existed {
-				refusal.Backup = filepath.Join(dir, entry.Backup)
-			}
-			result.Refused = append(result.Refused, refusal)
-			continue
-		}
-		done := Restored{Path: entry.Path}
-		if !entry.Existed && exists {
-			done.Copy = filepath.Join(dir, fmt.Sprintf("%d.removed", i+1))
-			if err := files.WriteFile(done.Copy, current, 0o600); err != nil {
-				return result, fmt.Errorf("keep a copy of %s: %w", entry.Path, err)
-			}
-		}
-		if err := restoreFile(files, dir, entry); err != nil {
-			return result, err
-		}
-		result.Restored = append(result.Restored, done)
-	}
-	if len(result.Refused) == 0 {
-		manifest.Undone = true
-		if err := writeManifest(files, dir, manifest); err != nil {
-			return result, err
-		}
-	}
-	return result, nil
-}
-
-// alreadyRestored reports whether a file is as it was before setup: absent if setup created it, else with its old
-// content and mode. Setup can change only the mode, as when it makes export.env private.
-func alreadyRestored(files Files, entry ManifestFile, exists bool, state string) (bool, error) {
-	if exists != entry.Existed || state != entry.Before {
-		return false, nil
-	}
-	if !exists {
-		return true, nil
-	}
-	perm, err := files.Perm(entry.Path)
-	if err != nil {
-		return false, fmt.Errorf("stat %s: %w", entry.Path, err)
-	}
-	return perm == fs.FileMode(entry.Perm), nil
-}
-
-func restoreFile(files Files, dir string, entry ManifestFile) error {
-	if !entry.Existed {
-		if err := files.Remove(entry.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("remove %s: %w", entry.Path, err)
-		}
-		return nil
-	}
-	saved, err := files.ReadFile(filepath.Join(dir, entry.Backup))
-	if err != nil {
-		return fmt.Errorf("read the backup of %s: %w", entry.Path, err)
-	}
-	if err := files.WriteFile(entry.Path, saved, fs.FileMode(entry.Perm)); err != nil {
-		return fmt.Errorf("restore %s: %w", entry.Path, err)
-	}
-	return nil
 }
 
 func writeManifest(files Files, dir string, manifest Manifest) error {

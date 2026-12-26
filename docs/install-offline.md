@@ -66,7 +66,8 @@ Every file setup changes is saved first under `~/.ember/backups/<UTC time>/` wit
 rerun with the same flags changes nothing. If a harness already exports OTLP elsewhere, or the `listen.http` port is
 taken, setup writes nothing and exits 2 naming the file, key and values: rerun with `--adopt-existing` to make the
 existing endpoint Ember's export destination, or `--force` to overwrite. `ember setup --undo` restores the last setup's
-files, except files edited since, which it names with their saved copy (`--undo --force` restores them too).
+files, except files edited since, which it names with their saved copy (`--undo --keep-edited` keeps them as they
+are and lets the next undo go on to older setups; `--undo --force` restores them too).
 
 After setup, `ember run` with no config flag renders the collector config from `~/.ember/config.yaml`: it checks every
 key first and exits naming each bad key and how to fix it, and reads `${env:…}` values it needs (export headers, the
